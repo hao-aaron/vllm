@@ -85,14 +85,13 @@ SPARSE_MLA_ARCHS = (
     "GlmMoeDsaForCausalLM",
 )
 
-ModelRegistry.fill_model_info_cache()
 # Examples that need remote code are left out until a CI run shows their status.
 PP_ARCHS = sorted(
     arch
     for arch, example in _TEXT_GENERATION_EXAMPLE_MODELS.items()
     if not example.trust_remote_code
     and (info := ModelRegistry._try_inspect_model_cls(arch))
-    and info.supports_pp
+    and "pp" in info.features
 )
 
 

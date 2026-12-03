@@ -18,7 +18,7 @@ def test_fused_markov_chain_feeds_confidence_head_its_sampled_tokens(rows):
     reads the Markov embedding of the token that step actually sampled."""
     from types import SimpleNamespace
 
-    from vllm.models.muse_spark.nvidia.specialized_decode.runtime.markov_chain import (  # noqa: E501
+    from vllm.models.muse_spark.nvidia.fused.runtime.markov_chain import (  # noqa: E501
         build_markov_chain,
     )
     from vllm.v1.worker.gpu.spec_decode.draft_logits import DraftLogitsCache

@@ -163,9 +163,10 @@ features:
           - '{"indexer_kv_dtype": "fp8"}'
           - "--compilation-config"
           - '{"cudagraph_mode": "FULL_DECODE_ONLY"}'
+          - "--specialized-model"
+          - "mono"
         env:
           VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT: "1"
-          VLLM_ROCM_MINIMAX_M3_MONO: "1"
         # Measured on MI355X only.
         hardware:
           hopper: unsupported
@@ -1565,6 +1566,8 @@ presets:
       HIP_FORCE_DEV_KERNARG: "1"
       NCCL_DMABUF_ENABLE: "0"
       HSA_ENABLE_IPC_MODE_LEGACY: "1"
+      # Read only by the pinned nightly; current builds run these drafter
+      # kernels only under --specialized-model mono, which this PD lane can't use.
       VLLM_ROCM_MINIMAX_M3_MONO_DRAFTER: "1"
       VLLM_ROCM_PARALLEL_INDEX_TOPK: "1"
       VLLM_USE_RUST_FRONTEND: "1"
@@ -1778,7 +1781,7 @@ guide: |
     load for the AITER MoE.
   - With a seven-token DSpark draft (`num_speculative_tokens: 7`),
     `VLLM_ROCM_MINIMAX_M3_MONO_DRAFTER=1` runs draft steps of up to 10 requests
-    as fused FlyDSL kernels.
+    as fused FlyDSL kernels on the pinned nightly (current builds: `--specialized-model mono` only).
 
   ### Parallel index top-k (AMD MI355X)
 

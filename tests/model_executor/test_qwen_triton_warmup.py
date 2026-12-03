@@ -8,7 +8,7 @@ import pytest
 import torch
 
 import vllm.third_party.flash_linear_attention.ops.fused_gdn_decode_post_conv_mtp as mtp_ops  # noqa: E501
-from vllm.model_executor.warmup.qwen_triton_warmup import (
+from vllm.model_executor.layers.mamba.gdn.qwen_gdn_warmup import (
     _FLA_POST_CONV_WARMUP_LENGTHS,
     _QwenGDNWarmupConfig,
     _warm_causal_conv1d_fwd_kernel,

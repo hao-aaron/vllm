@@ -35,8 +35,8 @@ import struct
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from vllm.distributed.peer_memory import MAX_PEERS, PeerBuffer, PeerTransport
 from vllm.logger import init_logger
-from vllm.specialized.services import MAX_PEERS, PeerBuffer, PeerTransport
 
 if TYPE_CHECKING:
     import torch

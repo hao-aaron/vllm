@@ -68,7 +68,7 @@ def can_use_cute_recoverssm(
 
 
 def _architecture(device: torch.device) -> str:
-    from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.common.host import (
+    from vllm.models.kimi_k3.nvidia.ops.cute_dsl.host import (
         architecture,
     )
 
@@ -93,7 +93,7 @@ def _compile_verify(
     import cutlass.cute as cute
     from cutlass.cute.runtime import make_fake_stream
 
-    from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.common.host import (
+    from vllm.models.kimi_k3.nvidia.ops.cute_dsl.host import (
         dynamic_fake,
     )
 
@@ -298,7 +298,7 @@ def _compile_commit(
     import cutlass.cute as cute
     from cutlass.cute.runtime import make_fake_stream
 
-    from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.common.host import (
+    from vllm.models.kimi_k3.nvidia.ops.cute_dsl.host import (
         dynamic_fake,
     )
 

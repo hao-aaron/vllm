@@ -250,6 +250,10 @@ class DeviceCommunicatorBase:
         self.all2all_backend = all2all_backend
         self.all2all_manager: All2AllManagerBase | None = None
 
+    def has_nvlink_multicast(self) -> bool:
+        """Whether this group has an NVLink multicast buffer."""
+        return False
+
     def all_reduce(self, input_: torch.Tensor) -> torch.Tensor:
         dist.all_reduce(input_, group=self.device_group)
         return input_

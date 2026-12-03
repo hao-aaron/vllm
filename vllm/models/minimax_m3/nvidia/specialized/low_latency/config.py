@@ -10,12 +10,8 @@ runs, so more setups can be added stage by stage.
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from vllm.logger import init_logger
-
 if TYPE_CHECKING:
     from vllm.config import VllmConfig
-
-logger = init_logger(__name__)
 
 # Tensor parallel sizes the executor runs at. TP8 and TP16 change the per-rank head
 # counts (and the MoE intermediate size) every stage is written for.
@@ -108,7 +104,9 @@ def decode_config(vllm_config: "VllmConfig") -> DecodeConfig:
     cap = max_rows(query_len)
     sizes = vllm_config.compilation_config.cudagraph_capture_sizes or []
     step_rows = tuple(sorted({size for size in sizes if 0 < size <= cap}))
-    logger.info_once(
+    from vllm.logger import init_logger  # keeps this module import-light
+
+    init_logger(__name__).info_once(
         "MiniMax-M3.1 low-latency decode for FULL-graph decode steps of up to %d "
         "rows (%d rows a request; %s KV cache, %s index cache).",
         cap,

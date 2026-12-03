@@ -1577,7 +1577,6 @@ class VllmConfig:
             self.num_hash_lookahead_tokens = self._resolve_num_hash_lookahead_tokens()
             return
 
-        self._resolve_specialized_decode_switch()
         self._resolve_mm_encoder_only()
 
         if self.is_mm_encoder_only and self.cache_config.enable_prefix_caching:
@@ -2393,11 +2392,10 @@ class VllmConfig:
         # Log the custom passes that are enabled
         self.compilation_config.pass_config.log_enabled_passes()
         self.num_hash_lookahead_tokens = self._resolve_num_hash_lookahead_tokens()
-        if self.model_config is not None:
-            # Last: routing only reads the resolved config, once per engine.
-            from vllm.specialized._routing import route_and_record
+        # Last: routing only reads the resolved config, once per engine.
+        from vllm.models._routing import route_and_record
 
-            route_and_record(self)
+        route_and_record(self)
 
     def _set_max_num_scheduled_tokens(self):
         """In most cases, the scheduler may schedule a batch with as many tokens as the
@@ -3105,25 +3103,6 @@ class VllmConfig:
             "EC/KV consumer: pre-computed-embedding inputs may "
             "omit the embedding tensor."
         )
-
-    def _resolve_specialized_decode_switch(self) -> None:
-        """`kernel_config.monokernel` and
-        `additional_config={"decode_backend": "latency_specialized"}` are one
-        switch: setting either sets both, whichever one a model reads."""
-        extra = self.additional_config
-        if not isinstance(extra, dict):
-            return
-        backend = extra.get("decode_backend")
-        if backend == "latency_specialized":
-            self.kernel_config.monokernel = True
-        elif self.kernel_config.monokernel:
-            if backend is not None:
-                raise ValueError(
-                    "--monokernel conflicts with additional_config "
-                    f"decode_backend={backend!r}; it means "
-                    "decode_backend=latency_specialized."
-                )
-            self.additional_config = {**extra, "decode_backend": "latency_specialized"}
 
     def _resolve_mm_encoder_only(self) -> None:
         """Enable encoder-only mode for a dedicated EC producer."""

@@ -38,7 +38,7 @@ from typing import Any
 
 import torch
 
-from vllm.specialized.services import PeerTransport
+from vllm.distributed.peer_memory import PeerTransport
 
 from . import _arch
 from ._exchange import HIDDEN, bucket, push_workspace

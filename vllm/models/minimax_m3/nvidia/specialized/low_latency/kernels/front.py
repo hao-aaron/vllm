@@ -41,7 +41,7 @@ from dataclasses import dataclass
 
 import torch
 
-from vllm.specialized.services import PeerBuffer, PeerTransport
+from vllm.distributed.peer_memory import PeerBuffer, PeerTransport
 
 from . import _arch, _dtypes, _exchange
 

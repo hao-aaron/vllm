@@ -67,7 +67,7 @@ def mxfp8_linear_as_bf16() -> bool:
 
 
 # Decode steps of at most this many rows run the MXFP8 linear layers on the
-# FP8 GEMV kernel (``specialized_decode/ampere/gemv.py``), which reads the FP8
+# FP8 GEMV kernel (``ampere/gemv.py``), which reads the FP8
 # weights, half the bytes of the BF16 copy. Larger steps and prefill keep
 # cuBLAS on the BF16 copy. On H100 at TP8 a layer's dense GEMMs take 0.65x
 # cuBLAS's time at 6 rows, 0.71x at 12 and 0.77x at 24, and about the same
@@ -83,7 +83,7 @@ def pack_for_gemv(
     UE8M0 scales `[N, K / 32]`, or None for a weight it cannot take: a
     shape that is not whole 32 x 32 blocks, scales that differ within a block's
     rows, or a scale above `2^7`."""
-    from .specialized_decode.ampere.gemv import GROUP, MAX_SCALE_CODE, pack_weight
+    from .ampere.gemv import GROUP, MAX_SCALE_CODE, pack_weight
 
     n, k = weight.shape
     if weight.element_size() != 1 or n % GROUP or k % GROUP:
@@ -112,7 +112,7 @@ def bf16_mxfp8_linear_method_cls() -> type[ModelOptLinearMethod]:
         ModelOptLinearMethod,
     )
 
-    from .specialized_decode.ampere.gemv import mxfp8_gemv
+    from .ampere.gemv import mxfp8_gemv
 
     class DecodeGemvMxfp8LinearKernel(EmulationMxfp8LinearKernel):
         """BF16 cuBLAS on the weights dequantized at load, and the FP8 GEMV

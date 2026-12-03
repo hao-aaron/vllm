@@ -24,7 +24,7 @@ import threading
 
 import torch
 
-from vllm.specialized.services import MAX_PEERS
+from vllm.distributed.peer_memory import MAX_PEERS
 
 from .._exchange import CLUSTER, PUSH_PARAMS_BYTES, PUSH_PARAMS_FMT
 

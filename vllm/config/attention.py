@@ -14,7 +14,6 @@ from vllm.v1.attention.backends.registry import AttentionBackendEnum
 logger = init_logger(__name__)
 
 IndexerKVDType = Literal["auto", "bf16", "fp8", "mxfp4", "nvfp4"]
-MiniMaxM3MSADecodeBackend = Literal["triton", "cutlass"]
 
 
 @config
@@ -43,11 +42,6 @@ class AttentionConfig:
     backend: AttentionBackendEnum | None = None
     """Attention backend to use. Use "auto" or None for automatic
     selection. TORCH_SDPA is reserved for multi-modal encoder attention."""
-
-    minimax_m3_msa_decode_backend: MiniMaxM3MSADecodeBackend = "cutlass"
-    """Sparse decode kernel used by the MiniMax M3 MSA backend. "cutlass" falls
-    back to Triton where the CUTLASS kernel does not support the platform, KV
-    cache dtype, or head layout."""
 
     backend_per_kind: dict[str, AttentionBackendEnum] = field(default_factory=dict)
     """Per-KV-cache-group attention backend overrides, keyed by
@@ -212,15 +206,6 @@ class AttentionConfig:
     versions."""
 
     def __post_init__(self) -> None:
-        msa_aliases: dict[AttentionBackendEnum, MiniMaxM3MSADecodeBackend] = {
-            AttentionBackendEnum.CUTLASS_MSA: "cutlass",
-            AttentionBackendEnum.TRITON_MSA: "triton",
-        }
-        if self.backend in msa_aliases:
-            self.minimax_m3_msa_decode_backend = msa_aliases[self.backend]
-            # The alias selects only MiniMax's sparse decode kernel. Dense
-            # layers still use the platform's normal automatic backend.
-            self.backend = None
         if AttentionBackendEnum.TORCH_SDPA in (
             self.backend,
             *self.backend_per_kind.values(),

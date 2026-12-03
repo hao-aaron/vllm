@@ -3,8 +3,8 @@
 """MiniMax M3 model — hardware-isolated entry point.
 
 The implementation lives under `nvidia/` and `amd/`; classes load on first
-access from the current platform's folder, so routing can read `routing.py`
-and the specialized declarations without them.
+access from the current platform's folder, so routing can read the platform
+folders' `MODEL_INFO` declarations without them.
 """
 
 from typing import TYPE_CHECKING, Any

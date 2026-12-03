@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import torch
 
-from vllm.specialized.services import PeerTransport
+from vllm.distributed.peer_memory import PeerTransport
 
 from .. import _arch
 from .._exchange import bucket, push_workspace

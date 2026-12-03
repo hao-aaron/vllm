@@ -3,8 +3,8 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 # Adapted from FlashInfer v0.7.0.post1 (Apache-2.0):
 # flashinfer/gemm/kernels/dense_bf16_gemm_sm100_splitk.py
-"""Copy of Kimi K3's
-`vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/gemm/splitk.py`,
+"""Copy of the file in Kimi K3's NVIDIA
+low-latency directory (`cutedsl/gemm/splitk.py`),
 unchanged apart from imports.
 
 FlashInfer 0.7.0.post1 `SplitKDenseGemmKernel` (`dense_bf16_gemm_sm100_splitk`)

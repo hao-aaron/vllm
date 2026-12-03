@@ -38,9 +38,9 @@ import torch
 from torch import nn
 
 from vllm.config import CUDAGraphMode
+from vllm.forward_context import get_forward_context, is_forward_context_available
 from vllm.logger import init_logger
 from vllm.sequence import IntermediateTensors
-from vllm.specialized import services
 
 from ..config import DecodeConfig, max_rows
 from ..stages import Stages, StepStages
@@ -102,8 +102,11 @@ def captures_pure_decode(prefixes: list[str]) -> bool:
     graphs with the forward context's mode NONE, and PIECEWISE ones, which
     report capturing too, with PIECEWISE), and attention metadata without
     prefills for every attention layer and index cache in `prefixes`."""
-    attn_metadata = services.step.attn_metadata
-    if services.step.graph_mode == CUDAGraphMode.PIECEWISE or not attn_metadata:
+    attn_metadata = get_forward_context().attn_metadata
+    if (
+        get_forward_context().cudagraph_runtime_mode == CUDAGraphMode.PIECEWISE
+        or not attn_metadata
+    ):
         return False
     for prefix in prefixes:
         metadata = attn_metadata.get(prefix)
@@ -132,12 +135,12 @@ class SpecializedDecode:
         self.stages = default_stages(config, backbone) if stages is None else stages
         if any(not impls for impls in self.stages):
             raise ValueError(
-                "decode_backend=latency_specialized has no implementation of "
+                "--specialized-model low_latency has no implementation of "
                 f"some stage for the {config.cache_dtypes} caches"
             )
         if backbone.use_mega_moe:
             raise ValueError(
-                "decode_backend=latency_specialized does not run the MegaMoE experts"
+                "--specialized-model low_latency does not run the MegaMoE experts"
             )
         self.plans: list[LayerPlan] = []
         prefixes: set[str] = set()
@@ -170,12 +173,12 @@ class SpecializedDecode:
         # unsupported() refuses the NVFP4 caches that select the other impls.
         if not isinstance(attn.indexer.impl, MiniMaxM3IndexerMSAImpl):
             raise ValueError(
-                "decode_backend=latency_specialized needs the MSA indexer, not "
+                "--specialized-model low_latency needs the MSA indexer, not "
                 f"{type(attn.indexer.impl).__name__}"
             )
         if not isinstance(attn.impl, MiniMaxM3SparseMSAImpl):
             raise ValueError(
-                "decode_backend=latency_specialized needs the MSA sparse "
+                "--specialized-model low_latency needs the MSA sparse "
                 f"attention, not {type(attn.impl).__name__}"
             )
 
@@ -198,17 +201,22 @@ class SpecializedDecode:
         if (
             intermediate_tensors is not None
             or not 0 < rows <= self.max_rows
-            or not services.step.attn_metadata
+            or not is_forward_context_available()
+            or not get_forward_context().attn_metadata
         ):
             return None
-        if not services.step.is_capturing:
+        if not torch.cuda.is_current_stream_capturing():
             # The eager run before each capture (and every eager step) runs the stock
             # layers, which also compiles the stock kernels.
             return None
         if not captures_pure_decode(self._prefixes):
             return None
         self.fast_sizes.add(rows)
-        logger.info_once("MiniMax-M3.1 low-latency decode captures %d-row steps", rows)
+        logger.info_once(
+            "MiniMax-M3.1 low-latency decode captures %d-row steps",
+            rows,
+            scope="process",
+        )
         return DecodeStep(rows=rows, stages=self.stages.select(rows), executor=self)
 
     def run(

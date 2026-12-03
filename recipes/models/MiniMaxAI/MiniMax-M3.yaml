@@ -239,8 +239,8 @@ variants:
       - "true"
       - "--attention_config.indexer_kv_dtype"
       - "fp8"
-      - "--attention_config.minimax_m3_msa_decode_backend"
-      - "cutlass"
+      - "--model-options"
+      - '{"msa_decode_backend": "cutlass"}'
     extra_env:
       VLLM_FLOAT32_MATMUL_PRECISION: "high"
       VLLM_FLASHINFER_ALLREDUCE_BACKEND: "trtllm"
@@ -411,7 +411,7 @@ presets:
         label: "15"
         concurrency: 15
         args: ["--max-num-seqs", "30", "--max-cudagraph-capture-size", "120"]
-        remove_args: ["--attention_config.minimax_m3_msa_decode_backend"]
+        remove_args: ["--model-options"]
         select: { kv_offload: "off" }
       c30:
         label: "30 (KV offload)"
@@ -426,7 +426,7 @@ presets:
         label: "32 (KV offload)"
         concurrency: 32
         args: ["--max-num-seqs", "64", "--max-cudagraph-capture-size", "256"]
-        remove_args: ["--attention_config.minimax_m3_msa_decode_backend"]
+        remove_args: ["--model-options"]
         select: { kv_offload: simple }
         env: { VLLM_USE_SIMPLE_KV_OFFLOAD: "1" }
         json_args:
@@ -553,7 +553,7 @@ presets:
         concurrency: 1
         tp: 8
         args: ["--max-num-seqs", "2", "--gpu-memory-utilization", "0.95"]
-        remove_args: ["--attention_config.minimax_m3_msa_decode_backend"]
+        remove_args: ["--model-options"]
         env: { VLLM_FLASHINFER_ALLREDUCE_BACKEND: "trtllm" }
         select: { kv_offload: "off" }
         json_args:
@@ -563,7 +563,7 @@ presets:
         concurrency: 20
         tp: 4
         args: ["--max-num-seqs", "30", "--max-num-active-seqs", "6", "--gpu-memory-utilization", "0.95"]
-        remove_args: ["--attention_config.minimax_m3_msa_decode_backend"]
+        remove_args: ["--model-options"]
         env: { VLLM_FLASHINFER_ALLREDUCE_BACKEND: "trtllm" }
         select: { kv_offload: "off" }
         json_args:
@@ -573,7 +573,7 @@ presets:
         concurrency: 24
         tp: 4
         args: ["--max-num-seqs", "7", "--gpu-memory-utilization", "0.95"]
-        remove_args: ["--attention_config.minimax_m3_msa_decode_backend"]
+        remove_args: ["--model-options"]
         env: { VLLM_FLASHINFER_ALLREDUCE_BACKEND: "mnnvl" }
         select: { kv_offload: "off" }
         json_args:
@@ -762,7 +762,7 @@ presets:
     strategy: single_node_tp
     variants: [mxfp4]
     workload: "Agentic (InferenceX AgentX)"
-    description: "MXFP4 with the GQA EAGLE3 draft (three tokens), thinking on and no offload; TP4 enables the pinned image's monokernel, while TP2 uses ordinary decode."
+    description: "MXFP4 with the GQA EAGLE3 draft (three tokens), thinking on and no offload; TP4 runs the monokernel (`--specialized-model ffn_launch`), while TP2 uses ordinary decode."
     source: { label: "InferenceX #4418", href: "https://github.com/SemiAnalysisAI/InferenceX/pull/4418", key: "minimaxm3-fp4-mi355x-vllm-agentic-mtp", revision: f10885621773d1f900b6b4d002ee37863e583af3 }
     image: "vllm/vllm-openai-rocm:nightly-df6603f0583375f244d1ac6d36265462b7490392@sha256:81899892d73777a4ae81e16f39e749169687f29249505eb4c56da83bd097d41c"
     tp: 4
@@ -807,16 +807,16 @@ presets:
         cudagraph_mode: "FULL_DECODE_ONLY"
         cudagraph_capture_sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 48, 64, 72, 80, 88, 96, 104, 112, 120, 128]
     points:
-      tp4_c1: { label: "1 (TP4)", concurrency: 1, args: ["--max-num-seqs", "2", "--monokernel"] }
-      tp4_c4: { label: "4 (TP4)", concurrency: 4, args: ["--max-num-seqs", "8", "--monokernel"] }
-      tp4_c5: { label: "5 (TP4)", concurrency: 5, args: ["--max-num-seqs", "10", "--monokernel"] }
-      tp4_c8: { label: "8 (TP4)", concurrency: 8, args: ["--max-num-seqs", "16", "--monokernel"] }
-      tp4_c10: { label: "10 (TP4)", concurrency: 10, args: ["--max-num-seqs", "20", "--monokernel"] }
-      tp4_c12: { label: "12 (TP4)", concurrency: 12, args: ["--max-num-seqs", "24", "--monokernel"] }
-      tp4_c15: { label: "15 (TP4)", concurrency: 15, args: ["--max-num-seqs", "30", "--monokernel"] }
-      tp4_c20: { label: "20 (TP4)", concurrency: 20, args: ["--max-num-seqs", "40", "--monokernel"] }
-      tp4_c24: { label: "24 (TP4)", concurrency: 24, args: ["--max-num-seqs", "48", "--monokernel"] }
-      tp4_c32: { label: "32 (TP4)", concurrency: 32, args: ["--max-num-seqs", "64", "--monokernel"] }
+      tp4_c1: { label: "1 (TP4)", concurrency: 1, args: ["--max-num-seqs", "2", "--specialized-model", "ffn_launch"] }
+      tp4_c4: { label: "4 (TP4)", concurrency: 4, args: ["--max-num-seqs", "8", "--specialized-model", "ffn_launch"] }
+      tp4_c5: { label: "5 (TP4)", concurrency: 5, args: ["--max-num-seqs", "10", "--specialized-model", "ffn_launch"] }
+      tp4_c8: { label: "8 (TP4)", concurrency: 8, args: ["--max-num-seqs", "16", "--specialized-model", "ffn_launch"] }
+      tp4_c10: { label: "10 (TP4)", concurrency: 10, args: ["--max-num-seqs", "20", "--specialized-model", "ffn_launch"] }
+      tp4_c12: { label: "12 (TP4)", concurrency: 12, args: ["--max-num-seqs", "24", "--specialized-model", "ffn_launch"] }
+      tp4_c15: { label: "15 (TP4)", concurrency: 15, args: ["--max-num-seqs", "30", "--specialized-model", "ffn_launch"] }
+      tp4_c20: { label: "20 (TP4)", concurrency: 20, args: ["--max-num-seqs", "40", "--specialized-model", "ffn_launch"] }
+      tp4_c24: { label: "24 (TP4)", concurrency: 24, args: ["--max-num-seqs", "48", "--specialized-model", "ffn_launch"] }
+      tp4_c32: { label: "32 (TP4)", concurrency: 32, args: ["--max-num-seqs", "64", "--specialized-model", "ffn_launch"] }
       tp2_c1: { label: "1 (TP2)", concurrency: 1, tp: 2, args: ["--max-num-seqs", "2"] }
       tp2_c2: { label: "2 (TP2)", concurrency: 2, tp: 2, args: ["--max-num-seqs", "4"] }
     runbook: |
@@ -832,9 +832,10 @@ presets:
 
       TP4 enables the [pinned `df6603f` monokernel](https://github.com/vllm-project/vllm/blob/df6603f0583375f244d1ac6d36265462b7490392/vllm/models/minimax_m3/amd/specialized_decode/runtime/spec.py).
       It handles supported physical decode widths 1–16 with EAGLE3 K3; larger or
-      mixed steps fall back to ordinary decode. TP2 omits `--monokernel` because
+      mixed steps fall back to ordinary decode. TP2 omits `--specialized-model ffn_launch` because
       this implementation requires TP4. The profile reproduces that image, not
-      later monokernel implementations or general MiniMax-M3 defaults.
+      later monokernel implementations or general MiniMax-M3 defaults; the pinned
+      image predates `--specialized-model` and took `--monokernel` instead.
 
       [Source run 39890471932](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/39890471932)
       contains the twelve throughput points and their real-verification evals.

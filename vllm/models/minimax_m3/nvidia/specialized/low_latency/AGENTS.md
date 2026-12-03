@@ -1,10 +1,11 @@
 # MiniMax-M3.1 low-latency decode (NVIDIA specialized directory)
 
 A decode executor for small decode batches of MiniMax-M3.1-Flash on GB300
-(and B200/GB200). It is a specialized directory (`vllm.specialized`):
-`__init__.py` declares `SUPPORTS` and `MODEL`/`DRAFT_MODEL`, and
-routing runs it only when pinned (`--specialized-model low_latency`) or
-required, since `default_on=False`. Otherwise the general model runs. The executor
+(and B200/GB200). It is a specialized directory (see `vllm/models/README.md`):
+`__init__.py` declares its `MODEL_INFO` (`replaces`, `supports`, `features`,
+`default_on`, `speculators`, `preset`), and routing runs it only when named
+(`--specialized-model low_latency`), since `default_on=False`. Otherwise the
+general model runs. The executor
 runs the target model's decoder layers; the DSpark drafter keeps its stock
 model but, with the switch on, samples its Markov chain in one kernel per
 position (`drafter.py`), fuses its norms with the next MXFP8 quantize
@@ -14,9 +15,10 @@ MiniMax-M3 decode kernels.
 
 ## Scope
 
-`SUPPORTS` and `check()` (`__init__.py`) list what the deployment must have;
-routing prints every unmet one with the flag to add. Nothing is filled in, so a
-recipe passes `--block-size 128 --kv-cache-dtype fp8 -ac.indexer_kv_dtype fp8`:
+`supports()` and `features` (`__init__.py`) list what the deployment must have;
+routing prints every unmet one with the flag to add. When pinned, `preset`
+fills `--block-size 128 --kv-cache-dtype fp8 -ac.indexer_kv_dtype fp8` unless
+the user sets them (a conflicting value then fails startup):
 
 - GPU: SM100 (B200/GB200) or SM103 (B300/GB300).
 - Kernels: every kernel is CuTe DSL (`nvidia-cutlass-dsl`, a vLLM
@@ -40,9 +42,9 @@ recipe passes `--block-size 128 --kv-cache-dtype fp8 -ac.indexer_kv_dtype fp8`:
   forward, so the executor skipping the stock attention layers does not affect
   it (`STEP_LEVEL_KV_CONNECTORS`).
 
-The GPU check is rank-local, so the ranks' results are combined with a MIN
-all-reduce over the TP group: if any rank misses a requirement, every rank
-raises, rather than some ranks running the executor and others the stock
+Every rank reruns `supports()` on its own config and the ranks combine the
+result with a MIN all-reduce: if any rank declines, startup fails (the
+directory is named), rather than some ranks running the executor and others the stock
 layers, which would issue different collectives and hang.
 
 The stock decode to compare against is the same deployment with the switch
@@ -52,11 +54,11 @@ off (fp8 KV + fp8 index cache), not the recipe's NVFP4 default.
 
 | File | Contents |
 | --- | --- |
-| `__init__.py` | Declarations: `SUPPORTS`, `check()`, `MODEL`, `DRAFT_MODEL` (import-light) |
-| `config.py` | Row caps, `DecodeConfig` (query length, cache dtypes), `decode_config()` |
+| `__init__.py` | Declaration: `supports()` and `MODEL_INFO` (import-light: `vllm.models.model_info`, the standard library and `config.py`'s constants) |
+| `config.py` | Row caps, `DecodeConfig` (query length, cache dtypes), `decode_config()`; standard library only at import, since the declaration reads it |
 | `model.py` | `LowLatencyMiniMaxM3`: the general language model plus the executor and peer target logits (built in `process_weights_after_loading()`, warmed up in `warmup()`) |
-| `draft.py` | `LowLatencyMiniMaxM3DSpark`: the general DSpark draft model plus the fused Markov sampler (`sample_sequential`) and the TP-split context projection (`combine_hidden_states`) |
-| `EXCEPTIONS.py` | Core internals still imported directly, and patched objects |
+| `speculator.py` | `LowLatencyDSpark`: the general DSpark speculator with `draft_model_class` set to the draft below; its `warmup()` compiles the fused sampler |
+| `draft.py` | `LowLatencyMiniMaxM3DSpark`: the general DSpark draft model plus the fused Markov sampler (`sample_sequential`, a draft hook DSpark probes, so it stays on the draft) and the TP-split context projection (`combine_hidden_states`) |
 | `stages.py` | The stage interface: one ABC per stage, with tensor shapes and dtypes; `Stages` (implementations per stage) and `StepStages` (one per stage, for a step) |
 | `stock.py` | Every stage on the ops the stock layers run (the stock-op chain) |
 | `kernel_stages.py` | The `kernels/` registry entries behind the stage interfaces (`Kernel*` adapters) and `KernelContext` (peer transport, bound buffers, kernel instances, per-step page rows and sparse lengths) |
@@ -69,8 +71,7 @@ off (fp8 KV + fp8 index cache), not the recipe's NVFP4 default.
 
 The general tier knows nothing of this directory. The executor needs the
 general model's fused MoE finalize sized for `MAX_ROWS` tokens, which the
-general model reads from `additional_config` (`nvidia/fused_finalize.py`) and
-`check()` requires. The model runner, the CUDA graph manager and the DSpark speculator
+general model derives from config (`nvidia/fused_finalize.py`). The model runner, the CUDA graph manager and the DSpark speculator
 run as for any model. The executor returns the aux hidden states as the stock
 forward does (clones of the residual stream, one `[rows, hidden]` tensor per
 aux layer), and the drafter's FLASHINFER_TS metadata is built eagerly before
@@ -236,16 +237,19 @@ this package runs.
 GB300, TP4:
 
 ```bash
-vllm serve MiniMaxAI/MiniMax-M3.1-Flash -tp 4 --block-size 128 \
+vllm serve MiniMaxAI/MiniMax-M3.1-Flash -tp 4 \
   --disable-hybrid-kv-cache-manager --async-scheduling \
-  --kv-cache-dtype fp8 --attention-config '{"indexer_kv_dtype": "fp8"}' \
   --compilation-config '{"cudagraph_mode": "FULL_AND_PIECEWISE"}' \
-  --speculative-config '{"method": "dspark", "num_speculative_tokens": 7, "attention_backend": "FLASHINFER_TS"}' \
+  --speculative-config '{"method": "dspark", "num_speculative_tokens": 7, "draft_sample_method": "probabilistic", "attention_backend": "FLASHINFER_TS"}' \
   --specialized-model low_latency
 ```
 
-The log shows `Specialized routing: ...: nvidia/specialized/low_latency` and
-`MiniMax-M3.1 low-latency decode for FULL-graph decode steps of up to 64 rows`.
+The log shows `Specialized routing: nvidia/specialized/low_latency preset filled ...`,
+`Specialized routing: ...: nvidia/specialized/low_latency` and
+`MiniMax-M3.1 low-latency decode for FULL-graph decode steps of up to 64 rows`;
+every rank logs the row counts it captures and `DSpark Markov sampling: fused`.
+The fused sampler needs probabilistic drafting: under greedy drafting it logs
+why it runs stock and `check_fast_path` in the e2e test fails.
 
 ## Not yet
 
@@ -254,4 +258,4 @@ The log shows `Specialized routing: ...: nvidia/specialized/low_latency` and
   sparse decode's plan cache must be audited for host reads first.
 - A low-batch target LM head / fused rejection sampler.
 - The fused post + MoE engine above 8 rows (the c = 2..8 steps at K = 7).
-- TP 8/16 (`SUPPORTS.tp` is TP 4 only).
+- TP 8/16 (`supports()` accepts TP 4 only).

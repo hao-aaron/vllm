@@ -118,7 +118,7 @@ class DefaultModelState(ModelState):
         if self.prompt_embeds_state is not None:
             self.prompt_embeds_state.apply_staged_writes()
 
-    def dummy_inputs_embeds(
+    def _dummy_inputs_embeds(
         self, num_tokens: int, input_ids: torch.Tensor | None = None
     ) -> torch.Tensor:
         """Pre-allocated inputs_embeds buffer for dummy runs.
@@ -134,7 +134,7 @@ class DefaultModelState(ModelState):
             inputs_embeds[: input_ids.shape[0]] = self.model.embed_input_ids(input_ids)
         return inputs_embeds[:num_tokens]
 
-    def prepare_inputs_embeds(
+    def _inputs_embeds(
         self,
         scheduled_encoder_inputs: dict[str, list[int]],
         input_batch: InputBatch,
@@ -181,10 +181,25 @@ class DefaultModelState(ModelState):
         return mm_embeds, is_mm_embed
 
     def prepare_inputs(
-        self, input_batch: InputBatch, req_states: RequestState
+        self,
+        input_batch: InputBatch,
+        req_states: RequestState,
+        scheduled_encoder_inputs: dict[str, list[int]] | None,
     ) -> dict[str, torch.Tensor | None]:
+        model_inputs: dict[str, torch.Tensor | None] = {}
+        if self.uses_inputs_embeds:
+            if scheduled_encoder_inputs is None:
+                # Dummy step: the model reads embeddings instead of the ids.
+                num_tokens = input_batch.num_tokens_after_padding
+                model_inputs["inputs_embeds"] = self._dummy_inputs_embeds(
+                    num_tokens, input_batch.input_ids[:num_tokens]
+                )
+            else:
+                model_inputs["inputs_embeds"] = self._inputs_embeds(
+                    scheduled_encoder_inputs, input_batch, req_states
+                )
         if self.rope_state is None:
-            return {}  # Common case (1D positions).
+            return model_inputs  # Common case (1D positions).
 
         self.rope_state.prepare_positions(
             input_batch.idx_mapping[: input_batch.num_reqs],
@@ -193,12 +208,13 @@ class DefaultModelState(ModelState):
             input_batch.positions,
         )
         positions = self.rope_state.get_positions(input_batch.num_tokens_after_padding)
-        return {"positions": positions}
+        model_inputs["positions"] = positions
+        return model_inputs
 
     def prepare_dummy_inputs(self, num_reqs: int, num_tokens: int) -> dict[str, Any]:
         model_inputs = {}
         if self.supports_mm_inputs or self.prompt_embeds_state is not None:
-            model_inputs["inputs_embeds"] = self.dummy_inputs_embeds(num_tokens)
+            model_inputs["inputs_embeds"] = self._dummy_inputs_embeds(num_tokens)
         if self.rope_state is not None:
             model_inputs["positions"] = self.rope_state.get_positions(num_tokens)
         return model_inputs

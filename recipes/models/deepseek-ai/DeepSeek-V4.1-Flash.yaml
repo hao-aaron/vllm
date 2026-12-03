@@ -41,7 +41,7 @@ model:
   min_vllm_version: "0.31.0"
   default_frontend: rust
   docker_image:
-    # ROCm 10.0 nightly channel. MI355X's --monokernel (vllm-project/vllm#60397,
+    # ROCm 10.0 nightly channel. MI355X's mono decode (vllm-project/vllm#60397,
     # #61082), paged MXFP4 indexer (#58671) and Gluon sparse MLA (#53492), and
     # MI325X's gfx942 monokernel (#60731), are on main but not in 0.31.0, so AMD
     # stays on the nightly image the AMD rows were verified on; the MI325X and
@@ -146,8 +146,8 @@ variants:
         extra_env:
           VLLM_USE_V2_MODEL_RUNNER: "1"
           PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
-      # --monokernel is on main, not in the 0.31.0 wheel, which rejects the
-      # flag. MI355X also needs the ROCm MXFP4 indexer. Drop these once a
+      # The mono decode is on main, not in the 0.31.0 wheel, which rejects
+      # its flag. MI355X also needs the ROCm MXFP4 indexer. Drop these once a
       # release ships them.
       mi325x:
         install:
@@ -284,7 +284,8 @@ strategy_overrides:
           - "--compilation-config"
           - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
           # gfx942 mono decode (vllm-project/vllm#60731): TP4, up to 42 rows.
-          - "--monokernel"
+          - "--specialized-model"
+          - "mono"
         extra_env:
           VLLM_USE_BREAKABLE_CUDAGRAPH: "0"
       mi355x:
@@ -302,8 +303,8 @@ strategy_overrides:
           # launches a layer on all 40 backbone layers for decode steps of up to
           # 48 rows, i.e. up to concurrency 8 with five DSpark drafts. Larger
           # steps take the regular path, so the gain fades as concurrency rises.
-          # Replaces the VLLM_ROCM_MONO_DECODE environment variable.
-          - "--monokernel"
+          - "--specialized-model"
+          - "mono"
         extra_env:
           # Aiter's Gluon sparse-MLA kernel, gfx950 only
           # (vllm-project/vllm#53492).
@@ -878,8 +879,8 @@ presets:
       - '{"enable_flashinfer_autotune":true}'
       - "--engram-config"
       - '{"cpu_offload":true,"use_thp":true}'
-      - "--additional-config"
-      - '{"decode_backend":"latency_specialized"}'
+      - "--specialized-model"
+      - "low_latency"
     env:
       VLLM_USE_V2_MODEL_RUNNER: "1"
       # FlashInfer autotuning lengthens the first startup.
@@ -937,7 +938,7 @@ presets:
       [vllm-project/vllm#61868](https://github.com/vllm-project/vllm/pull/61868) (on main
       since 2026-10-21) and its DSpark draft path from
       [vllm-project/vllm#61869](https://github.com/vllm-project/vllm/pull/61869) (open), so
-      `decode_backend` needs this image or a build carrying both.
+      `--specialized-model low_latency` needs a build carrying both.
 
   b300_agentx_dep:
     label: "AgentX DEP2"
@@ -1097,7 +1098,8 @@ presets:
       - "--max-cudagraph-capture-size"
       - "1024"
       - "--disable-uvicorn-access-log"
-      - "--monokernel"
+      - "--specialized-model"
+      - "mono"
     env:
       OMP_NUM_THREADS: "1"
       PYTHONUNBUFFERED: "1"
@@ -1113,42 +1115,42 @@ presets:
         label: "1 (TP8)"
         concurrency: 1
         tp: 8
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         json_args:
           "--engram-config": { cpu_offload: false }
       tp8_c2:
         label: "2 (TP8)"
         concurrency: 2
         tp: 8
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         json_args:
           "--engram-config": { cpu_offload: false }
       tp8_c4:
         label: "4 (TP8)"
         concurrency: 4
         tp: 8
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         json_args:
           "--engram-config": { cpu_offload: false }
       tp8_c8:
         label: "8 (TP8)"
         concurrency: 8
         tp: 8
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         json_args:
           "--engram-config": { cpu_offload: false }
       tp8_c16:
         label: "16 (TP8)"
         concurrency: 16
         tp: 8
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         json_args:
           "--engram-config": { cpu_offload: false }
       tp8_c32:
         label: "32 (TP8)"
         concurrency: 32
         tp: 8
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         json_args:
           "--engram-config": { cpu_offload: false }
       tp4_c1:
@@ -1180,7 +1182,7 @@ presets:
         label: "1 (TP2)"
         concurrency: 1
         tp: 2
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         args:
           - "--max-num-seqs"
           - "16"
@@ -1192,7 +1194,7 @@ presets:
         label: "2 (TP2)"
         concurrency: 2
         tp: 2
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         args:
           - "--max-num-seqs"
           - "16"
@@ -1204,7 +1206,7 @@ presets:
         label: "4 (TP2)"
         concurrency: 4
         tp: 2
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         args:
           - "--max-num-seqs"
           - "16"
@@ -1216,7 +1218,7 @@ presets:
         label: "8 (TP2)"
         concurrency: 8
         tp: 2
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         args:
           - "--max-num-seqs"
           - "16"
@@ -1228,7 +1230,7 @@ presets:
         label: "16 (TP2)"
         concurrency: 16
         tp: 2
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         args:
           - "--max-num-seqs"
           - "32"
@@ -1240,7 +1242,7 @@ presets:
         label: "32 (TP2)"
         concurrency: 32
         tp: 2
-        remove_args: ["--monokernel"]
+        remove_args: ["--specialized-model"]
         args:
           - "--max-num-seqs"
           - "64"
@@ -1610,7 +1612,7 @@ presets:
         label: "1"
         concurrency: 1
     runbook: |
-      `--monokernel` runs at TP8 only on builds that carry
+      `--specialized-model mono` runs at TP8 only on builds that carry
       [vllm-project/vllm#64101](https://github.com/vllm-project/vllm/pull/64101)
       (merged 2026-10-29); earlier builds refuse it outside TP2 and TP4. The pinned
       nightly is 17 commits past that merge.
@@ -1647,7 +1649,7 @@ presets:
       kv_offload: umbp
     # The MI355X kernels the TP rows get from strategy_overrides.single_node_tp
     # (MXFP4 indexer, block size 128, AITER sparse MLA) are restated here: DEP
-    # does not inherit them. --monokernel stays off, since mono decode rejects DP.
+    # does not inherit them. The mono decode stays off, since it rejects DP.
     args:
       - "--data-parallel-size"
       - "2"
@@ -1921,7 +1923,7 @@ guide: |
     The launch-day `deepseekv41-flash-0909` image is no longer needed.
   - On AMD the Docker tab uses `vllm/vllm-openai-rocm:nightly-rocm100`, the ROCm 10.0
     nightly the AMD rows were verified on. **MI355X and MI325X need it**: their
-    commands pass `--monokernel`, and MI355X also passes the ROCm MXFP4 indexer.
+    commands pass `--specialized-model mono`, and MI355X also passes the ROCm MXFP4 indexer.
     Both are on `main` but not in 0.31.0, so the Install block offers only Docker
     on those two SKUs. MI300X and MI350X also run from the ROCm pip wheel.
   - The Rust OpenAI frontend is selected by default in the command builder. Switch
@@ -1976,11 +1978,10 @@ guide: |
   default `cpu_offload` on through `VLLM_PLE_CPU_OFFLOAD`, so set it explicitly
   rather than inheriting the default.
 
-  `--monokernel` selects the mono decode layer from
+  `--specialized-model mono` selects the mono decode layer from
   [vllm-project/vllm#60397](https://github.com/vllm-project/vllm/pull/60397),
   which [vllm-project/vllm#61082](https://github.com/vllm-project/vllm/pull/61082)
-  extended to all 40 backbone layers and moved from the
-  `VLLM_ROCM_MONO_DECODE` environment variable to this flag. Two persistent
+  extended to all 40 backbone layers. Two persistent
   launches cover a layer for decode steps of up to 48 rows, which with five
   DSpark drafts is concurrency 8; larger steps fall back to the regular path, so
   the gain is largest at low concurrency and fades as concurrency rises.
@@ -2025,7 +2026,7 @@ guide: |
   (`--compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY"}'`), with prefill
   eager.
 
-  This recipe does not pass `--monokernel`. With the kernels' weight copies
+  This recipe does not pass `--specialized-model mono`. With the kernels' weight copies
   included, #60731 measured 170.11 GiB of weights a rank. At
   `--gpu-memory-utilization 0.9` a 192 GiB MI300X leaves about 2.7 GiB beside
   those weights.
@@ -2054,7 +2055,7 @@ guide: |
   (`--compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY"}'`); prefill runs
   eagerly.
 
-  `--monokernel` selects the gfx942 mono decode kernels from
+  `--specialized-model mono` selects the gfx942 mono decode kernels from
   [vllm-project/vllm#60731](https://github.com/vllm-project/vllm/pull/60731).
   They run at TP4 only, on decode steps of up to 42 rows (7 requests with
   five DSpark drafts). Larger steps, prefill, and mixed batches take the

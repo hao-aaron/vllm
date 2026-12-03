@@ -120,6 +120,7 @@ from vllm.config.utils import get_field, replace
 from vllm.config.vllm import OptimizationLevel, PerformanceMode
 from vllm.config.watermarking import WatermarkConfig
 from vllm.logger import configure_logging_if_needed, init_logger, suppress_logging
+from vllm.models._routing import apply_preset
 from vllm.platforms import CpuArchEnum, current_platform
 from vllm.plugins import load_general_plugins
 from vllm.ray.lazy_utils import is_in_ray_actor, is_ray_initialized
@@ -773,7 +774,6 @@ class EngineArgs:
     enable_flashinfer_autotune: bool = get_field(
         KernelConfig, "enable_flashinfer_autotune"
     )
-    monokernel: bool = get_field(KernelConfig, "monokernel")
     worker_cls: str = ParallelConfig.worker_cls
     worker_extension_cls: str = ParallelConfig.worker_extension_cls
 
@@ -794,9 +794,7 @@ class EngineArgs:
     generation_config: str = ModelConfig.generation_config
     enable_sleep_mode: bool = ModelConfig.enable_sleep_mode
     specialized_model: str = ModelConfig.specialized_model
-    specialized_model_options: dict[str, Any] = get_field(
-        ModelConfig, "specialized_model_options"
-    )
+    model_options: dict[str, Any] = get_field(ModelConfig, "model_options")
     sleep_mode_backend: str = ModelConfig.sleep_mode_backend
     sleep_mode_offload_cudagraph: bool = ModelConfig.sleep_mode_offload_cudagraph
     sleep_preserve_parameter_names: list[str] = get_field(
@@ -1053,8 +1051,8 @@ class EngineArgs:
             "--specialized-model", **model_kwargs["specialized_model"]
         )
         model_group.add_argument(
-            "--specialized-model-options",
-            **model_kwargs["specialized_model_options"],
+            "--model-options",
+            **model_kwargs["model_options"],
         )
         model_group.add_argument(
             "--sleep-mode-backend", **model_kwargs["sleep_mode_backend"]
@@ -1874,7 +1872,6 @@ class EngineArgs:
             "--enable-flashinfer-autotune",
             **kernel_kwargs["enable_flashinfer_autotune"],
         )
-        kernel_group.add_argument("--monokernel", **kernel_kwargs["monokernel"])
         moe_backend_kwargs = kernel_kwargs["moe_backend"]
         moe_backend_kwargs["type"] = lambda s: s.lower().replace("-", "_")
         kernel_group.add_argument("--moe-backend", **moe_backend_kwargs)
@@ -2083,7 +2080,7 @@ class EngineArgs:
             override_generation_config=self.override_generation_config,
             enable_sleep_mode=self.enable_sleep_mode,
             specialized_model=self.specialized_model,
-            specialized_model_options=self.specialized_model_options,
+            model_options=self.model_options,
             sleep_mode_backend=self.sleep_mode_backend,
             sleep_mode_offload_cudagraph=self.sleep_mode_offload_cudagraph,
             sleep_preserve_parameter_names=self.sleep_preserve_parameter_names,
@@ -2313,6 +2310,7 @@ class EngineArgs:
             )
 
         model_config = self.create_model_config()
+        apply_preset(self, model_config)
         self.model = model_config.model
         self.model_weights = model_config.model_weights
         self.tokenizer = model_config.tokenizer
@@ -2851,8 +2849,6 @@ class EngineArgs:
                     "are mutually exclusive"
                 )
             kernel_config.enable_flashinfer_autotune = self.enable_flashinfer_autotune
-        if self.monokernel:
-            kernel_config.monokernel = True
         if self.moe_backend != "auto":
             kernel_config.moe_backend = self.moe_backend
         if self.linear_backend != "auto":

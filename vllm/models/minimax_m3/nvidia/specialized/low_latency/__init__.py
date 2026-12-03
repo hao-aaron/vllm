@@ -5,7 +5,7 @@ to `MAX_ROWS` rows over the general backbone, at TP4 on SM100/SM103, with a
 fused DSpark drafter. Other steps run the general layers.
 """
 
-from vllm.specialized.declare import RouteConfig, Support
+from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
 
 from .config import (
     INDEXER_KV_DTYPES,
@@ -18,58 +18,58 @@ from .config import (
 )
 
 
-def check(cfg: RouteConfig) -> list[str]:
-    """Settings the `Support` fields don't cover."""
+def supports(cfg: RouteConfig) -> list[str]:
+    """Reasons this directory declines `cfg`; empty accepts."""
+    out = mismatches(
+        cfg,
+        arch={"sm100", "sm103"},
+        libraries={"nvidia-cutlass-dsl": "4.0"},
+        checkpoint={"modelopt_mxfp8"},
+        expert_quantization={"nvfp4"},
+        kv_cache_dtype=set(KV_CACHE_DTYPES),
+        indexer_kv_dtype=set(INDEXER_KV_DTYPES),
+        # Connectors with per-layer hooks would run inside the executor's layers.
+        kv_connector={None, *STEP_LEVEL_KV_CONNECTORS},
+        # MegaMoE replaces the TRTLLM-gen experts the executor reads.
+        moe_backend={"auto", "flashinfer_trtllm"},
+        tp=set(SUPPORTED_TP_SIZES),
+        pp={1},
+        dp={1},
+        ep={1},
+        dcp={1},
+        pcp={1},
+        micro_batching=False,
+        graph_mode={"FULL_AND_PIECEWISE", "FULL_DECODE_ONLY"},
+        compile=False,
+        speculation={None, "dspark"},
+        num_speculative_tokens=set(range(MAX_SPECULATIVE_TOKENS + 1)),
+        block_size={PAGE_SIZE},
+        max_model_len=range(1, MAX_PAGES * PAGE_SIZE + 1),
+        role={"colocated"},
+    )
     s = cfg.settings
-    out = []
     if s.scheduler_config.async_scheduling is False:
         out.append("async scheduling off")
     attention = s.attention_config
-    if attention.indexer_kv_dtype not in INDEXER_KV_DTYPES:
-        out.append(
-            f"indexer_kv_dtype {attention.indexer_kv_dtype}, needs fp8 "
-            "(set -ac.indexer_kv_dtype fp8)"
-        )
     if attention.indexer_decode_cp or attention.minimax_m3_indexer_cp:
         out.append("indexer context parallelism")
     spec = s.speculative_config
     if spec is not None and spec.enable_adaptive_verification:
         out.append("adaptive verification")
-    kv = s.kv_transfer_config
-    if kv is not None and kv.kv_connector not in STEP_LEVEL_KV_CONNECTORS:
-        out.append(f"KV connector {kv.kv_connector} has per-layer hooks")
     return out
 
 
-SUPPORTS = Support(
-    arch={"sm100", "sm103"},
-    libraries={"nvidia-cutlass-dsl": "4.0"},
-    checkpoint={"modelopt_mxfp8"},
-    expert_quantization={"nvfp4"},
-    kv_cache_dtype=set(KV_CACHE_DTYPES),
-    # MegaMoE replaces the TRTLLM-gen experts the executor reads.
-    moe_backend={"auto", "flashinfer_trtllm"},
-    tp=set(SUPPORTED_TP_SIZES),
-    pp={1},
-    dp={1},
-    ep={1},
-    dcp={1},
-    pcp={1},
-    micro_batching=False,
-    graph_mode={"FULL_AND_PIECEWISE", "FULL_DECODE_ONLY"},
-    compile=False,
-    speculation={None, "dspark"},
-    num_speculative_tokens=set(range(MAX_SPECULATIVE_TOKENS + 1)),
-    block_size={PAGE_SIZE},
-    max_model_len=range(1, MAX_PAGES * PAGE_SIZE + 1),
-    role={"colocated"},
+MODEL_INFO = ModelInfo(
+    # The VL wrapper stays general and builds this text model through the registry.
+    replaces={"MiniMaxM3SparseForCausalLM": "model:LowLatencyMiniMaxM3"},
+    supports=supports,
     features={"multimodal", "kv_transfer"},
-    # Not yet validated for `auto`: runs only when pinned or required.
+    # Not yet validated for `auto`: runs only when named.
     default_on=False,
-    check=check,
+    speculators={"dspark": "speculator:LowLatencyDSpark"},
+    preset={
+        "kv_cache_dtype": "fp8",
+        "block_size": PAGE_SIZE,
+        "attention_config": {"indexer_kv_dtype": "fp8"},
+    },
 )
-
-
-# The VL wrapper stays general and builds this text model through the registry.
-MODEL = {"MiniMaxM3SparseForCausalLM": "model:LowLatencyMiniMaxM3"}
-DRAFT_MODEL = {"dspark": "draft:LowLatencyMiniMaxM3DSpark"}

@@ -8,7 +8,7 @@ from typing import Any
 
 import torch.nn as nn
 
-from vllm.specialized.model import Model
+from vllm.models.model import Model
 
 
 def get_language_model(model: nn.Module) -> nn.Module:
@@ -43,7 +43,7 @@ def get_topk_indices_buffer(model: nn.Module) -> Any:
 
 
 def draft_hook(draft: nn.Module, name: str) -> Callable[..., Any] | None:
-    """A draft hook (`vllm.specialized.model.DRAFT_HOOKS`) if the draft has it;
+    """A draft hook (e.g. `sample_sequential`) if the draft has it;
     plain draft models may still define it on their inner `.model`."""
     hook = getattr(draft, name, None)
     if hook is None and not isinstance(draft, Model):

@@ -17,7 +17,7 @@ steps:
   - vllm/logging_utils/
   - vllm/platforms/
   - vllm/sequence.py
-  - vllm/specialized/
+  - tools/pre_commit/specialized_lint.py
   - vllm/models/
   - vllm/triton_utils/
   - vllm/utils/

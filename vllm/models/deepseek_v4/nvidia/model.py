@@ -83,6 +83,7 @@ from vllm.models.deepseek_v4.nvidia.flashinfer_sparse import (
     DeepseekV4FlashInferSM120Attention,
 )
 from vllm.models.deepseek_v4.nvidia.flashmla import DeepseekV4FlashMLAAttention
+from vllm.models.model import Model
 from vllm.platforms import current_platform
 from vllm.sequence import IntermediateTensors
 from vllm.utils.deep_gemm import bf16_mega_gate
@@ -1345,7 +1346,7 @@ class DeepseekV4MixtureOfExperts(MixtureOfExperts):
 
 
 class DeepseekV4ForCausalLM(
-    nn.Module,
+    Model,
     SupportsPP,
     SupportsEagle3,
     SupportsLoRA,
@@ -1404,6 +1405,12 @@ class DeepseekV4ForCausalLM(
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)
+
+    def warmup_kernels(self, run: Callable[..., bool]) -> None:
+        super().warmup_kernels(run)
+        # Sparse-MLA attention JITs (and, under FlashInfer autotune, tunes) its
+        # mixed prefill+decode path on the first mixed step.
+        run(16, 2)
 
     def compute_logits(
         self,

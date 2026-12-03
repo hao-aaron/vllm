@@ -70,11 +70,10 @@ class EncoderDecoderModelState(ModelState):
 
         self.encoder_outputs: list[torch.Tensor] = []
 
-    def prepare_inputs_embeds(
+    def _run_encoder(
         self,
         scheduled_encoder_inputs: dict[str, list[int]],
         input_batch: InputBatch,
-        req_states: RequestState,
     ) -> None:
         # Ensure encoder inputs are ordered consistently with input_batch.req_ids.
         encoder_inputs: dict[str, list[int]] = {}
@@ -94,11 +93,15 @@ class EncoderDecoderModelState(ModelState):
         else:
             # Decode steps: encoder K/V are in cross-attention KV cache.
             self.encoder_outputs = []
-        return None
 
     def prepare_inputs(
-        self, input_batch: InputBatch, req_states: RequestState
+        self,
+        input_batch: InputBatch,
+        req_states: RequestState,
+        scheduled_encoder_inputs: dict[str, list[int]] | None,
     ) -> dict[str, Any]:
+        if self.uses_inputs_embeds and scheduled_encoder_inputs is not None:
+            self._run_encoder(scheduled_encoder_inputs, input_batch)
         model_inputs = {"encoder_outputs": self.encoder_outputs}
         self.encoder_outputs = []
         return model_inputs

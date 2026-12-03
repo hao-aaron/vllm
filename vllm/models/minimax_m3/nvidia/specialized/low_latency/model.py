@@ -3,12 +3,13 @@
 """The low-latency MiniMax-M3.1 language model: the general class plus a decode
 executor built from the processed weights, run inside FULL decode graphs."""
 
+from typing import Any
+
 import torch
 
 from vllm.config import get_current_vllm_config
 from vllm.logger import init_logger
 from vllm.models.minimax_m3.nvidia.model import MiniMaxM3SparseForCausalLM
-from vllm.specialized import Model
 
 from .config import MAX_REQUESTS, MAX_SPECULATIVE_TOKENS, decode_config
 from .peer_logits import peer_logits, peer_logits_unsupported
@@ -18,7 +19,7 @@ from .runtime.warmup import warm_up
 logger = init_logger(__name__)
 
 
-class LowLatencyMiniMaxM3(Model, MiniMaxM3SparseForCausalLM):
+class LowLatencyMiniMaxM3(MiniMaxM3SparseForCausalLM):
     _decode: SpecializedDecode | None = None
     _peer_logits = None
 
@@ -42,14 +43,16 @@ class LowLatencyMiniMaxM3(Model, MiniMaxM3SparseForCausalLM):
             )
 
     def warmup(self) -> None:
+        super().warmup()
         # Collective: the executor's kernels, then the peer logits.
         if self._decode is not None:
             warm_up(self._decode, get_current_vllm_config())
         if self._peer_logits is not None:
             self._peer_logits.warm_up()
 
-    def fast_path_sizes(self) -> set[int]:
-        return set() if self._decode is None else set(self._decode.fast_sizes)
+    def _fast_path(self) -> dict[str, Any]:
+        """What the fast path covers, for `tests/specialized/e2e.py`."""
+        return {"decode rows": sorted(getattr(self._decode, "fast_sizes", ()))}
 
     def forward(
         self,
@@ -70,11 +73,29 @@ class LowLatencyMiniMaxM3(Model, MiniMaxM3SparseForCausalLM):
         # The executor runs the layers and the final norm (no pipeline parallelism).
         return decode.run(step, inputs_embeds, positions)
 
-    def compute_sample_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        # The same on every TP rank: every rank samples every request. None for
-        # rows the peer logits don't cover.
-        if self._peer_logits is not None:
+    # Peer logits serve one call per step (the sampler's): the buffer is safe to
+    # reuse only after the next forward's collectives (prompt logprobs fall back).
+    _peer_logits_armed = False
+
+    def prepare_inputs(self, *args, **kwargs) -> dict[str, Any]:
+        self._peer_logits_armed = True
+        return super().prepare_inputs(*args, **kwargs)
+
+    def prepare_dummy_inputs(self, *args, **kwargs) -> dict[str, Any]:
+        self._peer_logits_armed = True
+        return super().prepare_dummy_inputs(*args, **kwargs)
+
+    def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
+        # The same on every TP rank; falls back for rows the peer logits don't
+        # cover.
+        armed, self._peer_logits_armed = self._peer_logits_armed, False
+        if self._peer_logits is not None and armed:
             logits = self._peer_logits(hidden_states)
             if logits is not None:
+                logger.info_once(
+                    "MiniMax-M3.1 low-latency peer logits run %d-row steps",
+                    logits.shape[0],
+                    scope="process",
+                )
                 return logits
-        return super().compute_sample_logits(hidden_states)
+        return super().compute_logits(hidden_states)

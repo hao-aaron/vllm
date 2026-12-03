@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
 import numpy as np
 import torch
 import torch.distributed as dist
-import torch.nn as nn
 
 from vllm.compilation.breakable_cudagraph import is_breakable_cudagraph_enabled
 from vllm.config import CUDAGraphMode, VllmConfig
@@ -19,7 +19,9 @@ from vllm.models.deepseek_v41.decoder_replay_layers import (
 from vllm.models.deepseek_v41.nvidia.decoder_replay_cudagraph import (
     DecoderReplayCudaGraphManager,
 )
+from vllm.models.model import Model
 from vllm.triton_utils import tl, triton
+from vllm.utils.torch_utils import current_stream
 from vllm.v1.attention.backends.mla.sparse_swa import DeepseekSparseSWAMetadataBuilder
 from vllm.v1.attention.backends.utils import PAD_SLOT_ID
 from vllm.v1.core.sched.output import NewRequestData
@@ -30,11 +32,11 @@ from vllm.v1.worker.gpu.block_table import BlockTables
 from vllm.v1.worker.gpu.buffer_utils import UvaBufferPool
 from vllm.v1.worker.gpu.cudagraph_utils import BatchExecutionDescriptor
 from vllm.v1.worker.gpu.input_batch import InputBatch, InputBuffers
-from vllm.v1.worker.gpu.mm.encoder_cache import EncoderCache
-from vllm.v1.worker.gpu.model_states.default import DefaultModelState
 from vllm.v1.worker.gpu.model_states.interface import ModelSpecificAttnMetadata
 from vllm.v1.worker.gpu.states import RequestState
 from vllm.v1.worker.utils import AttentionGroup
+
+from .metadata_graphs import AttnMetadataCudaGraphs, GraphKey
 
 
 @triton.jit
@@ -208,8 +210,9 @@ def _skip_tail_min_remaining(vllm_config: VllmConfig, window: int) -> int | None
     return max_graph_tokens + 2 * window
 
 
-class DeepseekV41ModelState(DefaultModelState):
-    """DefaultModelState plus the engram lookback window and SWA bounded replay.
+class DeepseekV41StepState:
+    """The DeepSeek V4.1 text model's step state on top of its kind's: the engram
+    lookback window and SWA bounded replay.
 
     The engram n-gram hash needs the ids of the `depth` tokens preceding
     each request's chunk start (see `common/engram.py`). The runner keeps
@@ -231,14 +234,14 @@ class DeepseekV41ModelState(DefaultModelState):
     context of its own, like a microbatch.
     """
 
-    def __init__(
-        self,
-        vllm_config: VllmConfig,
-        model: nn.Module,
-        encoder_cache: EncoderCache | None,
-        device: torch.device,
-    ):
-        super().__init__(vllm_config, model, encoder_cache, device)
+    def __init__(self, model: Model, default: Callable[..., Any]):
+        # `default(name, ...)` runs the model kind's hook `name` (via super()).
+        self._default = default
+        self.vllm_config = vllm_config = model.vllm_config
+        self.device = device = model.device
+        self.max_num_reqs = model.max_num_reqs
+        self.max_num_tokens = model.max_num_tokens
+        self.max_model_len = vllm_config.model_config.max_model_len
         self.pcp_size = vllm_config.parallel_config.prefill_context_parallel_size
         max_local_reqs = self.max_num_reqs * (2 if self.pcp_size > 1 else 1)
         depth = model.token_lookback_depth
@@ -325,8 +328,13 @@ class DeepseekV41ModelState(DefaultModelState):
                 vllm_config, layers.window
             )
 
+    def initialize_kv_cache(
+        self, kv_cache_config: KVCacheConfig, block_tables: BlockTables
+    ) -> None:
+        self._default("initialize_kv_cache", kv_cache_config, block_tables)
+
     def add_request(self, req_index: int, new_req_data: NewRequestData) -> None:
-        super().add_request(req_index, new_req_data)
+        self._default("add_request", req_index, new_req_data)
         self._replay_start_np[req_index] = new_req_data.replay_start
         if self.decoder_replay_layers is not None:
             params = new_req_data.sampling_params
@@ -339,9 +347,14 @@ class DeepseekV41ModelState(DefaultModelState):
             ) or self.vllm_config.aux_output_config.enable_return_routed_experts
 
     def prepare_inputs(
-        self, input_batch: InputBatch, req_states: RequestState
+        self,
+        input_batch: InputBatch,
+        req_states: RequestState,
+        scheduled_encoder_inputs: dict[str, list[int]] | None,
     ) -> dict[str, torch.Tensor | None]:
-        model_inputs = super().prepare_inputs(input_batch, req_states)
+        model_inputs = self._default(
+            "prepare_inputs", input_batch, req_states, scheduled_encoder_inputs
+        )
         if self.lookback_token_ids is None:
             return model_inputs
         self._fill_lookback(input_batch, req_states)
@@ -367,7 +380,7 @@ class DeepseekV41ModelState(DefaultModelState):
         )
 
     def prepare_dummy_inputs(self, num_reqs: int, num_tokens: int) -> dict[str, Any]:
-        model_inputs = super().prepare_dummy_inputs(num_reqs, num_tokens)
+        model_inputs = self._default("prepare_dummy_inputs", num_reqs, num_tokens)
         if self.lookback_token_ids is not None:
             # The captured graph reads this buffer; replays refill it in place.
             self.lookback_token_ids.fill_(-1)
@@ -479,7 +492,7 @@ class DeepseekV41ModelState(DefaultModelState):
 
     def _build_attn_metadata(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         """The step's attention-metadata build (`DefaultModelState.prepare_attn`)."""
-        return super().prepare_attn(*args, **kwargs)
+        return self._default("prepare_attn", *args, **kwargs)
 
     def _warm_up_replay_kernels(
         self, input_batch: InputBatch, slot_mappings: torch.Tensor
@@ -644,7 +657,8 @@ class DeepseekV41ModelState(DefaultModelState):
         )
         assert self._replay_attn_groups is not None
         replay_groups, first_swa_groups = self._replay_attn_groups
-        attn_metadata = super().prepare_attn(
+        attn_metadata = self._default(
+            "prepare_attn",
             kept_batch,
             CUDAGraphMode.NONE,
             block_tables,
@@ -658,7 +672,8 @@ class DeepseekV41ModelState(DefaultModelState):
         # The first replay layer wrote every row's window KV: its window starts
         # are the batch's.
         first_swa = layers.first_swa_prefix
-        attn_metadata[first_swa] = super().prepare_attn(
+        attn_metadata[first_swa] = self._default(
+            "prepare_attn",
             kept_batch,
             CUDAGraphMode.NONE,
             block_tables,
@@ -852,3 +867,227 @@ class DeepseekV41ModelState(DefaultModelState):
                 copies.append(copy)
             own_groups.append(copies)
         return own_groups
+
+
+def padded_decode_batch(
+    key: GraphKey, input_buffers: InputBuffers, max_model_len: int
+) -> InputBatch:
+    """A dummy uniform decode batch padded like a runtime step of `key`. Like
+    a capture, it takes worst-case sequence lengths, which bound host values
+    only, so its recorded build serves every step of the key."""
+    num_reqs, num_reqs_padded, num_tokens, num_tokens_padded = key
+    input_batch = InputBatch.make_dummy(num_reqs, num_tokens, input_buffers)
+    # The padded requests are empty.
+    query_start_loc_np = np.full(num_reqs_padded + 1, num_tokens, dtype=np.int32)
+    query_start_loc_np[: num_reqs + 1] = input_batch.query_start_loc_np
+    return replace(
+        input_batch,
+        num_reqs_after_padding=num_reqs_padded,
+        num_tokens_after_padding=num_tokens_padded,
+        query_start_loc=input_buffers.query_start_loc[: num_reqs_padded + 1],
+        query_start_loc_np=query_start_loc_np,
+        seq_lens=input_buffers.seq_lens[:num_reqs_padded],
+        seq_lens_cpu_upper_bound=torch.full(
+            (num_reqs_padded,), max_model_len, dtype=torch.int32
+        ),
+        input_ids=input_buffers.input_ids[:num_tokens_padded],
+        positions=input_buffers.positions[:num_tokens_padded],
+        is_padding=input_buffers.is_padding[:num_tokens_padded],
+    )
+
+
+class DeepseekV41MetadataGraphStepState(DeepseekV41StepState):
+    """`DeepseekV41StepState` with recorded metadata builds of FULL decode
+    steps. Its users run without micro-batching."""
+
+    def __init__(self, model: Model, default: Callable[..., Any]):
+        super().__init__(model, default)
+        self.graphs = AttnMetadataCudaGraphs(
+            self.vllm_config,
+            self.vllm_config.num_speculative_tokens
+            + model.num_new_sampled_tokens_per_step,
+        )
+        # Leading rows of _replay_start known to hold zeros.
+        self._zero_replay_starts = 0
+        # The key whose metadata build capture_inner_cudagraphs records.
+        self._recording: GraphKey | None = None
+        # The runner's request state, from the first prepare_inputs on; the
+        # lookback gather that runs beside a metadata graph reads it.
+        self._req_states: RequestState | None = None
+        # The gather's side stream and the event recorded after it.
+        self._lookback_side: tuple[torch.cuda.Stream, torch.cuda.Event] | None = None
+        # The batch whose lookback gather was issued beside its metadata graph,
+        # and the event that ends it.
+        self._staged_lookback: tuple[InputBatch, torch.cuda.Event] | None = None
+
+    def initialize_kv_cache(
+        self, kv_cache_config: KVCacheConfig, block_tables: BlockTables
+    ) -> None:
+        super().initialize_kv_cache(kv_cache_config, block_tables)
+        # Memory profiling's recordings wrote the builders of its KV cache.
+        self.graphs.release()
+
+    def _upload_replay_start(self, values: np.ndarray, num_reqs: int) -> torch.Tensor:
+        # Decode steps upload only zeros; the capture's zeroing is the only
+        # other writer, and it writes zeros.
+        has_replay = bool(values.any())
+        if has_replay or num_reqs > self._zero_replay_starts:
+            super()._upload_replay_start(values, num_reqs)
+            self._zero_replay_starts = 0 if has_replay else num_reqs
+        return self._replay_start[:num_reqs]
+
+    def prepare_inputs(
+        self,
+        input_batch: InputBatch,
+        req_states: RequestState,
+        scheduled_encoder_inputs: dict[str, list[int]] | None,
+    ) -> dict[str, torch.Tensor | None]:
+        self._req_states = req_states
+        return super().prepare_inputs(input_batch, req_states, scheduled_encoder_inputs)
+
+    def _stage_lookback(self, input_batch: InputBatch) -> None:
+        """Issue the batch's lookback gather on a side stream, beside the
+        metadata graph about to replay. It reads the batch's request indices
+        and the token history, which the runner has written by now."""
+        if self.lookback_token_ids is None or self._req_states is None:
+            return
+        if self._lookback_side is None:
+            self._lookback_side = (torch.cuda.Stream(), torch.cuda.Event())
+        self._join_staged_lookback()
+        stream, event = self._lookback_side
+        stream.wait_stream(current_stream())
+        with torch.cuda.stream(stream):
+            super()._fill_lookback(input_batch, self._req_states)
+        event.record(stream)
+        self._staged_lookback = (input_batch, event)
+
+    def _join_staged_lookback(self) -> InputBatch | None:
+        """Make the current stream wait for a staged lookback gather, if any;
+        returns the batch it gathered."""
+        staged, self._staged_lookback = self._staged_lookback, None
+        if staged is None:
+            return None
+        current_stream().wait_event(staged[1])
+        return staged[0]
+
+    def _fill_lookback(self, input_batch: InputBatch, req_states: RequestState) -> None:
+        # Even a stale gather (a batch whose inputs were never prepared) is
+        # joined, so that no two gathers write the window at once.
+        if self._join_staged_lookback() is not input_batch:
+            super()._fill_lookback(input_batch, req_states)
+
+    def _build_attn_metadata(
+        self,
+        input_batch: InputBatch,
+        cudagraph_mode: CUDAGraphMode,
+        block_tables: tuple[torch.Tensor, ...],
+        slot_mappings: torch.Tensor,
+        attn_groups: list[list[AttentionGroup]],
+        kv_cache_config: KVCacheConfig,
+        for_capture: bool = False,
+        ubatch_idx: int = 0,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        build = super()._build_attn_metadata
+        if self._recording is not None:
+            return self.graphs.capture(
+                self._recording,
+                attn_groups,
+                block_tables,
+                lambda groups: build(
+                    input_batch,
+                    cudagraph_mode,
+                    block_tables,
+                    slot_mappings,
+                    groups,
+                    kv_cache_config,
+                    **kwargs,
+                ),
+            )
+        if not for_capture and self.graphs.can_record(attn_groups):
+            key = self.graphs.key(input_batch, cudagraph_mode)
+            if key is not None:
+                assert ubatch_idx == 0
+                self._stage_lookback(input_batch)
+                attn_metadata = self.graphs.replay(key)
+                if attn_metadata is not None:
+                    return attn_metadata
+        return build(
+            input_batch,
+            cudagraph_mode,
+            block_tables,
+            slot_mappings,
+            attn_groups,
+            kv_cache_config,
+            for_capture=for_capture,
+            ubatch_idx=ubatch_idx,
+            **kwargs,
+        )
+
+    def capture_inner_cudagraphs(
+        self,
+        input_buffers: InputBuffers,
+        block_tables: BlockTables,
+        attn_groups: list[list[AttentionGroup]],
+        kv_cache_config: KVCacheConfig,
+        stream: torch.cuda.Stream | None = None,
+    ) -> None:
+        # Record the metadata build of every decode step the FULL decode graphs
+        # serve, on dummy batches of that step's shape.
+        self.graphs.release()
+        if self.graphs.can_record(attn_groups):
+            for key in self.graphs.capture_keys():
+                self._recording = key
+                try:
+                    self.prepare_attn(
+                        padded_decode_batch(key, input_buffers, self.max_model_len),
+                        CUDAGraphMode.FULL,
+                        block_tables.get_dummy_block_tables(key[1]),
+                        block_tables.get_dummy_slot_mappings(key[3]),
+                        attn_groups,
+                        kv_cache_config,
+                    )
+                finally:
+                    self._recording = None
+        super().capture_inner_cudagraphs(
+            input_buffers, block_tables, attn_groups, kv_cache_config, stream
+        )
+
+
+class DeepseekV41StepHooks(Model):
+    """Runner hooks of the DeepSeek V4.1 text model, run by its step state.
+    The model sets `vllm_config` in `__init__`."""
+
+    records_decode_metadata = False
+    vllm_config: VllmConfig
+
+    def warmup(self) -> None:
+        super().warmup()
+        cls = (
+            DeepseekV41MetadataGraphStepState
+            if self.records_decode_metadata
+            else DeepseekV41StepState
+        )
+        self.__dict__["_steps"] = cls(self, self._kind_hook)
+
+    def _kind_hook(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        """The kind's default for hook `name`."""
+        return getattr(super(), name)(*args, **kwargs)
+
+    def initialize_kv_cache(self, *args: Any, **kwargs: Any) -> None:
+        self._steps.initialize_kv_cache(*args, **kwargs)
+
+    def add_request(self, *args: Any, **kwargs: Any) -> None:
+        self._steps.add_request(*args, **kwargs)
+
+    def prepare_inputs(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return self._steps.prepare_inputs(*args, **kwargs)
+
+    def prepare_dummy_inputs(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return self._steps.prepare_dummy_inputs(*args, **kwargs)
+
+    def prepare_attn(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return self._steps.prepare_attn(*args, **kwargs)
+
+    def capture_inner_cudagraphs(self, *args: Any, **kwargs: Any) -> None:
+        self._steps.capture_inner_cudagraphs(*args, **kwargs)

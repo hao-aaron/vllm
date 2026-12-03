@@ -9,10 +9,11 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import torch
 
 from vllm.config import CUDAGraphMode
+from vllm.distributed.communication_op import tensor_model_parallel_all_reduce
+from vllm.forward_context import get_forward_context, is_forward_context_available
 from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe.moe_output import MoEOutput
 from vllm.models.common.ops.mhc import hc_contract, hc_expand
-from vllm.specialized import services
 from vllm.v1.attention.backends.mla.indexer import DeepseekV32IndexerMetadata
 
 from ..linear import planned_step
@@ -283,7 +284,7 @@ class LayerStages:
         _, grouped = self.mega[layer.layer_idx]
         logits = self._router(moe, x)
         bias = moe.gate.e_score_correction_bias
-        return services.comm.all_reduce(grouped(x, logits, bias, finalize=True))
+        return tensor_model_parallel_all_reduce(grouped(x, logits, bias, finalize=True))
 
     @property
     def boundary_max_tokens(self) -> int:
@@ -312,7 +313,7 @@ class LayerStages:
         if dense is not None and self.policy("dense_mlp", x.shape[0]):
             out = dense(x)
             if not partial:
-                out = services.comm.all_reduce(out)
+                out = tensor_model_parallel_all_reduce(out)
             return out, partial
         moe_tokens = x.shape[0] if moe_policy_tokens is None else moe_policy_tokens
         choice = self.policy("moe", moe_tokens)
@@ -472,6 +473,9 @@ class SpecializedDecode(LayerStages):
             or torch.cuda.is_current_stream_capturing()
         ):
             return None
+        logger.info_once(
+            "GLM-5.3-Flash specialized logits run %d-row steps", rows, scope="process"
+        )
         if rows in self.head_tokens and hidden_states.is_contiguous():
             logits = self.head(hidden_states)
         else:
@@ -566,10 +570,12 @@ class SpecializedDecode(LayerStages):
                 self.backbone.aux_hidden_state_layers,
             )
             return None
-        if services.step.graph_mode == CUDAGraphMode.PIECEWISE:
+        if not is_forward_context_available():
+            return None
+        if get_forward_context().cudagraph_runtime_mode == CUDAGraphMode.PIECEWISE:
             logger.info_once("Specialized decode skips a PIECEWISE %d-token capture", b)
             return None
-        by_layer = services.step.attn_metadata
+        by_layer = get_forward_context().attn_metadata
         if not by_layer:
             return None
         rows: list[Any] = list(by_layer.values())
@@ -600,7 +606,11 @@ class SpecializedDecode(LayerStages):
                 )
             return None
         self.fast_sizes.add(b)
-        logger.info_once("GLM-5.3-Flash specialized decode captures %d-token steps", b)
+        logger.info_once(
+            "GLM-5.3-Flash specialized decode captures %d-token steps",
+            b,
+            scope="process",
+        )
         return Step(q, positions, by_layer)
 
     def layer(self, layer, x, partial, residual, post, comb, step: Step):
@@ -647,7 +657,7 @@ class SpecializedDecode(LayerStages):
         x, partial = self.mlp(layer, x)
         if layer.layer_idx == layer.num_hidden_layers - 1:
             if partial:
-                x = services.comm.all_reduce(x)
+                x = tensor_model_parallel_all_reduce(x)
             if self.ar_mhc is not None:
                 self.ar_mhc.join()
             x = layer.hc_post(x, residual, post, comb)

@@ -10,11 +10,11 @@ from transformers.models.qwen3_5 import Qwen3_5Config
 from vllm.config import VllmConfig
 from vllm.engine.arg_utils import EngineArgs
 from vllm.model_executor.layers.mamba.gdn import qwen_gdn_linear_attn
-from vllm.model_executor.models.qwen3_5_slot import Qwen3_5SlotDecisionModelState
+from vllm.model_executor.models.qwen3_5_slot import Qwen3_5ForSlotDecision
+from vllm.models.model import Model
 from vllm.sampling_params import SamplingParams
 from vllm.v1.attention.backends.registry import AttentionBackendEnum
 from vllm.v1.core.sched.prefix_lm_scheduler import PREFIX_LM_LEN
-from vllm.v1.worker.gpu.model_states.mamba_hybrid import MambaHybridModelState
 
 pytestmark = pytest.mark.cpu_test
 
@@ -171,10 +171,10 @@ def test_config_raises_a_budget_below_max_model_len(tmp_path, budget, expected):
 
 
 def make_model_state(monkeypatch):
-    monkeypatch.setattr(MambaHybridModelState, "add_request", lambda *args: None)
-    monkeypatch.setattr(MambaHybridModelState, "remove_request", lambda *args: None)
-    state = object.__new__(Qwen3_5SlotDecisionModelState)
-    state.blocks = {}
+    monkeypatch.setattr(Model, "add_request", lambda *args: None)
+    monkeypatch.setattr(Model, "remove_request", lambda *args: None)
+    state = object.__new__(Qwen3_5ForSlotDecision)
+    state.__dict__.update(blocks={})
 
     def add(req_id, prefix_len, mm_features=()):
         extra_args = None if prefix_len is None else {PREFIX_LM_LEN: prefix_len}

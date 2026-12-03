@@ -17,7 +17,9 @@ class DecodeConfig:
 
 def decode_config(vllm_config) -> DecodeConfig:
     """The executor settings for a deployment routing already accepted."""
-    from vllm.specialized import options
+    from vllm.models.model import options
+
+    from .. import Options
 
     spec = vllm_config.speculative_config
     return DecodeConfig(
@@ -26,5 +28,5 @@ def decode_config(vllm_config) -> DecodeConfig:
         capture_sizes=tuple(
             vllm_config.compilation_config.cudagraph_capture_sizes or ()
         ),
-        policy=tuple(options(vllm_config).policy.items()),
+        policy=tuple(options(vllm_config, Options).policy.items()),
     )

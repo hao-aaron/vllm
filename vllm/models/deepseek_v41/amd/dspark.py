@@ -51,8 +51,6 @@ from .model import (
     _linear_scale_param_name,
     _use_sequence_parallel,
 )
-from .mono_decode import flush as mono_flush
-from .mono_decode import link_layers
 from .ops import draft_lm_head
 
 if TYPE_CHECKING:
@@ -66,7 +64,7 @@ _EXPERT_SCALE_RE = re.compile(r"\.experts\.\d+\.w[123]\.scale$")
 
 
 class DSparkDeepseekV4Model(nn.Module):
-    _mono_linked = False
+    decoder_layer_cls: type[DeepseekV4DecoderLayer] = DeepseekV4DecoderLayer
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
         super().__init__()
@@ -113,7 +111,7 @@ class DSparkDeepseekV4Model(nn.Module):
         current_vllm_config = get_current_vllm_config()
         self.layers = nn.ModuleList(
             [
-                DeepseekV4DecoderLayer(
+                self.decoder_layer_cls(
                     current_vllm_config,
                     prefix=maybe_prefix(prefix, f"layers.{self.num_hidden_layers + i}"),
                     topk_indices_buffer=self.topk_indices_buffer,
@@ -146,6 +144,10 @@ class DSparkDeepseekV4Model(nn.Module):
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.embed_tokens(input_ids)
+
+    def _finish_layers(self) -> None:
+        """Called before the layers' outputs are read; a subclass whose layers
+        defer work completes it here."""
 
     def combine_hidden_states(self, aux_hidden_states: torch.Tensor) -> torch.Tensor:
         """main_x = main_norm(main_proj(concat of target aux hidden states)).
@@ -208,9 +210,6 @@ class DSparkDeepseekV4Model(nn.Module):
         hidden_states = inputs_embeds.unsqueeze(-2).repeat(1, self.hc_mult, 1)
 
         residual = post_mix = res_mix = pre_mix = None
-        if not self._mono_linked:
-            link_layers(list(self.layers))
-            self._mono_linked = True
         for layer in self.layers:
             hidden_states, residual, post_mix, res_mix, pre_mix = layer(
                 hidden_states,
@@ -221,7 +220,7 @@ class DSparkDeepseekV4Model(nn.Module):
                 res_mix,
                 residual,
             )
-        mono_flush()
+        self._finish_layers()
         hidden_states = mhc_post_torch(hidden_states, residual, post_mix, res_mix)
         if self.use_sequence_parallel:
             hidden_states = sp_all_gather(hidden_states)[:full_num_tokens]
@@ -310,6 +309,7 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
     has_own_lm_head = False
     # Full-vocab draft: draft ids are target ids, no remapping needed.
     draft_id_to_target_id = None
+    model_cls: type[DSparkDeepseekV4Model] = DSparkDeepseekV4Model
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
         super().__init__()
@@ -324,7 +324,7 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
         self.pad_shared_expert = getattr(
             self.quant_config, "weight_block_size", None
         ) is not None and not _use_sequence_parallel(vllm_config)
-        self.model = DSparkDeepseekV4Model(
+        self.model = self.model_cls(
             vllm_config=vllm_config, prefix=maybe_prefix(prefix, "model")
         )
         # Shared with the target (aliased by the speculator's load utility).
@@ -369,7 +369,7 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
         """Base logits U_k = lm_head(norm(head_hidden))."""
-        # On gfx942 with --monokernel, the 5 rows of one request take the
+        # On gfx942 under the mono directory, the 5 rows of one request take the
         # torch GEMM instead of wvSplitK (ops/draft_lm_head.py).
         return draft_lm_head.compute_logits(
             self.logits_processor, self.lm_head, self.model.norm(hidden_states)
@@ -402,7 +402,7 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
         head_hidden: torch.Tensor,
     ) -> bool:
         """DSparkSpeculator._sample_sequential asks this first. With
-        --monokernel on gfx942 each Markov step is one launch
+        the mono directory each Markov step is one launch
         (ops/fused_markov.py), and this returns True. For a step that the
         fused launches do not take, it returns False, having done nothing,
         and the speculator runs its own loop."""

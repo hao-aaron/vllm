@@ -27,7 +27,7 @@ import cutlass
 import cutlass.cute as cute
 from cutlass import Float32, Int32, Int64, Uint32
 
-from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.common.primitives import (
+from vllm.models.kimi_k3.nvidia.ops.cute_dsl.primitives import (
     alloc,
     asm,
     bf16,

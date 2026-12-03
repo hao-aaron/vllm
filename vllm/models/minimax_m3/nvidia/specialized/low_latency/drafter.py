@@ -522,11 +522,12 @@ class ShardedContextFc:
         self._logged = False
 
     def __call__(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        from vllm.specialized import services
+        from vllm.distributed.communication_op import tensor_model_parallel_all_reduce
+        from vllm.distributed.parallel_state import get_tp_group
 
         inner = self._model.model
         fc = getattr(inner, "fc", None)
-        tp = services.groups.tp.size
+        tp = get_tp_group().world_size
         weight = getattr(fc, "weight", None)
         if (
             not getattr(inner, "use_aux_hidden_state", False)
@@ -544,11 +545,11 @@ class ShardedContextFc:
             logger.info("DSpark context fc: split over %d TP ranks.", tp)
             self._logged = True
         width = weight.shape[1] // tp
-        cols = slice(services.groups.tp.rank * width, None)
+        cols = slice(get_tp_group().rank_in_group * width, None)
         cols = slice(cols.start, cols.start + width)
         x = hidden_states.to(weight.dtype)[:, cols]
         partial = torch.mm(x, weight[:, cols].t(), out_dtype=torch.float32)
-        return services.comm.all_reduce(partial).to(weight.dtype)
+        return tensor_model_parallel_all_reduce(partial).to(weight.dtype)
 
 
 @triton.jit

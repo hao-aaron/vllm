@@ -6,12 +6,12 @@ the general backbone, at TP4 on SM100/SM103. Other steps run the general layers.
 
 from dataclasses import dataclass, field
 
-from vllm.specialized.declare import RouteConfig, Support
+from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
 
 
 @dataclass(frozen=True)
-class OPTIONS:
-    """--specialized-model-options for this directory."""
+class Options:
+    """--model-options for this directory."""
 
     # Overrides of the per-token-count dispatch by stage name (see `policy.py`),
     # e.g. {"moe": "1-4:per_route,8-16:grouped"}.
@@ -44,10 +44,33 @@ GEOMETRY = {
 }
 
 
-def check(cfg: RouteConfig) -> list[str]:
-    """Settings the `Support` fields don't cover."""
+def supports(cfg: RouteConfig) -> list[str]:
+    """Reasons this directory declines `cfg`; empty accepts."""
+    out = mismatches(
+        cfg,
+        arch={"sm100", "sm103"},
+        libraries={"nvidia-cutlass-dsl": "4.0"},
+        checkpoint={"fp8"},
+        model_shape=GEOMETRY,
+        dtype={"bfloat16"},
+        kv_cache_dtype={"fp8", "fp8_e4m3"},
+        attention_backend={None, "FLASHINFER_MLA_SPARSE"},
+        tp={4},
+        pp={1},
+        dp={1},
+        ep={1},
+        dcp={1},
+        pcp={1},
+        micro_batching=False,
+        # Eager and PIECEWISE steps run the general layers; FULL decode graphs
+        # run this.
+        graph_mode={"FULL_AND_PIECEWISE", "FULL_DECODE_ONLY", "FULL"},
+        compile=False,
+        speculation={None, "mtp"},
+        num_speculative_tokens=set(range(8)),
+        role={"colocated"},
+    )
     s = cfg.settings
-    out = []
     quant = getattr(s.model_config.hf_config, "quantization_config", None) or {}
     if not isinstance(quant, dict):
         quant = quant.to_dict()
@@ -72,34 +95,14 @@ def check(cfg: RouteConfig) -> list[str]:
     return out
 
 
-SUPPORTS = Support(
-    arch={"sm100", "sm103"},
-    libraries={"nvidia-cutlass-dsl": "4.0"},
-    checkpoint={"fp8"},
-    model_shape=GEOMETRY,
-    dtype={"bfloat16"},
-    kv_cache_dtype={"fp8", "fp8_e4m3"},
-    attention_backend={None, "FLASHINFER_MLA_SPARSE"},
-    tp={4},
-    pp={1},
-    dp={1},
-    ep={1},
-    dcp={1},
-    pcp={1},
-    micro_batching=False,
-    # Eager and PIECEWISE steps run the general layers; FULL decode graphs run this.
-    graph_mode={"FULL_AND_PIECEWISE", "FULL_DECODE_ONLY", "FULL"},
-    compile=False,
-    speculation={None, "mtp"},
-    num_speculative_tokens=set(range(8)),
-    role={"colocated"},
+MODEL_INFO = ModelInfo(
+    # The VL wrapper stays general and builds this text model through the registry.
+    replaces={"Glm5NextForCausalLM": "model:LowLatencyGlm5Next"},
+    supports=supports,
     # Multimodal prefill runs the general layers; decode is text only.
     features={"multimodal"},
     default_on=True,
-    check=check,
+    speculators={"mtp": "speculator:LowLatencyMTP"},
+    options=Options,
+    preset={"kv_cache_dtype": "fp8"},
 )
-
-
-# The VL wrapper stays general and builds this text model through the registry.
-MODEL = {"Glm5NextForCausalLM": "model:LowLatencyGlm5Next"}
-DRAFT_MODEL = {"mtp": "draft:LowLatencyGlm5NextMTP"}

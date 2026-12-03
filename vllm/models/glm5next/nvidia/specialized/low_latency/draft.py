@@ -2,12 +2,14 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """The low-latency GLM-5.3-Flash MTP draft model."""
 
+import weakref
 from typing import Any
 
 import torch
+import torch.nn as nn
 
 from vllm.models.glm5next.common.mtp import Glm5NextMTP, Glm5NextMultiTokenPredictor
-from vllm.specialized import Model
+from vllm.models.model import Model
 
 from .runtime import DecodeConfig
 from .runtime.draft import SpecializedDraft
@@ -44,16 +46,19 @@ class _Predictor(Glm5NextMultiTokenPredictor):
 
 class LowLatencyGlm5NextMTP(Model, Glm5NextMTP):
     predictor_cls = _Predictor
-    _kpool: Any = None
+    _target: weakref.ref | None = None  # not a submodule
 
-    def build_executor(self, config: DecodeConfig, kpool: Any) -> None:
-        """From the target's `warmup`, after `attach_draft` (the target
-        embedding and head are shared by then). Collective across TP ranks."""
-        self._kpool = kpool
+    def link_target(self, target: nn.Module) -> None:
+        """The target whose indexer key pool this draft shares."""
+        self._target = weakref.ref(target)
+
+    def build_executor(self, config: DecodeConfig) -> None:
+        """From the speculator's `warmup`; collective across TP ranks."""
         self.model._decode = SpecializedDraft(self.model, config)
 
     def indexer_kpool_stage(self) -> Any:
-        return self._kpool
+        target = None if self._target is None else self._target()
+        return None if target is None else target.indexer_kpool_stage()
 
     def set_prefill_rows(self, rows: torch.Tensor) -> None:
         """The speculator's [max_num_reqs] last-token rows of a draft prefill."""

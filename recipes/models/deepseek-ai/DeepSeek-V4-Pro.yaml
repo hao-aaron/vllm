@@ -645,7 +645,8 @@ presets:
       - "0.86"
       - "--moe-backend"
       - "aiter"
-      - "--monokernel"
+      - "--specialized-model"
+      - "mono"
       - "--enable-prefix-caching"
       - "--no-disable-hybrid-kv-cache-manager"
     env:
@@ -671,7 +672,7 @@ presets:
       c64: {label: "64", concurrency: 64, args: ["--max-num-seqs", "128"]}
     runbook: |
       This opt-in profile serves [DeepSeek-V4-Pro-0813](https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro-0813)
-      on one 8× MI355X node. The monokernel is enabled only for the TP8 arm;
+      on one 8× MI355X node. Only the TP8 arm runs the monokernel (`--specialized-model mono`);
       [vLLM #61482](https://github.com/vllm-project/vllm/pull/61482) added this
       DSpark-compatible path. These presets do not change the generic defaults.
 

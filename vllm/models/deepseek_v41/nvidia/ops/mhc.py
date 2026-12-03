@@ -32,7 +32,7 @@ from .mega_mhc import (
 if TYPE_CHECKING:
     from vllm.distributed.device_communicators.cuda_communicator import CudaCommunicator
 
-    from ..specialized_decode.ampere.all_reduce import AmpereAllReduce
+    from ..ampere.all_reduce import AmpereAllReduce
     from .cute_dsl import AllReduceMHC
 
 logger = init_logger(__name__)
@@ -63,7 +63,7 @@ def supports_mhc_overlap(vllm_config: VllmConfig) -> bool:
     )
 
 
-# The SM80 mHC kernels (specialized_decode/ampere/mhc.py) take boundaries of
+# The SM80 mHC kernels (ampere/mhc.py) take boundaries of
 # up to this many rows; larger ones keep the TileLang kernels.
 AMPERE_MHC_MAX_TOKENS = 256
 # SM90 runs the same kernels up to this many rows, with the coefficients on
@@ -83,8 +83,7 @@ SM90_MHC_ALL_REDUCE_MAX_TOKENS = 12
 def ampere_mhc_max_tokens() -> int:
     """The most rows an mHC boundary takes the SM80 CuTe DSL kernels for:
     all of them on SM80, small decode batches on SM90, none elsewhere."""
-    # Imported here: the specialized_decode package imports this module.
-    from ..specialized_decode.ampere import is_ampere
+    from ..ampere import is_ampere
 
     if is_ampere():
         return AMPERE_MHC_MAX_TOKENS
@@ -105,7 +104,7 @@ def supports_ampere_mhc_overlap(vllm_config: VllmConfig) -> bool:
     the single ticket workspace rules out."""
     if not use_ampere_mhc() or vllm_config.parallel_config.use_ubatching:
         return False
-    from ..specialized_decode.ampere.mhc import HC, supports
+    from ..ampere.mhc import HC, supports
 
     return supports(1, vllm_config.model_config.hf_text_config.hidden_size, HC)
 
@@ -113,7 +112,7 @@ def supports_ampere_mhc_overlap(vllm_config: VllmConfig) -> bool:
 def prepare_ampere_mhc(hidden_size: int) -> None:
     """Allocate the SM80 mHC kernels' persistent buffers on the current
     device and compile them, before any capture."""
-    from ..specialized_decode.ampere.mhc import HC, MAX_ROWS, prepare, supports
+    from ..ampere.mhc import HC, MAX_ROWS, prepare, supports
 
     assert MAX_ROWS == AMPERE_MHC_MAX_TOKENS
     if supports(1, hidden_size, HC):
@@ -124,7 +123,7 @@ def _ampere_mhc(residual: torch.Tensor, norm_weight: torch.Tensor | None) -> boo
     """Whether a boundary over `residual` takes the SM80 CuTe DSL kernels."""
     if norm_weight is None or not 0 < residual.shape[0] <= ampere_mhc_max_tokens():
         return False
-    from ..specialized_decode.ampere.mhc import supports
+    from ..ampere.mhc import supports
 
     return supports(residual.shape[0], residual.shape[-1], residual.shape[1])
 
@@ -132,11 +131,11 @@ def _ampere_mhc(residual: torch.Tensor, norm_weight: torch.Tensor | None) -> boo
 def ampere_projection_splits() -> tuple[int, ...]:
     """The split counts of the SM80 prefill projection (`_mhc_pre_split`),
     for the stock epilogue's warmup: none off SM80."""
-    from ..specialized_decode.ampere import is_ampere
+    from ..ampere import is_ampere
 
     if not is_ampere():
         return ()
-    from ..specialized_decode.ampere.mhc_projection import SPLITS
+    from ..ampere.mhc_projection import SPLITS
 
     return (SPLITS,)
 
@@ -151,7 +150,7 @@ def _split_projection(
         return False
     if not ampere_projection_splits():
         return False
-    from ..specialized_decode.ampere.mhc_projection import supports
+    from ..ampere.mhc_projection import supports
 
     return supports(width)
 
@@ -178,7 +177,7 @@ def _mhc_pre_split(
     pre-mix and the stream mean (empty unless `capture_aux`)."""
     from vllm.model_executor.kernels.mhc.warmup import MHC_PRE_NORM_KERNEL
 
-    from ..specialized_decode.ampere.mhc_projection import mhc_projection
+    from ..ampere.mhc_projection import mhc_projection
 
     num_tokens, hc_mult, hidden_size = residual.shape
     if x is None:
@@ -288,7 +287,7 @@ def mhc_pre_delayed_ampere(
             norm_weight=norm_weight,
             norm_eps=norm_eps,
         )
-    from ..specialized_decode.ampere.mhc import mhc_pre
+    from ..ampere.mhc import mhc_pre
 
     assert norm_weight is not None
     return mhc_pre(
@@ -397,7 +396,7 @@ def init_ampere_all_reduce(vllm_config: VllmConfig) -> None:
     so every rank must call it, and only when `supports_ampere_all_reduce`
     holds."""
     global _ampere_all_reduce
-    from ..specialized_decode.ampere.all_reduce import AmpereAllReduce
+    from ..ampere.all_reduce import AmpereAllReduce
 
     group = get_tp_group()
     config = vllm_config.model_config.hf_config
@@ -599,7 +598,7 @@ def mhc_shifted_post_pre(
         # the all-reduce, post-mix, collapse and RMSNorm in the fused kernel,
         # then the next coefficients from its streams on the side stream, or
         # inline without one.
-        from ..specialized_decode.ampere.mhc import mhc_coefficients
+        from ..ampere.mhc import mhc_coefficients
 
         assert pre_mix is not None and norm_weight is not None
         if isinstance(x, MoEOutput):
@@ -653,7 +652,7 @@ def mhc_shifted_post_pre(
     if _ampere_mhc(residual, norm_weight) and (
         isinstance(x, torch.Tensor) or _ampere_all_reduce is not None
     ):
-        from ..specialized_decode.ampere.mhc import mhc_coefficients, mhc_post_pre
+        from ..ampere.mhc import mhc_coefficients, mhc_post_pre
 
         assert norm_weight is not None
         if isinstance(x, MoEOutput) or (

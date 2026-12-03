@@ -88,9 +88,9 @@ steps:
   - tests/models/test_muse_spark_nvidia_shared_rope.py
   - tests/models/test_muse_spark_logits_local.py
   - tests/models/test_muse_spark_rocm_shared_rope.py
-  - tests/models/test_muse_spark_rocm_mono.py
-  - tests/kernels/models/amd/test_muse_spark_fused_markov.py
-  - tests/models/test_muse_spark_rocm_drafter.py
+  - tests/models/muse_spark/amd/specialized/mono/test_mono.py
+  - tests/models/muse_spark/amd/specialized/mono/test_fused_markov.py
+  - tests/models/muse_spark/amd/specialized/mono/test_drafter.py
   commands:
     - >-
       pytest -v -s
@@ -110,9 +110,9 @@ steps:
       models/test_muse_spark_nvidia_shared_rope.py
       models/test_muse_spark_logits_local.py
       models/test_muse_spark_rocm_shared_rope.py
-      models/test_muse_spark_rocm_mono.py
-      kernels/models/amd/test_muse_spark_fused_markov.py
-      models/test_muse_spark_rocm_drafter.py
+      models/muse_spark/amd/specialized/mono/test_mono.py
+      models/muse_spark/amd/specialized/mono/test_fused_markov.py
+      models/muse_spark/amd/specialized/mono/test_drafter.py
   mirror:
     amd:
       label: ":amd: (MI355) Basic Models (Other)"
@@ -139,10 +139,10 @@ steps:
       - tests/models/test_deepseek_v4_dspark_rocm.py
       - tests/models/test_deepseek_v4_rocm_wo_a.py
       - tests/models/test_deepseek_v4_rocm_compressor_gemm_fusion.py
-      - tests/models/test_dsv41_mono_decode.py
+      - tests/models/deepseek_v41/amd/specialized/mono/test_decode.py
       - tests/models/test_muse_spark_rocm_loading.py
       - tests/models/test_muse_spark_nvidia_shared_rope.py
-      - tests/models/test_dsv4_mono_decode.py
+      - tests/models/deepseek_v4/amd/specialized/mono/test_decode.py
       - tests/models/test_utils.py
       - tests/models/hy_v4/test_triton_ihc.py
       - vllm/models/muse_spark/
@@ -150,9 +150,9 @@ steps:
       - vllm/v1/worker/gpu/sample/gumbel.py
       - tests/models/test_muse_spark_logits_local.py
       - tests/models/test_muse_spark_rocm_shared_rope.py
-      - tests/models/test_muse_spark_rocm_mono.py
-      - tests/kernels/models/amd/test_muse_spark_fused_markov.py
-      - tests/models/test_muse_spark_rocm_drafter.py
+      - tests/models/muse_spark/amd/specialized/mono/test_mono.py
+      - tests/models/muse_spark/amd/specialized/mono/test_fused_markov.py
+      - tests/models/muse_spark/amd/specialized/mono/test_drafter.py
       commands:
       - >-
         pytest -v -s
@@ -170,18 +170,18 @@ steps:
         models/test_deepseek_v4_dspark_rocm.py
         models/test_deepseek_v4_rocm_wo_a.py
         models/test_deepseek_v4_rocm_compressor_gemm_fusion.py
-        models/test_dsv41_mono_decode.py
+        models/deepseek_v41/amd/specialized/mono/test_decode.py
         models/test_muse_spark_rocm_loading.py
         models/test_muse_spark_nvidia_shared_rope.py
         models/test_muse_spark_logits_local.py
         models/test_muse_spark_rocm_shared_rope.py
-        models/test_muse_spark_rocm_mono.py
-        kernels/models/amd/test_muse_spark_fused_markov.py
-        models/test_muse_spark_rocm_drafter.py
+        models/muse_spark/amd/specialized/mono/test_mono.py
+        models/muse_spark/amd/specialized/mono/test_fused_markov.py
+        models/muse_spark/amd/specialized/mono/test_drafter.py
         models/test_utils.py::test_merge_multimodal_embeddings_no_sync
       - VLLM_ROCM_USE_AITER=1 pytest -v -s models/test_hyv4_rocm.py -m 'not distributed'
       - pytest -v -s models/hy_v4/test_triton_ihc.py
-      - pytest -v -s models/test_dsv4_mono_decode.py
+      - pytest -v -s models/deepseek_v4/amd/specialized/mono/test_decode.py
 
 - label: ":nvidia: (B200) Inkling"
   key: inkling-unit-tests-b200
@@ -241,14 +241,14 @@ steps:
   - tests/kernels/attention/test_kimi_k3_mla_fused_epilogue.py
   commands:
     # The native NVIDIA Kimi K3 kernels require the SM100 family.
-    # amd_specialized_decode/ is gated on gfx950, so on B200 only its CPU-side
+    # amd/specialized/low_latency/ is gated on gfx950, so on B200 only its CPU-side
     # runtime tests run, and :amd: (MI355) Kimi-K3 Specialized Decode already
     # runs those. Same treatment the MiniMax MegaMoE job gives its AMD dir.
     - >-
       pytest -v -s
       models/kimi_k3
       --ignore=models/kimi_k3/test_prefix_cache.py
-      --ignore=models/kimi_k3/amd_specialized_decode
+      --ignore=models/kimi_k3/amd/specialized/low_latency
       kernels/attention/test_kimi_k3_mla_fused_epilogue.py
   mirror:
     amd:
@@ -270,7 +270,7 @@ steps:
       # The ROCm KDA/AttnRes kernels are gated on gfx950, so this has to be MI355.
       # The kernels/ file the NVIDIA job adds is CUDA-only (it imports
       # cuda.bindings.driver), so it is deliberately left out here.
-      # amd_specialized_decode/ needs 8 GPUs for its numerics and fault cases;
+      # amd/specialized/low_latency/ needs 8 GPUs for its numerics and fault cases;
       # on this 1-GPU agent only the CPU-side runtime tests and the six
       # single-GPU numerics cases run, and the dedicated mi355_8 step
       # :amd: (MI355) Kimi-K3 Specialized Decode already runs all of them.
@@ -278,7 +278,7 @@ steps:
         pytest -v -s
         models/kimi_k3
         --ignore=models/kimi_k3/test_prefix_cache.py
-        --ignore=models/kimi_k3/amd_specialized_decode
+        --ignore=models/kimi_k3/amd/specialized/low_latency
 
 - label: ":nvidia: (4xB200) [Nightly] Kimi K3 Prefix Cache"
   key: kimi-k3-prefix-cache-4xb200
@@ -612,26 +612,26 @@ steps:
   - vllm/model_executor/layers/fused_moe/config.py
   - vllm/model_executor/warmup/
   - tests/models/deepseek_v41/nvidia/test_swapab_decode.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_kernels.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_numerics.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_layers.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_decode_topk.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_sparse_mla_cute.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_all_gather.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_kernels.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_numerics.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_layers.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_decode_topk.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_sparse_mla_cute.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_all_gather.py
   - tests/distributed/test_custom_all_reduce.py
   - tests/kernels/test_engram.py
   commands:
   # Swap-AB decode: the kernel tests need SM10x and a CuTe DSL built with
   # CUDA 13.2+; the dispatch and warmup-key tests run on the CPU.
   - pytest -v -s models/deepseek_v41/nvidia/test_swapab_decode.py
-  # decode_backend=latency_specialized is for GB300 (SM103); no CI agent has four of them.
+  # --specialized-model low_latency is for GB300 (SM103); no CI agent has four of them.
   # B200 runs the kernels and the TP4 numerics; the model test skips.
-  - pytest -v -s models/deepseek_v41/nvidia/specialized_decode/test_kernels.py
-  - pytest -v -s models/deepseek_v41/nvidia/specialized_decode/test_numerics.py
-  - pytest -v -s models/deepseek_v41/nvidia/specialized_decode/test_layers.py
-  - pytest -v -s models/deepseek_v41/nvidia/specialized_decode/test_decode_topk.py
-  - pytest -v -s models/deepseek_v41/nvidia/specialized_decode/test_sparse_mla_cute.py
-  - pytest -v -s models/deepseek_v41/nvidia/specialized_decode/test_all_gather.py
+  - pytest -v -s models/deepseek_v41/nvidia/specialized/low_latency/test_kernels.py
+  - pytest -v -s models/deepseek_v41/nvidia/specialized/low_latency/test_numerics.py
+  - pytest -v -s models/deepseek_v41/nvidia/specialized/low_latency/test_layers.py
+  - pytest -v -s models/deepseek_v41/nvidia/specialized/low_latency/test_decode_topk.py
+  - pytest -v -s models/deepseek_v41/nvidia/specialized/low_latency/test_sparse_mla_cute.py
+  - pytest -v -s models/deepseek_v41/nvidia/specialized/low_latency/test_all_gather.py
   - pytest -v -s distributed/test_custom_all_reduce.py -k all_reduce_mhc
   - pytest -v -s kernels/test_engram.py
 
@@ -648,7 +648,7 @@ steps:
   - vllm/models/common/ops/moe_tail_fusion/
   - tests/models/glm5next/nvidia/specialized/low_latency/
   commands:
-  # decode_backend=latency_specialized is for GB300 (SM103); no CI agent has four of them.
+  # --specialized-model low_latency is for GB300 (SM103); no CI agent has four of them.
   # B200 runs the kernels and the TP4 boundary, draft norm and logits gather tests.
   - pytest -v -s models/glm5next/nvidia/specialized/low_latency
 
@@ -668,7 +668,7 @@ steps:
   commands:
   # The SM80 kernels need SM80 or newer and run here; the eight-GPU all-reduce
   # and rank-major all-gather tests are SM80-only and skip.
-  - pytest -v -s models/deepseek_v41/nvidia/specialized_decode/ampere models/deepseek_v41/nvidia/specialized_decode/hopper models/deepseek_v41/nvidia/specialized_decode/test_metadata_graph_state.py
+  - pytest -v -s models/deepseek_v41/nvidia/ampere models/deepseek_v41/nvidia/hopper models/deepseek_v41/nvidia/test_metadata_graph_state.py
   - pytest -v -s models/deepseek_v41/nvidia/test_mhc_dispatch.py models/deepseek_v41/nvidia/test_mxfp4_marlin_padding.py models/deepseek_v41/nvidia/test_quantization.py models/deepseek_v41/test_quant_config.py
 
 - label: ":nvidia: (B200) Mistral Large 4"
@@ -681,7 +681,7 @@ steps:
   commands:
   - >-
     pytest -v -s models/mistral
-    --ignore=models/mistral/mistral_large4/amd_specialized_decode
+    --ignore=models/mistral/mistral_large4/amd
   mirror:
     amd:
       label: ":amd: (MI355) Mistral Large 4"

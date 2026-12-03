@@ -127,6 +127,8 @@ from vllm.models.minimax_m3.common.sparse_attention import (
     select_main_backend_and_impl_cls,
 )
 from vllm.models.minimax_m3.common.vision_tower import MiniMaxVLVisionModel
+from vllm.models.minimax_m3.nvidia import MiniMaxM3Options
+from vllm.models.model import Model, options
 from vllm.multimodal import MULTIMODAL_REGISTRY
 from vllm.platforms import current_platform
 from vllm.sequence import IntermediateTensors
@@ -987,9 +989,9 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
             kv_cache_dtype=self.kv_cache_dtype,
             topk_blocks=config.index_topk_blocks,
             sparse_block_size=config.index_block_size,
-            msa_decode_backend=(
-                vllm_config.attention_config.minimax_m3_msa_decode_backend
-            ),
+            msa_decode_backend=options(
+                vllm_config, MiniMaxM3Options
+            ).msa_decode_backend,
         )
         # Self-contained nn.Module: owns its side cache, selects its impl in init.
         self.indexer = MiniMaxM3Indexer(
@@ -1649,7 +1651,7 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
         )
 
 
-class MiniMaxM3SparseForCausalLM(nn.Module, SupportsPP, SupportsEagle3):
+class MiniMaxM3SparseForCausalLM(Model, SupportsPP, SupportsEagle3):
     """MiniMax M3 (sparse/dense backbone) for causal language modeling."""
 
     packed_modules_mapping = {
@@ -1680,6 +1682,8 @@ class MiniMaxM3SparseForCausalLM(nn.Module, SupportsPP, SupportsEagle3):
         quant_config = vllm_config.quant_config
         self.config = config
         self.quant_config = quant_config
+        self._vllm_config = vllm_config
+        self._msa_warmed = False
         self.model = MiniMaxM3Model(
             vllm_config=vllm_config, prefix=maybe_prefix(prefix, "model")
         )
@@ -1719,6 +1723,25 @@ class MiniMaxM3SparseForCausalLM(nn.Module, SupportsPP, SupportsEagle3):
 
     def compute_logits_local(self, hidden_states: torch.Tensor) -> torch.Tensor:
         return self.logits_processor(self.lm_head, hidden_states, skip_gather=True)
+
+    def warmup_kernels(self, run) -> None:
+        super().warmup_kernels(run)
+        # Once: the kernels depend on the KV layout, not on its tensors.
+        if not self._msa_warmed:
+            from vllm.models.minimax_m3.nvidia.msa_warmup import msa_warmup
+
+            msa_warmup(self, self._vllm_config)
+            self._msa_warmed = True
+        # A mixed prefill+decode step loads both sparse attention paths.
+        cfg = self._vllm_config
+        run(
+            min(
+                16,
+                cfg.scheduler_config.max_num_batched_tokens,
+                cfg.model_config.max_model_len,
+            ),
+            2,
+        )
 
     def get_expert_mapping(self) -> list[tuple[str, str, int, str]]:
         return self.model.get_expert_mapping()
