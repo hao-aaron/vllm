@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+import dataclasses
 import inspect
 import warnings
 
@@ -30,6 +31,33 @@ from vllm.v1.worker.gpu.model_states.interface import ModelState
 
 from ..utils import create_new_process_for_each_test
 from .registry import HF_EXAMPLE_MODELS
+
+# Wrappers whose language model is built from the checkpoint config and is MoE
+# there (EPLB reaches it through get_language_model()), so the class can't show it.
+_EPLB_VIA_LANGUAGE_MODEL = {
+    "DeepseekOCRForCausalLM",
+    "DeepseekOCR2ForCausalLM",
+    "DeepseekV4ForConditionalGeneration",
+    "DeepseekVLV2ForCausalLM",
+    "Dots3NoteForCausalLM",
+    "Gemma4ForConditionalGeneration",
+    "Gemma4UnifiedForConditionalGeneration",
+    "Glm4vMoeForConditionalGeneration",
+    "InternS1ForConditionalGeneration",
+    "InternVLChatModel",
+    "KimiK25ForConditionalGeneration",
+    "KimiK31ForConditionalGeneration",
+    "KimiK3ForConditionalGeneration",
+    "KimiVLForConditionalGeneration",
+    "MiMoV2OmniForCausalLM",
+    "NemotronH_Nano_Omni_Reasoning_V3",
+    "NemotronH_Omni_Reasoning_V3",
+    "NemotronH_Super_Omni_Reasoning_V3",
+    "Ovis2_6_MoeForCausalLM",
+    "Qwen3OmniMoeForConditionalGeneration",
+    "Step5ForConditionalGeneration",
+    "UnlimitedOCRForCausalLM",
+}
 
 # Wrappers that intentionally override a hook their language model overrides.
 _WRAPPER_HOOK_OVERRIDES: dict[str, list[str]] = {}
@@ -81,10 +109,14 @@ def test_registry_imports(model_arch):
     model_cls = ModelRegistry._try_load_model_cls(model_arch)
     assert model_cls is not None
 
-    # The declaration in the registry table matches the class, both ways.
-    assert ModelRegistry._try_inspect_model_cls(model_arch) == infer_model_info(
-        model_cls
-    )
+    # The declaration in the registry table matches the class, both ways (the
+    # indexer's "auto" dtype has no class attribute to check against).
+    declared = ModelRegistry._try_inspect_model_cls(model_arch)
+    inferred = infer_model_info(model_cls)
+    if model_arch in _EPLB_VIA_LANGUAGE_MODEL:
+        assert "eplb" not in inferred.features, "infers eplb now; drop it from the set"
+        inferred = dataclasses.replace(inferred, features=inferred.features | {"eplb"})
+    assert dataclasses.replace(declared, indexer_kv_dtype=None) == inferred
 
     # A wrapper and the language model it builds don't both override a hook
     # (core would call only the wrapper's).
@@ -97,12 +129,17 @@ def test_registry_imports(model_arch):
         ]
         assert both == _WRAPPER_HOOK_OVERRIDES.get(model_arch, []), both
 
-    # Every hook override takes core's arguments (a stale one fails at runtime).
+    # Every hook override takes core's arguments as core passes them: required
+    # ones by position, defaulted ones by keyword (a stale one fails at runtime).
     models = [c for c in (model_cls, inner) if isinstance(c, type)]
     for cls in [c for c in models if issubclass(c, Model)]:
         for h in [h for h in HOOKS + LIFECYCLE if overridden(cls, h)]:
             core = getattr(ModelState, h, None) or getattr(Model, h)
-            inspect.signature(getattr(cls, h)).bind(*inspect.signature(core).parameters)
+            params = inspect.signature(core).parameters.values()
+            inspect.signature(getattr(cls, h)).bind(
+                *[p.name for p in params if p.default is p.empty],
+                **{p.name: p.name for p in params if p.default is not p.empty},
+            )
 
     if model_arch in _SPECULATIVE_DECODING_MODELS:
         return  # Ignore these models which do not have a unified format

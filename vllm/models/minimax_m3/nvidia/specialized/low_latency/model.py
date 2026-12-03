@@ -3,7 +3,7 @@
 """The low-latency MiniMax-M3.1 language model: the general class plus a decode
 executor built from the processed weights, run inside FULL decode graphs."""
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 
@@ -15,6 +15,10 @@ from .config import MAX_REQUESTS, MAX_SPECULATIVE_TOKENS, decode_config
 from .peer_logits import peer_logits, peer_logits_unsupported
 from .runtime.decode import SpecializedDecode
 from .runtime.warmup import warm_up
+
+if TYPE_CHECKING:
+    from vllm.v1.worker.gpu.input_batch import InputBatch
+    from vllm.v1.worker.gpu.states import RequestState
 
 logger = init_logger(__name__)
 
@@ -77,13 +81,18 @@ class LowLatencyMiniMaxM3(MiniMaxM3SparseForCausalLM):
     # reuse only after the next forward's collectives (prompt logprobs fall back).
     _peer_logits_armed = False
 
-    def prepare_inputs(self, *args, **kwargs) -> dict[str, Any]:
+    def prepare_inputs(
+        self,
+        input_batch: "InputBatch",
+        req_states: "RequestState",
+        scheduled_encoder_inputs: dict[str, list[int]] | None,
+    ) -> dict[str, Any]:
         self._peer_logits_armed = True
-        return super().prepare_inputs(*args, **kwargs)
+        return super().prepare_inputs(input_batch, req_states, scheduled_encoder_inputs)
 
-    def prepare_dummy_inputs(self, *args, **kwargs) -> dict[str, Any]:
+    def prepare_dummy_inputs(self, num_reqs: int, num_tokens: int) -> dict[str, Any]:
         self._peer_logits_armed = True
-        return super().prepare_dummy_inputs(*args, **kwargs)
+        return super().prepare_dummy_inputs(num_reqs, num_tokens)
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
         # The same on every TP rank; falls back for rows the peer logits don't

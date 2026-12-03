@@ -65,13 +65,14 @@ time (hybrid state shapes, KV-cache grouping) still import the class.
   `VllmConfig.__post_init__`, on the resolved config. Candidates are the
   `specialized` list of the current platform's folder (cuda -> `nvidia`, rocm ->
   `amd`); the registry still picks the general class. A candidate declines if
-  a feature in use (engine features `eplb`, `sleep_mode`, `weight_reload`,
+  a feature in use (engine features `sleep_mode`, `weight_reload`,
   `batch_invariance`, `kv_transfer`, `elastic_ep`, `kv_offload`,
   `weight_offload`, `routed_expert_capture`, `dynamic_speculation`, or the
-  capabilities `lora`, `multimodal`, `prompt_embeds`, `pp`) is missing from its
+  capabilities `lora`, `eplb`, `multimodal`, `prompt_embeds`, `pp`) is missing from its
   `features` (checked first), else with its `supports` reasons. `auto` skips
   `default_on=False` but still runs its checks for the printout (`low_latency:
-  off by default (would accept)`); a name runs only that directory and fails
+  off by default (would accept if the hardware matches)`); a name runs only
+  that directory and fails
   startup with its reasons. The choice is stored
   in `model_config.specialized_choice` and printed with every decline. It is
   the only switch: model-specific switches (`decode_backend`, `--monokernel`,

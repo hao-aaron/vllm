@@ -51,8 +51,8 @@ class Qwen3_5ForSlotDecision(Qwen3_5ForConditionalGeneration, Model):
         slot_mappings: torch.Tensor,
         attn_groups: list[list[AttentionGroup]],
         kv_cache_config: KVCacheConfig,
-        *args,
-        **kwargs,
+        for_capture: bool = False,
+        ubatch_idx: int = 0,
     ) -> dict[str, Any]:
         ranges = self._block_ranges(input_batch)
         # A FULL graph runs one-token queries, which the ranges leave causal.
@@ -69,8 +69,8 @@ class Qwen3_5ForSlotDecision(Qwen3_5ForConditionalGeneration, Model):
             slot_mappings,
             [[] if o else g for o, g in zip(own, attn_groups)],
             kv_cache_config,
-            *args,
-            **kwargs,
+            for_capture,
+            ubatch_idx,
         )
         if not ranged:
             return attn_metadata

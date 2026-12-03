@@ -1604,6 +1604,15 @@ class ModelConfig:
         if parallel_config.enable_expert_parallel:
             self._verify_with_expert_parallelism()
 
+        if (
+            parallel_config.enable_eplb
+            and self.runner_type != "draft"
+            and "eplb" not in self._model_info.features
+        ):
+            raise ValueError(
+                f"EPLB is not supported for {self.architecture} ({self.model}): "
+                "its model doesn't declare `eplb`. Run it without --enable-eplb."
+            )
         self.verify_eplb_config(parallel_config)
 
         pipeline_parallel_size = parallel_config.pipeline_parallel_size

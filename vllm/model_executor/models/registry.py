@@ -33,12 +33,12 @@ _TEXT_GENERATION_MODELS = {
     "AfmoeForCausalLM": (
         "afmoe",
         "AfmoeForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "AliceAIForCausalLM": (
         "alice_ai",
         "AliceAIForCausalLM",
-        ModelInfo(features={"lora"}, kind="hybrid", has_inner_state=True),
+        ModelInfo(features={"eplb", "lora"}, kind="hybrid", has_inner_state=True),
     ),
     "ApertusForCausalLM": (
         "apertus",
@@ -48,7 +48,7 @@ _TEXT_GENERATION_MODELS = {
     "AXK1ForCausalLM": (
         "AXK1",
         "AXK1ForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "BailingMoeForCausalLM": (
         "bailing_moe",
@@ -73,7 +73,7 @@ _TEXT_GENERATION_MODELS = {
     "BeamForCausalLM": (
         "vllm.models.beam",
         "BeamForCausalLM",
-        ModelInfo(features={"pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "pp"}, may_use_target_embed=True),
     ),
     "BloomForCausalLM": ("bloom", "BloomForCausalLM", ModelInfo(features={"pp"})),
     "ChatGLMModel": (
@@ -110,30 +110,44 @@ _TEXT_GENERATION_MODELS = {
     "DeepseekForCausalLM": (
         "deepseek_v2",
         "DeepseekForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "DeepseekV2ForCausalLM": (
         "deepseek_v2",
         "DeepseekV2ForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "DeepseekV3ForCausalLM": (
         "deepseek_v2",
         "DeepseekV3ForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "DeepseekV32ForCausalLM": (
         "vllm.models.deepseek_v32",
         "DeepseekV32ForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(
+            indexer_kv_dtype="fp8",
+            features={"eplb", "lora", "pp"},
+            may_use_target_embed=True,
+        ),
     ),
     "DeepseekV4ForCausalLM": (
         "vllm.models.deepseek_v4",
         "DeepseekV4ForCausalLM",
         {
-            "cuda": ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
-            "rocm": ModelInfo(features={"pp"}, may_use_target_embed=True),
-            "cpu": ModelInfo(features={"pp"}, may_use_target_embed=True),
+            "cuda": ModelInfo(
+                indexer_kv_dtype="fp8",
+                features={"eplb", "lora", "pp"},
+                may_use_target_embed=True,
+            ),
+            "rocm": ModelInfo(
+                indexer_kv_dtype="fp8", features={"pp"}, may_use_target_embed=True
+            ),
+            "cpu": ModelInfo(
+                indexer_kv_dtype="fp8",
+                features={"eplb", "pp"},
+                may_use_target_embed=True,
+            ),
         },
     ),
     "DomynEdgeForCausalLM": ("domyn_edge", "DomynEdgeForCausalLM", ModelInfo()),
@@ -146,7 +160,7 @@ _TEXT_GENERATION_MODELS = {
     "Ernie4_5_MoeForCausalLM": (
         "ernie45_moe",
         "Ernie4_5_MoeForCausalLM",
-        ModelInfo(features={"lora", "pp"}),
+        ModelInfo(features={"eplb", "lora", "pp"}),
     ),
     "ExaoneForCausalLM": (
         "exaone",
@@ -199,13 +213,13 @@ _TEXT_GENERATION_MODELS = {
     "Gemma4ForCausalLM": (
         "gemma4",
         "Gemma4ForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "Qwen3NextForCausalLM": (
         "qwen3_next",
         "Qwen3NextForCausalLM",
         ModelInfo(
-            features={"lora", "pp"},
+            features={"eplb", "lora", "pp"},
             kind="hybrid",
             has_inner_state=True,
             may_use_target_embed=True,
@@ -215,7 +229,8 @@ _TEXT_GENERATION_MODELS = {
         "vllm.models.qwen4_exp",
         "Qwen4ExpForCausalLM",
         ModelInfo(
-            features={"lora", "pp", "hc_sp"},
+            indexer_kv_dtype="bf16",
+            features={"eplb", "lora", "pp", "hc_sp"},
             kind="hybrid",
             has_inner_state=True,
             inputs={"raw_tokens"},
@@ -225,23 +240,28 @@ _TEXT_GENERATION_MODELS = {
     "Glm4MoeForCausalLM": (
         "glm4_moe",
         "Glm4MoeForCausalLM",
-        ModelInfo(features={"lora", "pp"}),
+        ModelInfo(features={"eplb", "lora", "pp"}),
     ),
     "Glm4MoeLiteForCausalLM": (
         "glm4_moe_lite",
         "Glm4MoeLiteForCausalLM",
-        ModelInfo(features={"lora", "pp"}),
+        ModelInfo(features={"eplb", "lora", "pp"}),
     ),
     "GlmMoeDsaForCausalLM": (
         "vllm.models.deepseek_v32",
         "GlmMoeDsaForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(
+            indexer_kv_dtype="fp8",
+            features={"eplb", "lora", "pp"},
+            may_use_target_embed=True,
+        ),
     ),
     "Glm5NextForCausalLM": (
         "vllm.models.glm5next",
         "Glm5NextForCausalLM",
         ModelInfo(
-            features={"pp"},
+            indexer_kv_dtype="fp8",
+            features={"eplb", "pp"},
             kind="hybrid",
             has_inner_state=True,
             may_use_target_embed=True,
@@ -289,7 +309,7 @@ _TEXT_GENERATION_MODELS = {
     "HYV4ForCausalLM": (
         "vllm.models.hy_v4",
         "HYV4ForCausalLM",
-        ModelInfo(features={"lora", "pp"}),
+        ModelInfo(indexer_kv_dtype="fp8", features={"lora", "pp"}),
     ),
     "HCXVisionV2ForCausalLM": (
         "hyperclovax_vision_v2",
@@ -329,20 +349,24 @@ _TEXT_GENERATION_MODELS = {
     "K2HorizonForCausalLM": (
         "k2_horizon",
         "K2HorizonForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "KimiLinearForCausalLM": (
         "vllm.models.kimi_k3",
         "KimiLinearForCausalLM",
         {
             "cuda": ModelInfo(
-                features={"pp", "replayssm"},
+                features={"eplb", "pp", "replayssm"},
                 kind="hybrid",
                 has_inner_state=True,
                 may_use_target_embed=True,
             ),
-            "rocm": ModelInfo(features={"pp"}, kind="hybrid", has_inner_state=True),
-            "xpu": ModelInfo(features={"pp"}, kind="hybrid", has_inner_state=True),
+            "rocm": ModelInfo(
+                features={"eplb", "pp"}, kind="hybrid", has_inner_state=True
+            ),
+            "xpu": ModelInfo(
+                features={"eplb", "pp"}, kind="hybrid", has_inner_state=True
+            ),
         },
     ),
     "Lfm2ForCausalLM": (
@@ -353,7 +377,7 @@ _TEXT_GENERATION_MODELS = {
     "Lfm2MoeForCausalLM": (
         "lfm2_moe",
         "Lfm2MoeForCausalLM",
-        ModelInfo(features={"lora", "pp"}, kind="hybrid", has_inner_state=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, kind="hybrid", has_inner_state=True),
     ),
     "Lfm3ForCausalLM": (
         "lfm3",
@@ -373,7 +397,7 @@ _TEXT_GENERATION_MODELS = {
     "Llama4ForCausalLM": (
         "llama4",
         "Llama4ForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "LongcatFlashForCausalLM": (
         "longcat_flash",
@@ -413,7 +437,7 @@ _TEXT_GENERATION_MODELS = {
     "MiniMaxM3SparseForCausalLM": (
         "vllm.models.minimax_m3",
         "MiniMaxM3SparseForCausalLM",
-        ModelInfo(features={"pp"}, may_use_target_embed=True),
+        ModelInfo(indexer_kv_dtype="bf16", features={"pp"}, may_use_target_embed=True),
     ),
     "InklingForCausalLM": (
         "vllm.models.inkling",
@@ -438,17 +462,17 @@ _TEXT_GENERATION_MODELS = {
     "MistralLarge3ForCausalLM": (
         "mistral_large_3",
         "MistralLarge3ForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "MistralLarge4ForCausalLM": (
         "vllm.models.mistral.mistral_large4",
         "MistralLarge4ForCausalLM",
-        ModelInfo(may_use_target_embed=True),
+        ModelInfo(indexer_kv_dtype="fp8", may_use_target_embed=True),
     ),
     "MixtralForCausalLM": (
         "mixtral",
         "MixtralForCausalLM",
-        ModelInfo(features={"lora", "pp"}),
+        ModelInfo(features={"eplb", "lora", "pp"}),
     ),
     "MiMoForCausalLM": (
         "mimo",
@@ -458,12 +482,12 @@ _TEXT_GENERATION_MODELS = {
     "MiMoV2FlashForCausalLM": (
         "mimo_v2",
         "MiMoV2FlashForCausalLM",
-        ModelInfo(features={"pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "pp"}, may_use_target_embed=True),
     ),
     "MiMoV2ForCausalLM": (
         "mimo_v2",
         "MiMoV2ForCausalLM",
-        ModelInfo(features={"pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "pp"}, may_use_target_embed=True),
     ),
     "NemotronForCausalLM": (
         "nemotron",
@@ -474,7 +498,7 @@ _TEXT_GENERATION_MODELS = {
         "nemotron_h",
         "NemotronHForCausalLM",
         ModelInfo(
-            features={"lora", "pp", "replayssm"},
+            features={"eplb", "lora", "pp", "replayssm"},
             kind="hybrid",
             has_inner_state=True,
             may_use_target_embed=True,
@@ -484,7 +508,7 @@ _TEXT_GENERATION_MODELS = {
         "nemotron_h",
         "NemotronHForCausalLM",
         ModelInfo(
-            features={"lora", "pp", "replayssm"},
+            features={"eplb", "lora", "pp", "replayssm"},
             kind="hybrid",
             has_inner_state=True,
             may_use_target_embed=True,
@@ -520,17 +544,17 @@ _TEXT_GENERATION_MODELS = {
     "PanguProMoEV2ForCausalLM": (
         "openpangu",
         "PanguProMoEV2ForCausalLM",
-        ModelInfo(features={"lora", "pp"}),
+        ModelInfo(features={"eplb", "lora", "pp"}),
     ),
     "PanguUltraMoEForCausalLM": (
         "openpangu",
         "PanguUltraMoEForCausalLM",
-        ModelInfo(features={"lora", "pp"}),
+        ModelInfo(features={"eplb", "lora", "pp"}),
     ),
     "Param2MoEForCausalLM": (
         "param2moe",
         "Param2MoEForCausalLM",
-        ModelInfo(features={"lora", "pp"}),
+        ModelInfo(features={"eplb", "lora", "pp"}),
     ),
     "PhiMoEForCausalLM": (
         "phimoe",
@@ -550,7 +574,7 @@ _TEXT_GENERATION_MODELS = {
     "Qwen3MoeForCausalLM": (
         "qwen3_moe",
         "Qwen3MoeForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "Qwen3_5ForCausalLM": (
         "vllm.models.qwen3_5",
@@ -566,7 +590,7 @@ _TEXT_GENERATION_MODELS = {
         "vllm.models.qwen3_5",
         "Qwen3_5MoeForCausalLM",
         ModelInfo(
-            features={"lora", "pp"},
+            features={"eplb", "lora", "pp"},
             kind="hybrid",
             has_inner_state=True,
             may_use_target_embed=True,
@@ -585,7 +609,7 @@ _TEXT_GENERATION_MODELS = {
     "SarvamMLAForCausalLM": (
         "sarvam",
         "SarvamMLAForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "Step1ForCausalLM": (
         "step1",
@@ -597,13 +621,17 @@ _TEXT_GENERATION_MODELS = {
         "Step3TextForCausalLM",
         ModelInfo(features={"pp"}),
     ),
-    "Step3p5ForCausalLM": ("step3p5", "Step3p5ForCausalLM", ModelInfo(features={"pp"})),
+    "Step3p5ForCausalLM": (
+        "step3p5",
+        "Step3p5ForCausalLM",
+        ModelInfo(features={"eplb", "pp"}),
+    ),
     "Step5ForCausalLM": (
         "vllm.models.step5",
         "Step5ForCausalLM",
         {
-            "cuda": ModelInfo(features={"lora", "pp"}),
-            "rocm": ModelInfo(features={"pp"}),
+            "cuda": ModelInfo(features={"eplb", "lora", "pp"}),
+            "rocm": ModelInfo(features={"eplb", "pp"}),
         },
     ),
     "SolarForCausalLM": (
@@ -619,7 +647,7 @@ _TEXT_GENERATION_MODELS = {
     "UnlimitedOCR2TextForCausalLM": (
         "unlimited_ocr",
         "UnlimitedOCR2TextForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "Zamba2ForCausalLM": (
         "zamba2",
@@ -663,7 +691,7 @@ _EMBEDDING_MODELS = {
     "DeepseekV3BidirectionalModel": (
         "deepseek_v2",
         "DeepseekV3ForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "Gemma2Model": ("gemma2", "Gemma2ForCausalLM", ModelInfo(features={"lora", "pp"})),
     "Gemma3TextModel": ("gemma3", "Gemma3Model", ModelInfo(tasks=set())),
@@ -1249,24 +1277,25 @@ _MULTIMODAL_MODELS = {
     "DeepseekVLV2ForCausalLM": (
         "deepseek_vl2",
         "DeepseekVLV2ForCausalLM",
-        ModelInfo(features={"multimodal", "pp"}),
+        ModelInfo(features={"eplb", "multimodal", "pp"}),
     ),
     "DeepseekOCRForCausalLM": (
         "deepseek_ocr",
         "DeepseekOCRForCausalLM",
-        ModelInfo(features={"lora", "multimodal", "pp"}),
+        ModelInfo(features={"eplb", "lora", "multimodal", "pp"}),
     ),
     "DeepseekOCR2ForCausalLM": (
         "deepseek_ocr2",
         "DeepseekOCR2ForCausalLM",
-        ModelInfo(features={"lora", "multimodal", "pp"}),
+        ModelInfo(features={"eplb", "lora", "multimodal", "pp"}),
     ),
     "DeepseekV4ForConditionalGeneration": (
         "vllm.models.deepseek_v4",
         "DeepseekV4ForConditionalGeneration",
         {
             "cuda": ModelInfo(
-                features={"lora", "multimodal", "pp", "mm_device_normalize"},
+                indexer_kv_dtype="fp8",
+                features={"eplb", "lora", "multimodal", "pp", "mm_device_normalize"},
                 may_use_target_embed=True,
                 inputs={"raw_tokens"},
             ),
@@ -1279,7 +1308,9 @@ _MULTIMODAL_MODELS = {
         "DeepseekV41ForCausalLM",
         {
             "cuda": ModelInfo(
+                indexer_kv_dtype="fp8",
                 features={
+                    "eplb",
                     "lora",
                     "multimodal",
                     "pp",
@@ -1290,7 +1321,9 @@ _MULTIMODAL_MODELS = {
                 inputs={"raw_tokens"},
             ),
             "rocm": ModelInfo(
+                indexer_kv_dtype="fp8",
                 features={
+                    "eplb",
                     "multimodal",
                     "pp",
                     "mm_encoder_tp_data",
@@ -1304,12 +1337,12 @@ _MULTIMODAL_MODELS = {
     "Dots3NoteForCausalLM": (
         "vllm.models.dots3_note",
         "Dots3NoteForCausalLM",
-        ModelInfo(features={"multimodal", "pp", "mm_encoder_tp_data"}),
+        ModelInfo(features={"eplb", "multimodal", "pp", "mm_encoder_tp_data"}),
     ),
     "UnlimitedOCRForCausalLM": (
         "unlimited_ocr",
         "UnlimitedOCRForCausalLM",
-        ModelInfo(features={"lora", "multimodal", "pp"}, inputs={"raw_tokens"}),
+        ModelInfo(features={"eplb", "lora", "multimodal", "pp"}, inputs={"raw_tokens"}),
     ),
     "DotsOCRForCausalLM": (
         "dots_ocr",
@@ -1382,6 +1415,7 @@ _MULTIMODAL_MODELS = {
         "Gemma4ForConditionalGeneration",
         ModelInfo(
             features={
+                "eplb",
                 "lora",
                 "multimodal",
                 "pp",
@@ -1396,6 +1430,7 @@ _MULTIMODAL_MODELS = {
         "Gemma4UnifiedForConditionalGeneration",
         ModelInfo(
             features={
+                "eplb",
                 "lora",
                 "multimodal",
                 "pp",
@@ -1435,6 +1470,7 @@ _MULTIMODAL_MODELS = {
         "Glm4vMoeForConditionalGeneration",
         ModelInfo(
             features={
+                "eplb",
                 "lora",
                 "multimodal",
                 "pp",
@@ -1460,7 +1496,8 @@ _MULTIMODAL_MODELS = {
         "vllm.models.glm5next",
         "Glm5NextForConditionalGeneration",
         ModelInfo(
-            features={"lora", "multimodal", "pp", "mm_encoder_tp_data"},
+            indexer_kv_dtype="fp8",
+            features={"eplb", "lora", "multimodal", "pp", "mm_encoder_tp_data"},
             kind="hybrid",
             has_inner_state=True,
             may_use_target_embed=True,
@@ -1493,12 +1530,12 @@ _MULTIMODAL_MODELS = {
     "InternVLChatModel": (
         "internvl",
         "InternVLChatModel",
-        ModelInfo(features={"lora", "multimodal", "pp", "mm_encoder_tp_data"}),
+        ModelInfo(features={"eplb", "lora", "multimodal", "pp", "mm_encoder_tp_data"}),
     ),
     "InternS1ForConditionalGeneration": (
         "interns1",
         "InternS1ForConditionalGeneration",
-        ModelInfo(features={"lora", "multimodal", "pp"}),
+        ModelInfo(features={"eplb", "lora", "multimodal", "pp"}),
     ),
     "InternVLForConditionalGeneration": (
         "interns1",
@@ -1510,6 +1547,7 @@ _MULTIMODAL_MODELS = {
         "InternS1ProForConditionalGeneration",
         ModelInfo(
             features={
+                "eplb",
                 "lora",
                 "multimodal",
                 "pp",
@@ -1528,6 +1566,7 @@ _MULTIMODAL_MODELS = {
         "InternS2MobiusForConditionalGeneration",
         ModelInfo(
             features={
+                "eplb",
                 "lora",
                 "multimodal",
                 "pp",
@@ -1547,6 +1586,7 @@ _MULTIMODAL_MODELS = {
         "InternS2PreviewForConditionalGeneration",
         ModelInfo(
             features={
+                "eplb",
                 "lora",
                 "multimodal",
                 "pp",
@@ -1579,13 +1619,19 @@ _MULTIMODAL_MODELS = {
     "KimiVLForConditionalGeneration": (
         "kimi_vl",
         "KimiVLForConditionalGeneration",
-        ModelInfo(features={"multimodal", "pp", "mm_encoder_tp_data"}),
+        ModelInfo(features={"eplb", "multimodal", "pp", "mm_encoder_tp_data"}),
     ),
     "KimiK25ForConditionalGeneration": (
         "kimi_k25",
         "KimiK25ForConditionalGeneration",
         ModelInfo(
-            features={"multimodal", "pp", "mm_encoder_tp_data", "mm_device_normalize"},
+            features={
+                "eplb",
+                "multimodal",
+                "pp",
+                "mm_encoder_tp_data",
+                "mm_device_normalize",
+            },
             may_use_target_embed=True,
         ),
     ),
@@ -1594,7 +1640,9 @@ _MULTIMODAL_MODELS = {
         "KimiK3ForConditionalGeneration",
         {
             "cuda": ModelInfo(
+                indexer_kv_dtype="fp8",
                 features={
+                    "eplb",
                     "multimodal",
                     "pp",
                     "replayssm",
@@ -1607,7 +1655,9 @@ _MULTIMODAL_MODELS = {
                 may_use_target_embed=True,
             ),
             "rocm": ModelInfo(
+                indexer_kv_dtype="fp8",
                 features={
+                    "eplb",
                     "multimodal",
                     "pp",
                     "mm_encoder_tp_data",
@@ -1624,7 +1674,9 @@ _MULTIMODAL_MODELS = {
         "KimiK3ForConditionalGeneration",
         {
             "cuda": ModelInfo(
+                indexer_kv_dtype="fp8",
                 features={
+                    "eplb",
                     "multimodal",
                     "pp",
                     "replayssm",
@@ -1637,7 +1689,9 @@ _MULTIMODAL_MODELS = {
                 may_use_target_embed=True,
             ),
             "rocm": ModelInfo(
+                indexer_kv_dtype="fp8",
                 features={
+                    "eplb",
                     "multimodal",
                     "pp",
                     "mm_encoder_tp_data",
@@ -1691,7 +1745,7 @@ _MULTIMODAL_MODELS = {
         "mllama4",
         "Llama4ForConditionalGeneration",
         ModelInfo(
-            features={"lora", "multimodal", "pp", "mm_encoder_tp_data"},
+            features={"eplb", "lora", "multimodal", "pp", "mm_encoder_tp_data"},
             may_use_target_embed=True,
         ),
     ),
@@ -1734,7 +1788,7 @@ _MULTIMODAL_MODELS = {
         "mimo_v2_omni",
         "MiMoV2OmniForCausalLM",
         ModelInfo(
-            features={"multimodal", "pp", "mm_encoder_tp_data"},
+            features={"eplb", "multimodal", "pp", "mm_encoder_tp_data"},
             may_use_target_embed=True,
         ),
     ),
@@ -1752,6 +1806,7 @@ _MULTIMODAL_MODELS = {
         "vllm.models.minimax_m3",
         "MiniMaxM3SparseForConditionalGeneration",
         ModelInfo(
+            indexer_kv_dtype="bf16",
             features={"multimodal", "pp", "mm_encoder_tp_data"},
             may_use_target_embed=True,
         ),
@@ -1844,7 +1899,7 @@ _MULTIMODAL_MODELS = {
         "nano_nemotron_vl",
         "NemotronH_Nano_VL_V2",
         ModelInfo(
-            features={"lora", "multimodal", "replayssm", "mm_device_normalize"},
+            features={"eplb", "lora", "multimodal", "replayssm", "mm_device_normalize"},
             kind="hybrid",
             has_inner_state=True,
             may_use_target_embed=True,
@@ -1855,7 +1910,7 @@ _MULTIMODAL_MODELS = {
         "nano_nemotron_vl",
         "NemotronH_Nano_VL_V2",
         ModelInfo(
-            features={"lora", "multimodal", "replayssm", "mm_device_normalize"},
+            features={"eplb", "lora", "multimodal", "replayssm", "mm_device_normalize"},
             kind="hybrid",
             has_inner_state=True,
             may_use_target_embed=True,
@@ -1866,7 +1921,7 @@ _MULTIMODAL_MODELS = {
         "nano_nemotron_vl",
         "NemotronH_Nano_VL_V2",
         ModelInfo(
-            features={"lora", "multimodal", "replayssm", "mm_device_normalize"},
+            features={"eplb", "lora", "multimodal", "replayssm", "mm_device_normalize"},
             kind="hybrid",
             has_inner_state=True,
             may_use_target_embed=True,
@@ -1897,7 +1952,7 @@ _MULTIMODAL_MODELS = {
         "vllm.models.muse_spark",
         "MuseSparkForConditionalGeneration",
         ModelInfo(
-            features={"lora", "multimodal", "pp", "mm_encoder_tp_data"},
+            features={"multimodal", "pp", "mm_encoder_tp_data"},
             may_use_target_embed=True,
         ),
     ),
@@ -1931,7 +1986,7 @@ _MULTIMODAL_MODELS = {
     "Ovis2_6_MoeForCausalLM": (
         "ovis2_5",
         "Ovis2_5",
-        ModelInfo(features={"multimodal", "pp"}),
+        ModelInfo(features={"eplb", "multimodal", "pp"}),
     ),
     "PaddleOCRVLForConditionalGeneration": (
         "paddleocr_vl",
@@ -2015,7 +2070,7 @@ _MULTIMODAL_MODELS = {
         "qwen3_omni_moe_thinker",
         "Qwen3OmniMoeThinkerForConditionalGeneration",
         ModelInfo(
-            features={"lora", "multimodal", "pp", "mm_device_normalize"},
+            features={"eplb", "lora", "multimodal", "pp", "mm_device_normalize"},
             tasks={"generate", "transcription"},
             may_use_target_embed=True,
         ),
@@ -2061,6 +2116,7 @@ _MULTIMODAL_MODELS = {
         "Qwen3VLMoeForConditionalGeneration",
         ModelInfo(
             features={
+                "eplb",
                 "lora",
                 "multimodal",
                 "pp",
@@ -2117,6 +2173,7 @@ _MULTIMODAL_MODELS = {
         "Qwen3_5MoeForConditionalGeneration",
         ModelInfo(
             features={
+                "eplb",
                 "lora",
                 "multimodal",
                 "pp",
@@ -2135,7 +2192,9 @@ _MULTIMODAL_MODELS = {
         "vllm.models.qwen4_exp",
         "Qwen4ExpForConditionalGeneration",
         ModelInfo(
+            indexer_kv_dtype="bf16",
             features={
+                "eplb",
                 "lora",
                 "multimodal",
                 "pp",
@@ -2188,9 +2247,11 @@ _MULTIMODAL_MODELS = {
         "Step5ForConditionalGeneration",
         {
             "cuda": ModelInfo(
-                features={"lora", "multimodal", "pp", "mm_encoder_tp_data"}
+                features={"eplb", "lora", "multimodal", "pp", "mm_encoder_tp_data"}
             ),
-            "rocm": ModelInfo(features={"multimodal", "pp", "mm_encoder_tp_data"}),
+            "rocm": ModelInfo(
+                features={"eplb", "multimodal", "pp", "mm_encoder_tp_data"}
+            ),
         },
     ),
     "UltravoxModel": (
@@ -2277,7 +2338,7 @@ _SPECULATIVE_DECODING_MODELS = {
     "EagleLlama4ForCausalLM": (
         "llama4_eagle",
         "EagleLlama4ForCausalLM",
-        ModelInfo(features={"lora"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora"}, may_use_target_embed=True),
     ),
     "EagleMiniCPMForCausalLM": (
         "minicpm_eagle",
@@ -2364,12 +2425,15 @@ _SPECULATIVE_DECODING_MODELS = {
     "DSparkDraftModel": (
         "vllm.models.deepseek_v4",
         "DSparkDeepseekV4ForCausalLM",
-        {"cuda": ModelInfo(may_use_target_embed=True), "cpu": ModelInfo(tasks=set())},
+        {
+            "cuda": ModelInfo(features={"eplb"}, may_use_target_embed=True),
+            "cpu": ModelInfo(tasks=set()),
+        },
     ),
     "DSparkV41DraftModel": (
         "vllm.models.deepseek_v41",
         "DSparkDeepseekV4ForCausalLM",
-        ModelInfo(may_use_target_embed=True),
+        ModelInfo(features={"eplb"}, may_use_target_embed=True),
     ),
     "DSparkMiniMaxDraftModel": (
         "vllm.models.minimax_m3",
@@ -2499,33 +2563,37 @@ _SPECULATIVE_DECODING_MODELS = {
     "EagleMistralLarge3ForCausalLM": (
         "mistral_large_3_eagle",
         "EagleMistralLarge3ForCausalLM",
-        ModelInfo(features={"lora"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora"}, may_use_target_embed=True),
     ),
     "Eagle3DeepseekV2ForCausalLM": (
         "deepseek_eagle3",
         "Eagle3DeepseekV2ForCausalLM",
-        ModelInfo(features={"lora"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora"}, may_use_target_embed=True),
     ),
     "Eagle3DeepseekV3ForCausalLM": (
         "deepseek_eagle3",
         "Eagle3DeepseekV2ForCausalLM",
-        ModelInfo(features={"lora"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora"}, may_use_target_embed=True),
     ),
     "EagleDeepSeekMTPModel": (
         "deepseek_eagle",
         "EagleDeepseekV3ForCausalLM",
-        ModelInfo(features={"lora"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora"}, may_use_target_embed=True),
     ),
-    "DeepSeekMTPModel": ("deepseek_mtp", "DeepSeekMTP", ModelInfo(features={"pp"})),
+    "DeepSeekMTPModel": (
+        "deepseek_mtp",
+        "DeepSeekMTP",
+        ModelInfo(features={"eplb", "pp"}),
+    ),
     "DeepseekV32MTPModel": (
         "vllm.models.deepseek_v32",
         "DeepseekV32MTP",
-        ModelInfo(features={"pp"}),
+        ModelInfo(features={"eplb", "pp"}),
     ),
     "Dots3NoteMTPModel": (
         "vllm.models.dots3_note",
         "Dots3NoteMTP",
-        ModelInfo(features={"pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "pp"}, may_use_target_embed=True),
     ),
     "DeepSeekV4MTPModel": (
         "vllm.models.deepseek_v4",
@@ -2578,26 +2646,48 @@ _SPECULATIVE_DECODING_MODELS = {
         "LongCatFlashMTP",
         ModelInfo(tasks=set()),
     ),
-    "Glm4MoeMTPModel": ("glm4_moe_mtp", "Glm4MoeMTP", ModelInfo()),
+    "Glm4MoeMTPModel": (
+        "glm4_moe_mtp",
+        "Glm4MoeMTP",
+        ModelInfo(
+            features={"eplb"},
+        ),
+    ),
     "Glm4MoeLiteMTPModel": (
         "glm4_moe_lite_mtp",
         "Glm4MoeLiteMTP",
-        ModelInfo(features={"pp"}),
+        ModelInfo(features={"eplb", "pp"}),
     ),
     "GlmOcrMTPModel": ("glm_ocr_mtp", "GlmOcrMTP", ModelInfo(features={"pp"})),
-    "Glm5NextMTPModel": ("vllm.models.glm5next", "Glm5NextMTP", ModelInfo()),
+    "Glm5NextMTPModel": (
+        "vllm.models.glm5next",
+        "Glm5NextMTP",
+        ModelInfo(
+            features={"eplb"},
+        ),
+    ),
     "OpenPanguMTPModel": ("openpangu_mtp", "OpenPanguMTP", ModelInfo()),
     "ParseAuxMTPModel": (
         "nemotron_parse3_5_mtp",
         "ParseAuxMTPModel",
         ModelInfo(may_use_target_embed=True),
     ),
-    "Qwen3NextMTP": ("qwen3_next_mtp", "Qwen3NextMTP", ModelInfo()),
-    "Step5MTP": ("vllm.models.step5", "Step5MTP", ModelInfo(features={"multimodal"})),
+    "Qwen3NextMTP": (
+        "qwen3_next_mtp",
+        "Qwen3NextMTP",
+        ModelInfo(
+            features={"eplb"},
+        ),
+    ),
+    "Step5MTP": (
+        "vllm.models.step5",
+        "Step5MTP",
+        ModelInfo(features={"eplb", "multimodal"}),
+    ),
     "Qwen4ExpMTP": (
         "vllm.models.qwen4_exp",
         "Qwen4ExpMTP",
-        ModelInfo(features={"pp", "hc_sp"}),
+        ModelInfo(features={"eplb", "pp", "hc_sp"}),
     ),
     "Step3p5MTP": ("step3p5_mtp", "Step3p5MTP", ModelInfo()),
     "Qwen3_5MTP": (
@@ -2608,12 +2698,12 @@ _SPECULATIVE_DECODING_MODELS = {
     "Qwen3_5MoeMTP": (
         "vllm.models.qwen3_5",
         "Qwen3_5MoeMTP",
-        ModelInfo(features={"multimodal", "pp"}),
+        ModelInfo(features={"eplb", "multimodal", "pp"}),
     ),
     "InternS2MobiusMTP": (
         "interns2_mobius",
         "InternS2MobiusMTP",
-        ModelInfo(features={"multimodal", "pp"}),
+        ModelInfo(features={"eplb", "multimodal", "pp"}),
     ),
     "HYV3MTPModel": ("hy_v3_mtp", "HYV3MTP", ModelInfo(tasks=set())),
     "HYV4MTPModel": ("vllm.models.hy_v4", "HYV4MTP", ModelInfo(tasks=set())),
@@ -2635,7 +2725,7 @@ _TRANSFORMERS_SUPPORTED_MODELS = {
     "FlexOlmoForCausalLM": (
         "transformers",
         "TransformersMoEForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "GemmaForCausalLM": (
         "transformers",
@@ -2665,7 +2755,7 @@ _TRANSFORMERS_SUPPORTED_MODELS = {
     "HunYuanMoEV1ForCausalLM": (
         "transformers",
         "TransformersMoEForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "Jais2ForCausalLM": (
         "transformers",
@@ -2675,7 +2765,7 @@ _TRANSFORMERS_SUPPORTED_MODELS = {
     "Kolibri1ForCausalLM": (
         "transformers",
         "TransformersMoEForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "LlamaForCausalLM": (
         "transformers",
@@ -2685,7 +2775,7 @@ _TRANSFORMERS_SUPPORTED_MODELS = {
     "MellumForCausalLM": (
         "transformers",
         "TransformersMoEForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "NanbeigeForCausalLM": (
         "transformers",
@@ -2710,7 +2800,7 @@ _TRANSFORMERS_SUPPORTED_MODELS = {
     "OlmoeForCausalLM": (
         "transformers",
         "TransformersMoEForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "PhiForCausalLM": (
         "transformers",
@@ -2730,7 +2820,7 @@ _TRANSFORMERS_SUPPORTED_MODELS = {
     "Qwen2MoeForCausalLM": (
         "transformers",
         "TransformersMoEForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     "SeedOssForCausalLM": (
         "transformers",
@@ -2792,7 +2882,9 @@ _TRANSFORMERS_SUPPORTED_MODELS = {
     "AriaForConditionalGeneration": (
         "transformers",
         "TransformersMultiModalMoEForCausalLM",
-        ModelInfo(features={"lora", "multimodal", "pp"}, may_use_target_embed=True),
+        ModelInfo(
+            features={"eplb", "lora", "multimodal", "pp"}, may_use_target_embed=True
+        ),
     ),
     "Emu3ForConditionalGeneration": (
         "transformers",
@@ -2825,7 +2917,7 @@ _TRANSFORMERS_BACKEND_MODELS = {
     "TransformersMoEForCausalLM": (
         "transformers",
         "TransformersMoEForCausalLM",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     # Multi-token prediction draft models
     "TransformersForMTP": (
@@ -2836,7 +2928,7 @@ _TRANSFORMERS_BACKEND_MODELS = {
     "TransformersMoEForMTP": (
         "transformers",
         "TransformersMoEForMTP",
-        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
+        ModelInfo(features={"eplb", "lora", "pp"}, may_use_target_embed=True),
     ),
     # Multimodal models
     "TransformersMultiModalForCausalLM": (
@@ -2856,7 +2948,9 @@ _TRANSFORMERS_BACKEND_MODELS = {
     "TransformersMultiModalMoEForCausalLM": (
         "transformers",
         "TransformersMultiModalMoEForCausalLM",
-        ModelInfo(features={"lora", "multimodal", "pp"}, may_use_target_embed=True),
+        ModelInfo(
+            features={"eplb", "lora", "multimodal", "pp"}, may_use_target_embed=True
+        ),
     ),
     # Embedding models
     "TransformersEmbeddingModel": (
@@ -2873,7 +2967,7 @@ _TRANSFORMERS_BACKEND_MODELS = {
         "transformers",
         "TransformersMoEEmbeddingModel",
         ModelInfo(
-            features={"lora", "pp"},
+            features={"eplb", "lora", "pp"},
             tasks={"pooling"},
             seq_pooling="CLS",
             may_use_target_embed=True,
@@ -2905,7 +2999,7 @@ _TRANSFORMERS_BACKEND_MODELS = {
         "transformers",
         "TransformersMoEForSequenceClassification",
         ModelInfo(
-            features={"lora", "pp"},
+            features={"eplb", "lora", "pp"},
             tasks={"pooling"},
             score_type="cross-encoder",
             seq_pooling="CLS",
@@ -3049,6 +3143,18 @@ class _LazyRegisteredModel(_BaseRegisteredModel):
         return getattr(mod, self.class_name)
 
 
+def _supports_eplb(model_cls: type) -> bool:
+    """Implements `MixtureOfExperts`, or its language model class does, and
+    doesn't opt out with `supports_eplb = False`."""
+    from vllm.model_executor.models.interfaces import MixtureOfExperts
+
+    inner = getattr(model_cls, "language_model_cls", None)
+    return getattr(model_cls, "supports_eplb", True) and any(
+        isinstance(c, type) and MixtureOfExperts in c.__mro__
+        for c in (model_cls, inner)
+    )
+
+
 def infer_model_info(model_cls: type[nn.Module]) -> ModelInfo:
     """What a model class's interfaces and attributes say it supports; used for
     classes registered without a declaration."""
@@ -3056,7 +3162,8 @@ def infer_model_info(model_cls: type[nn.Module]) -> ModelInfo:
     from vllm.model_executor.models import interfaces_base as b
 
     flags = {
-        "lora": i.supports_lora,
+        "lora": lambda m: i.supports_lora(m) and m.supports_lora is True,
+        "eplb": _supports_eplb,
         "multimodal": i.supports_multimodal,
         "pp": i.supports_pp,
         "hc_sp": i.supports_hc_sp,

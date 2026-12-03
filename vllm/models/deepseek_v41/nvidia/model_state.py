@@ -1074,20 +1074,57 @@ class DeepseekV41StepHooks(Model):
         """The kind's default for hook `name`."""
         return getattr(super(), name)(*args, **kwargs)
 
-    def initialize_kv_cache(self, *args: Any, **kwargs: Any) -> None:
-        self._steps.initialize_kv_cache(*args, **kwargs)
+    def initialize_kv_cache(
+        self, kv_cache_config: KVCacheConfig, block_tables: BlockTables
+    ) -> None:
+        self._steps.initialize_kv_cache(kv_cache_config, block_tables)
 
-    def add_request(self, *args: Any, **kwargs: Any) -> None:
-        self._steps.add_request(*args, **kwargs)
+    def add_request(self, req_index: int, new_req_data: NewRequestData) -> None:
+        self._steps.add_request(req_index, new_req_data)
 
-    def prepare_inputs(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return self._steps.prepare_inputs(*args, **kwargs)
+    def prepare_inputs(
+        self,
+        input_batch: InputBatch,
+        req_states: RequestState,
+        scheduled_encoder_inputs: dict[str, list[int]] | None,
+    ) -> dict[str, Any]:
+        return self._steps.prepare_inputs(
+            input_batch, req_states, scheduled_encoder_inputs
+        )
 
-    def prepare_dummy_inputs(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return self._steps.prepare_dummy_inputs(*args, **kwargs)
+    def prepare_dummy_inputs(self, num_reqs: int, num_tokens: int) -> dict[str, Any]:
+        return self._steps.prepare_dummy_inputs(num_reqs, num_tokens)
 
-    def prepare_attn(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return self._steps.prepare_attn(*args, **kwargs)
+    def prepare_attn(
+        self,
+        input_batch: InputBatch,
+        cudagraph_mode: CUDAGraphMode,
+        block_tables: tuple[torch.Tensor, ...],
+        slot_mappings: torch.Tensor,
+        attn_groups: list[list[AttentionGroup]],
+        kv_cache_config: KVCacheConfig,
+        for_capture: bool = False,
+        ubatch_idx: int = 0,
+    ) -> dict[str, Any]:
+        return self._steps.prepare_attn(
+            input_batch,
+            cudagraph_mode,
+            block_tables,
+            slot_mappings,
+            attn_groups,
+            kv_cache_config,
+            for_capture,
+            ubatch_idx,
+        )
 
-    def capture_inner_cudagraphs(self, *args: Any, **kwargs: Any) -> None:
-        self._steps.capture_inner_cudagraphs(*args, **kwargs)
+    def capture_inner_cudagraphs(
+        self,
+        input_buffers: InputBuffers,
+        block_tables: BlockTables,
+        attn_groups: list[list[AttentionGroup]],
+        kv_cache_config: KVCacheConfig,
+        stream: torch.cuda.Stream | None = None,
+    ) -> None:
+        self._steps.capture_inner_cudagraphs(
+            input_buffers, block_tables, attn_groups, kv_cache_config, stream
+        )

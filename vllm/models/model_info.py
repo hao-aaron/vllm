@@ -29,6 +29,7 @@ class RouteConfig:
     expert_quantization: str | None
     # Resolved: "auto" becomes the checkpoint's or the model's dtype.
     kv_cache_dtype: str
+    # Resolved like kv_cache_dtype; None without an indexer.
     indexer_kv_dtype: str | None
     kv_connector: str | None
     attention_backend: str | None
@@ -54,7 +55,6 @@ class RouteConfig:
 # Engine features: general models handle them all; a directory declines one in
 # use that its `features` doesn't list.
 ENGINE_FEATURES = (
-    "eplb",
     "sleep_mode",
     "weight_reload",
     "batch_invariance",
@@ -69,6 +69,7 @@ ENGINE_FEATURES = (
 # startup (a directory: declines).
 CAPABILITIES = (
     "lora",
+    "eplb",
     "multimodal",
     "prompt_embeds",
     "pp",
@@ -101,6 +102,8 @@ class ModelInfo:
     kind: str = "default"
     has_inner_state: bool = False
     has_noops: bool = False
+    # The sparse-attention indexer key dtype "auto" means; None: no indexer.
+    indexer_kv_dtype: str | None = None
     # Raw inputs it needs: "raw_tokens", "mm_raw_only" (multimodal only).
     inputs: set[str] = field(default_factory=set)
     # Draft models: speculator config class (qualified name) and whether it may
@@ -204,8 +207,9 @@ def mismatches(cfg: RouteConfig, **allowed: Any) -> list[str]:
             have = getattr(cfg, name)
             if have is None and name in _HARDWARE:
                 continue
+            accepted = want
             if name == "kv_cache_dtype":
-                want = set(want).union(
+                accepted = set(want).union(
                     *(_KV_VARIANTS.get(w, ()) for w in want if isinstance(w, str))
                 )
             if isinstance(want, bool):
@@ -213,7 +217,7 @@ def mismatches(cfg: RouteConfig, **allowed: Any) -> list[str]:
                 if bool(have) != want:
                     state = "on, not supported" if have else "off, needs on"
                     out.append(f"{name} is {state}")
-            elif have not in want:
+            elif have not in accepted:
                 need = _describe(want)
                 flag = FLAGS.get(name)
                 hint = f" (set {flag} {need})" if flag else ""

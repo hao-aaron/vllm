@@ -311,7 +311,6 @@ class NemotronLabsDiffusionForBlockDiffusion(Model, SupportsPP, SupportsQuant):
         kv_cache_config,
         for_capture=False,
         ubatch_idx: int = 0,
-        **kwargs,
     ) -> dict[str, Any]:
         if self.ar_mode:
             return super().prepare_attn(
@@ -323,7 +322,6 @@ class NemotronLabsDiffusionForBlockDiffusion(Model, SupportsPP, SupportsQuant):
                 kv_cache_config,
                 for_capture,
                 ubatch_idx,
-                **kwargs,
             )
         assert ubatch_idx == 0, "DBO is not supported"
         if cudagraph_mode == CUDAGraphMode.FULL:

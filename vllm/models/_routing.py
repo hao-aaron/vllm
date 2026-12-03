@@ -180,7 +180,8 @@ def _features(cfg: "VllmConfig") -> frozenset[str]:
         and spec.uses_dynamic_speculative_decoding(),
         "pp": pc.pipeline_parallel_size > 1,
     }
-    assert set(used) == {*ENGINE_FEATURES, "lora", "multimodal", "prompt_embeds", "pp"}
+    capabilities = {"lora", "eplb", "multimodal", "prompt_embeds", "pp"}
+    assert set(used) == {*ENGINE_FEATURES, *capabilities}
     return frozenset(k for k, v in used.items() if v)
 
 
@@ -209,6 +210,19 @@ def _kv_cache_dtype(cfg: "VllmConfig") -> str:
         str(cfg.cache_config.cache_dtype), cfg.model_config
     )
     return str(cfg.model_config.dtype).removeprefix("torch.") if kv == "auto" else kv
+
+
+def _indexer_kv_dtype(cfg: "VllmConfig") -> str | None:
+    """attention_config.indexer_kv_dtype with "auto" resolved to the model's
+    declared default; None for a model without an indexer."""
+    from vllm.model_executor.models.registry import ModelRegistry
+
+    arch = (cfg.model_config.architectures or ["?"])[0]
+    declared = ModelRegistry._try_inspect_model_cls(arch)
+    default = None if declared is None else declared.indexer_kv_dtype
+    if default is None:
+        return None
+    return str(cfg.attention_config.resolve_indexer_kv_dtype(default))
 
 
 def _kv_connector(cfg: "VllmConfig") -> str | None:
@@ -242,7 +256,7 @@ def route_config(cfg: "VllmConfig", device: int | None = None) -> RouteConfig:
         expert_quantization=_expert_quantization(cfg),
         hf_config=mc.hf_text_config,
         kv_cache_dtype=_kv_cache_dtype(cfg),
-        indexer_kv_dtype=getattr(cfg.attention_config, "indexer_kv_dtype", None),
+        indexer_kv_dtype=_indexer_kv_dtype(cfg),
         kv_connector=_kv_connector(cfg),
         attention_backend=None if backend is None else backend.name,
         moe_backend=cfg.kernel_config.moe_backend,
@@ -267,10 +281,10 @@ def route_config(cfg: "VllmConfig", device: int | None = None) -> RouteConfig:
 
 
 def reasons(arch: str, directory: str, cfg: RouteConfig) -> list[str]:
-    """Why a directory declines `cfg`: engine features it doesn't list (checked
+    """Why a directory declines `cfg`: features in use it doesn't list (checked
     first, default-deny), else its `supports()`."""
     if extra := cfg.features - model_features(arch, directory):
-        return [f"engine features {sorted(extra)} not handled"]
+        return [f"features {sorted(extra)} not handled"]
     supports = _info(directory).supports
     assert supports is not None, f"{directory} declares no supports"
     return list(supports(cfg))
@@ -346,7 +360,9 @@ def route(cfg: "VllmConfig") -> Decision:
             # Not a candidate under auto; its checks still run for the printout.
             off = "off by default"
             reasons_by[name] = [
-                f"{off}; {'; '.join(why)}" if why else f"{off} (would accept)"
+                f"{off}; {'; '.join(why)}"
+                if why
+                else f"{off} (would accept if the hardware matches)"
             ]
             continue
         if why:

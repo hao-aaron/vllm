@@ -404,7 +404,7 @@ TABLE += [
         {"features": frozenset({"lora"})},
         {},
         True,
-        "general: engine features ['lora']",
+        "general: features ['lora']",
     ),
     (
         KIMI + AMD,
@@ -412,7 +412,7 @@ TABLE += [
         {"features": frozenset({"weight_reload"})},
         {},
         True,
-        "general: engine features ['weight_reload']",
+        "general: features ['weight_reload']",
     ),
     (
         KIMI + AMD,
@@ -506,7 +506,7 @@ TABLE += [
         {"features": frozenset({"lora"})},
         {},
         True,
-        "general: engine features ['lora'] not handled",
+        "general: features ['lora'] not handled",
     ),
     (MM + AMD, "multimodal", {"features": frozenset({"multimodal"})}, {}, True, "mono"),
     (
@@ -610,7 +610,7 @@ TABLE += [
         {"features": frozenset({"eplb"})},
         {},
         True,
-        "general: engine features ['eplb']",
+        "general: features ['eplb']",
     ),
     (
         DS + AMD,
@@ -618,7 +618,7 @@ TABLE += [
         {"features": frozenset({"lora"})},
         {},
         True,
-        "general: engine features ['lora']",
+        "general: features ['lora']",
     ),
     (
         DS + AMD,
@@ -647,7 +647,7 @@ TABLE += [
         {"features": frozenset({"eplb"})},
         {},
         True,
-        "general: engine features ['eplb']",
+        "general: features ['eplb']",
     ),
 ]
 ML4 = "vllm.models.mistral.mistral_large4" + AMD
@@ -712,7 +712,7 @@ TABLE += [
         {"features": frozenset({"lora"})},
         {},
         True,
-        "general: engine features ['lora']",
+        "general: features ['lora']",
     ),
     (
         ML4,
@@ -720,7 +720,7 @@ TABLE += [
         {"features": frozenset({"weight_reload"})},
         {},
         True,
-        "general: engine features ['weight_reload']",
+        "general: features ['weight_reload']",
     ),
     (
         ML4,
@@ -728,7 +728,7 @@ TABLE += [
         {"features": frozenset({"kv_offload"})},
         {"cache_config.kv_offloading_size": 8.0},
         True,
-        "general: engine features ['kv_offload']",
+        "general: features ['kv_offload']",
     ),
     (
         ML4,
@@ -819,7 +819,7 @@ TABLE += [
         {"features": frozenset({"kv_offload"})},
         {"cache_config.kv_offloading_size": 8.0},
         True,
-        "general: engine features ['kv_offload']",
+        "general: features ['kv_offload']",
     ),
     (
         MUSE + AMD,
@@ -835,7 +835,7 @@ TABLE += [
         {"features": frozenset({"lora"})},
         {},
         True,
-        "general: engine features ['lora']",
+        "general: features ['lora']",
     ),
     (
         MUSE + AMD,
@@ -843,7 +843,7 @@ TABLE += [
         {"features": frozenset({"eplb"})},
         {},
         True,
-        "general: engine features ['eplb']",
+        "general: features ['eplb']",
     ),
     (
         MUSE + AMD,
@@ -851,7 +851,7 @@ TABLE += [
         {"features": frozenset({"weight_reload"})},
         {},
         True,
-        "general: engine features ['weight_reload']",
+        "general: features ['weight_reload']",
     ),
     (
         MUSE + AMD,
@@ -859,7 +859,7 @@ TABLE += [
         {"features": frozenset({"kv_transfer"})},
         {},
         True,
-        "general: engine features ['kv_transfer']",
+        "general: features ['kv_transfer']",
     ),
 ]
 
@@ -907,6 +907,35 @@ def test_decline_names_the_flag():
     assert mismatches(rc, libraries={"torch": "2.10"}) == [
         "torch is 2.10.0rc1, needs >= 2.10"
     ]
+    # "fp8" also matches "fp8_e4m3", and only that.
+    for kv, ok in (("fp8_e4m3", True), ("fp8_e5m2", False)):
+        got = mismatches(
+            dataclasses.replace(cfg, kv_cache_dtype=kv), kv_cache_dtype={"fp8"}
+        )
+        assert got == (
+            []
+            if ok
+            else [f"kv_cache_dtype is {kv!r}, needs 'fp8' (set --kv-cache-dtype 'fp8')"]
+        )
+
+
+def test_indexer_kv_dtype_resolved():
+    # "auto" becomes the model's declared default; None without an indexer.
+    from vllm.config import AttentionConfig
+    from vllm.models._routing import _indexer_kv_dtype
+
+    def resolved(arch, **attn):
+        return _indexer_kv_dtype(
+            NS(
+                model_config=NS(architectures=[arch]),
+                attention_config=AttentionConfig(**attn),
+            )
+        )
+
+    assert resolved("DeepseekV41ForCausalLM") == "fp8"
+    assert resolved("MiniMaxM3SparseForConditionalGeneration") == "bf16"
+    assert resolved("DeepseekV41ForCausalLM", indexer_kv_dtype="mxfp4") == "mxfp4"
+    assert resolved("LlamaForCausalLM", indexer_kv_dtype="fp8") is None
 
 
 def test_pin_and_failing_supports(monkeypatch):

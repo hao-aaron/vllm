@@ -1959,6 +1959,9 @@ class MuseSparkModel(LlamaModel):
 
 
 class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
+    # Its MoE runners raise on LoRA and on EPLB.
+    supports_lora = False  # type: ignore[assignment]
+    supports_eplb = False
     model_cls = MuseSparkModel
     decoder_layer_cls = MuseSparkDecoderLayer
     supported_quantization_configs: tuple[type[QuantizationConfig], ...] = (

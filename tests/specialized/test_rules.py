@@ -67,6 +67,34 @@ class Stage:
     assert sorted(lines, key=int) == ["7", "8", "9", "10", "11", "13", "16"]
 
 
+def test_hook_overrides_name_their_parameters():
+    # Forwarding hides a stale signature from test_registry's signature check.
+    assert not _lint.forwarding_hooks()
+    code = """
+class Steps:
+    def prepare_inputs(self, *args, **kwargs):
+        return self._steps.prepare_inputs(*args, **kwargs)
+    def prepare_attn(self, input_batch, **kwargs): ...
+    def _helper(self, *args): ...
+"""
+    assert _lint.hook_forwarding(ast.parse(code)) == [
+        "3: Steps.prepare_inputs",
+        "5: Steps.prepare_attn",
+    ]
+
+
+def test_fast_track_scope():
+    mono = "muse_spark/amd/specialized/mono"
+    own = [f"vllm/models/{mono}/__init__.py", f"tests/models/{mono}/test_mono.py"]
+    ci = ".buildkite/test_areas/models_basic.yaml"  # names the directory's tests
+    assert _lint.fast_track([*own, ci]) == (f"vllm/models/{mono}", [])
+    assert _lint.fast_track([*own, "vllm/models/model.py"])[1] == [
+        "vllm/models/model.py"
+    ]
+    other = "vllm/models/glm5next/nvidia/specialized/low_latency/model.py"
+    assert _lint.fast_track([*own, other])[0] == ""
+
+
 def _declares_model_info(init: Path) -> bool:
     return any(
         isinstance(n, ast.Assign)

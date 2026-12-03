@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Rule 1 and Rule 4 checks for specialized directories, by AST. Attributes set
+"""Rule 1 and Rule 4 checks for specialized directories, and hook overrides that
+forward *args/**kwargs anywhere in model code, by AST. Attributes set
 at run time are invisible to them and stay review items.
 
 `python tools/pre_commit/specialized_lint.py [-v] [--affected FILE ...]` prints
-errors and patches to review (exit 1 on errors), or the directories to test.
+errors and patches to review (exit 1 on errors), or the directories to test;
+`--fast-track [--base REF] FILE ...` says whether a PR is fast-track (exit 0).
 """
 
 import ast
@@ -333,6 +335,46 @@ def lint(directory: Path) -> Findings:
     return out
 
 
+@functools.cache
+def hook_names() -> frozenset[str]:
+    """`HOOKS` and `LIFECYCLE` of vllm/models/model.py, read by AST."""
+    names: set[str] = set()
+    for node in ast.parse((VLLM_ROOT / "models" / "model.py").read_text()).body:
+        if isinstance(node, ast.Assign) and any(
+            getattr(t, "id", None) in ("HOOKS", "LIFECYCLE") for t in node.targets
+        ):
+            names |= set(ast.literal_eval(node.value))
+    return frozenset(names)
+
+
+def hook_forwarding(tree: ast.Module) -> list[str]:
+    """Hook-named methods taking *args or **kwargs, as `line: Class.name`: they
+    hide a stale signature from the CPU signature test."""
+    return [
+        f"{f.lineno}: {cls.name}.{f.name}"
+        for cls in ast.walk(tree)
+        if isinstance(cls, ast.ClassDef)
+        for f in cls.body
+        if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and f.name in hook_names()
+        and (f.args.vararg or f.args.kwarg)
+    ]
+
+
+# Where model classes and their hook helpers live.
+MODEL_SOURCES = ("models", "model_executor/models")
+
+
+def forwarding_hooks() -> list[str]:
+    """`hook_forwarding` over every model source, as `path:line: Class.name`."""
+    return [
+        f"{f.relative_to(VLLM_ROOT.parent)}:{x}"
+        for root in MODEL_SOURCES
+        for f in sorted((VLLM_ROOT / root).rglob("*.py"))
+        for x in hook_forwarding(ast.parse(f.read_text(), str(f)))
+    ]
+
+
 def _module_path(module: str) -> Path | None:
     base = VLLM_ROOT.parent / Path(*module.split("."))
     for p in (base.with_suffix(".py"), base / "__init__.py"):
@@ -391,8 +433,85 @@ def affected(changed: Iterable[str]) -> list[Path]:
     return out
 
 
+def _listing_only_adds(path: str, rel: str, base: str) -> bool:
+    """Whether a platform `__init__.py` differs from `base` only by `rel`'s
+    entry in its `specialized` list."""
+    import subprocess
+
+    def parts(text: str) -> tuple[str, list[str]]:
+        tree = ast.parse(text)
+        listed: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.keyword) and node.arg == "specialized":
+                listed = list(ast.literal_eval(node.value))
+                node.value = ast.Constant(None)
+        return ast.dump(tree), [x for x in listed if x != rel]
+
+    old = subprocess.run(
+        ["git", "show", f"{base}:{path}"],
+        cwd=VLLM_ROOT.parent,
+        capture_output=True,
+        text=True,
+    )
+    new = (VLLM_ROOT.parent / path).read_text()
+    return old.returncode == 0 and parts(old.stdout) == parts(new)
+
+
+def _mentions(path: str, *needles: str) -> bool:
+    f = VLLM_ROOT.parent / path
+    return f.is_file() and any(n in f.read_text() for n in needles)
+
+
+def fast_track(changed: Iterable[str], base: str = "HEAD") -> tuple[str, list[str]]:
+    """The one directory a PR's repo-relative paths stay within, and the paths
+    outside its fast-track scope: its sources and tests, its line in the general
+    model's `specialized` list, and recipes, CI step files and docs that name it."""
+    changed = list(changed)
+    by_dir = {}
+    for d in directories():
+        rel = str(d.relative_to(VLLM_ROOT))
+        own = (f"vllm/{rel}/", f"tests/{rel}/")
+        by_dir[d] = [f for f in changed if f.startswith(own)]
+    owners = [d for d, files in by_dir.items() if files]
+    if len(owners) != 1:
+        return "", changed
+    d = owners[0]
+    rel = d.relative_to(VLLM_ROOT)
+    listing = f"vllm/{rel.parents[1]}/__init__.py"
+    listed = ".".join(rel.parts[rel.parts.index("specialized") :])
+    tests = f"models/{rel.relative_to('models')}/"
+    outside = []
+    for f in changed:
+        if f in by_dir[d]:
+            continue
+        if f == listing and _listing_only_adds(f, listed, base):
+            continue
+        if f.startswith(".buildkite/") and _mentions(f, tests):
+            continue
+        if f.startswith("docs/") and _mentions(f, f"vllm/{rel}", f"tests/{rel}"):
+            continue
+        recipe = f.startswith("recipes/") and _mentions(f, "specialized-model")
+        if recipe and _mentions(f, f'"{d.name}"', f" {d.name}"):
+            continue
+        outside.append(f)
+    return str(Path("vllm") / rel), outside
+
+
 def main() -> int:
     args = sys.argv[1:]
+    if "--fast-track" in args:
+        base = "HEAD"
+        if "--base" in args:
+            base = args.pop(args.index("--base") + 1)
+            args.remove("--base")
+        directory, outside = fast_track(args[args.index("--fast-track") + 1 :], base)
+        if not directory:
+            print("not fast-track: the changes don't stay in one directory")
+        elif outside:
+            print(f"not fast-track ({directory}): {', '.join(outside)}")
+        else:
+            print(f"fast-track: {directory}")
+        return int(not directory or bool(outside))
     if "--affected" in args:
         for d in affected(args[args.index("--affected") + 1 :]):
             print(d.relative_to(VLLM_ROOT.parent))
@@ -417,6 +536,9 @@ def main() -> int:
         for line in errors:
             print(f"  ERROR {line}")
         failed |= bool(errors)
+    for x in forwarding_hooks():
+        print(f"ERROR hook forwards *args/**kwargs (name its parameters): {x}")
+        failed = True
     return int(failed)
 
 

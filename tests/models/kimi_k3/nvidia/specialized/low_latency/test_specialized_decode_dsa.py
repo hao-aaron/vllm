@@ -919,8 +919,14 @@ def exact_topk(bits, k):
     return torch.topk(key, min(k, bits.shape[0])).indices.sort().values
 
 
-@pytest.mark.parametrize("mla_page", [UNIT, 2048, 1152, 9216])
-@pytest.mark.parametrize("gap", [GAP, FAR])
+# Per PR: every case at one page size and gap; the rest of the sweep is nightly.
+_NIGHTLY = pytest.mark.slow_test
+
+
+@pytest.mark.parametrize(
+    "mla_page", [UNIT, *(pytest.param(p, marks=_NIGHTLY) for p in (2048, 1152, 9216))]
+)
+@pytest.mark.parametrize("gap", [GAP, pytest.param(FAR, marks=_NIGHTLY)])
 @pytest.mark.parametrize("case", list(FUSED_INDEXER_CASES))
 def test_fused_indexer_selects_exact_topk(case, gap, mla_page):
     """The fused decode indexer (TP): its BF16 logits at stock's precision
