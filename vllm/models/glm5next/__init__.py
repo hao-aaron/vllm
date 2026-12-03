@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """GLM-5.3-Flash. Import-light: model classes load on first access, so routing
-can read `routing.py` and the specialized declarations without them."""
+can read the platform folders' `MODEL_INFO` declarations without them."""
 
 from typing import TYPE_CHECKING, Any
 

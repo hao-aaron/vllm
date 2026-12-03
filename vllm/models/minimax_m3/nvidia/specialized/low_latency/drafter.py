@@ -40,7 +40,6 @@ head, FP32 Gumbel sampling, an unquantized Markov head, at most
 `MARKOV_MAX_REQUESTS` requests.
 """
 
-import weakref
 from typing import Any
 
 import torch
@@ -475,7 +474,7 @@ class FusedMarkovSampler:
         return True
 
     def warm_up(self, n_spec: int) -> None:
-        """Collective, at start-up (`warm_up_drafters`): the draft LM head's
+        """Collective, at start-up (the target's `warmup`): the draft LM head's
         peer logits, allocated and compiled before memory profiling."""
         peer = self._peer_logits(n_spec)
         if peer is not None:
@@ -523,11 +522,12 @@ class ShardedContextFc:
         self._logged = False
 
     def __call__(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        from vllm.specialized import services
+        from vllm.distributed.communication_op import tensor_model_parallel_all_reduce
+        from vllm.distributed.parallel_state import get_tp_group
 
         inner = self._model.model
         fc = getattr(inner, "fc", None)
-        tp = services.groups.tp.size
+        tp = get_tp_group().world_size
         weight = getattr(fc, "weight", None)
         if (
             not getattr(inner, "use_aux_hidden_state", False)
@@ -545,11 +545,11 @@ class ShardedContextFc:
             logger.info("DSpark context fc: split over %d TP ranks.", tp)
             self._logged = True
         width = weight.shape[1] // tp
-        cols = slice(services.groups.tp.rank * width, None)
+        cols = slice(get_tp_group().rank_in_group * width, None)
         cols = slice(cols.start, cols.start + width)
         x = hidden_states.to(weight.dtype)[:, cols]
         partial = torch.mm(x, weight[:, cols].t(), out_dtype=torch.float32)
-        return services.comm.all_reduce(partial).to(weight.dtype)
+        return tensor_model_parallel_all_reduce(partial).to(weight.dtype)
 
 
 @triton.jit
@@ -656,24 +656,9 @@ def _patch_norms(model: nn.Module) -> int:
     return count
 
 
-# The samplers attach_drafter installed in this process; the model state warms them up
-# at start-up (warm_up_drafters).
-_ATTACHED: list[weakref.ref] = []
-
-
-def attach_drafter(model: nn.Module, vllm_config: Any) -> None:
-    """Give a MiniMax-M3 DSpark draft model the fused Markov sampling when the
-    specialized decode is on (the caller checks the switch; the stock draft
-    model is left as it is otherwise)."""
-    # Batch-sharded sampling shards the Markov loop across ranks instead; a model-level
-    # sample_sequential would turn that off.
-    if vllm_config.parallel_config.enable_batch_sharded_sampling:
-        return
-    sampler = FusedMarkovSampler(model)
-    model.sample_sequential = sampler
-    model._specialized_decode_drafter = True
-    _ATTACHED.append(weakref.ref(sampler))
-    model.combine_hidden_states = ShardedContextFc(model, model.combine_hidden_states)
+def build_drafter(model: nn.Module, vllm_config: Any) -> FusedMarkovSampler | None:
+    """The fused Markov sampler of a MiniMax-M3 DSpark draft model, with its
+    hidden-size norms on the row kernel and fused with their MXFP8 quantize."""
     logger.info(
         "DSpark drafter: %d hidden-size norms on the row kernel.", _patch_norms(model)
     )
@@ -681,11 +666,4 @@ def attach_drafter(model: nn.Module, vllm_config: Any) -> None:
 
     # The norms' forward (the row kernel above) on an already reduced input.
     attach_fused_norms(model, lambda norm: norm.forward)
-
-
-def warm_up_drafters(n_spec: int) -> None:
-    """Collective (every rank, at start-up): warm up every attached sampler."""
-    for ref in list(_ATTACHED):
-        sampler = ref()
-        if sampler is not None:
-            sampler.warm_up(n_spec)
+    return FusedMarkovSampler(model)

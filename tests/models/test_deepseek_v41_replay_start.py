@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""SWA bounded replay in DeepseekV41ModelState: the batch's replay starts reach
+"""SWA bounded replay in DeepseekV41StepState: the batch's replay starts reach
 the sliding-window builders, and the replayed tokens' slots are padded in the
 prefix-cacheable groups only."""
 
@@ -13,7 +13,7 @@ import pytest
 import torch
 
 from vllm.config import CUDAGraphMode
-from vllm.models.deepseek_v41.nvidia.model_state import DeepseekV41ModelState
+from vllm.models.deepseek_v41.nvidia.model_state import DeepseekV41StepState
 from vllm.v1.attention.backends.mla.sparse_swa import DeepseekSparseSWAMetadataBuilder
 from vllm.v1.attention.backends.utils import PAD_SLOT_ID
 from vllm.v1.worker.gpu.input_batch import InputBatch, InputBuffers
@@ -30,6 +30,16 @@ KV_CACHE_CONFIG = SimpleNamespace(
         SimpleNamespace(prefix_cacheable=False, prefix_replay_tokens=WINDOW),
     ]
 )
+
+
+def _step_state(cfg, model):
+    """The model's step state over a real DefaultModelState."""
+    core = DefaultModelState(cfg, model, None, DEVICE)
+    model.vllm_config, model.device = cfg, DEVICE
+    model.max_num_reqs, model.max_num_tokens = core.max_num_reqs, core.max_num_tokens
+    return DeepseekV41StepState(
+        model, lambda n, *a, **kw: getattr(DefaultModelState, n)(core, *a, **kw)
+    )
 
 
 @pytest.fixture
@@ -50,9 +60,7 @@ def state(monkeypatch):
         return {}
 
     monkeypatch.setattr(DefaultModelState, "prepare_attn", prepare_attn)
-    state = DeepseekV41ModelState(
-        cfg, SimpleNamespace(token_lookback_depth=0), None, DEVICE
-    )
+    state = _step_state(cfg, SimpleNamespace(token_lookback_depth=0))
     state.seen = seen  # type: ignore[attr-defined]
     return state
 

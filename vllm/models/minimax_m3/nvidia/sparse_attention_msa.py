@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING, ClassVar
 import torch
 
 from vllm.config import VllmConfig, get_current_vllm_config
-from vllm.config.attention import MiniMaxM3MSADecodeBackend
 from vllm.config.cache import CacheDType
 from vllm.forward_context import get_forward_context
 from vllm.logger import init_logger
@@ -37,6 +36,7 @@ from vllm.models.minimax_m3.common.sparse_attention import (
     MiniMaxM3SparseMetadataBuilder,
     MiniMaxM3SparsePrefillMetadata,
 )
+from vllm.models.minimax_m3.nvidia import MiniMaxM3Options, MSADecodeBackend
 from vllm.models.minimax_m3.nvidia.msa_cutlass_sparse_decode import (
     NVFP4_BLOCK_SCALE_SHIFT,
     MSACutlassDecodeMetadata,
@@ -48,6 +48,7 @@ from vllm.models.minimax_m3.nvidia.msa_cutlass_sparse_decode import (
     supports_cutlass_sparse_decode,
     uses_q8kv4_decode,
 )
+from vllm.models.model import options
 from vllm.platforms import current_platform
 from vllm.utils.torch_utils import get_dtype_size, nvfp4_kv_cache_full_dim
 from vllm.v1.attention.backend import (
@@ -194,7 +195,7 @@ class MiniMaxM3SparseMSAMetadataBuilder(MiniMaxM3SparseMetadataBuilder):
         # AttentionSpec stores every FP8 mode as uint8, so retain the configured
         # format to distinguish E4M3 (supported) from E5M2 before planning.
         self.kv_cache_dtype = vllm_config.cache_config.cache_dtype
-        self.decode_backend = vllm_config.attention_config.minimax_m3_msa_decode_backend
+        self.decode_backend = options(vllm_config, MiniMaxM3Options).msa_decode_backend
         self.q8kv4_decode = uses_q8kv4_decode(
             kv_cache_dtype=self.kv_cache_dtype,
             num_q_heads=self.num_q_heads,
@@ -316,7 +317,7 @@ class MiniMaxM3SparseMSAImpl(MiniMaxM3SparseMSABaseImpl):
         *,
         topk_blocks: int,
         sparse_block_size: int,
-        msa_decode_backend: MiniMaxM3MSADecodeBackend = "cutlass",
+        msa_decode_backend: MSADecodeBackend = "cutlass",
     ) -> None:
         super().__init__(
             num_heads,
@@ -465,7 +466,7 @@ class MiniMaxM3SparseMSANvfp4Impl(MiniMaxM3SparseMSABaseImpl):
         *,
         topk_blocks: int,
         sparse_block_size: int,
-        msa_decode_backend: MiniMaxM3MSADecodeBackend = "cutlass",
+        msa_decode_backend: MSADecodeBackend = "cutlass",
     ) -> None:
         super().__init__(
             num_heads,

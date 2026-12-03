@@ -85,7 +85,10 @@ from vllm.models.deepseek_v4.nvidia.model import (
 from vllm.models.deepseek_v4.nvidia.model import (
     DeepseekV4MoE as DeepseekV4MoEBase,
 )
-from vllm.models.deepseek_v41.attention import DeepseekV4Attention
+from vllm.models.deepseek_v41.attention import (
+    DeepseekV4Attention,
+    autotune_indexer_wq_b,
+)
 from vllm.models.deepseek_v41.decoder_replay_layers import DecoderReplayLayers
 from vllm.models.deepseek_v41.nvidia.flash_mla_mega_attn import (
     DeepseekV4MegaAttnAttention,
@@ -97,6 +100,14 @@ from vllm.models.deepseek_v41.nvidia.flashinfer_sparse import (
 from vllm.models.deepseek_v41.nvidia.flashmla import DeepseekV4FlashMLAAttention
 from vllm.platforms import current_platform
 from vllm.sequence import IntermediateTensors
+from vllm.utils.flashinfer import (
+    autotune as flashinfer_autotune,
+)
+from vllm.utils.flashinfer import (
+    flashinfer_get_hybrid_num_tokens_buckets,
+    has_flashinfer,
+    is_flashinfer_autotuning,
+)
 from vllm.utils.math_utils import cdiv
 from vllm.v1.attention.backends.registry import AttentionBackendEnum
 from vllm.v1.worker.ubatching import dbo_current_ubatch_id
@@ -110,6 +121,10 @@ from ..common.engram import (
     gather_engram_hashes,
 )
 from ..common.mm_preprocess import IMAGE_SENTINEL_BASE_ID, image_sentinel_mask
+from .ampere import is_ampere
+from .hopper import is_hopper
+from .metadata_graphs import records_decode_metadata
+from .model_state import DeepseekV41StepHooks
 from .ops.mhc import (
     MHC_OVERLAP_MAX_TOKENS,
     ampere_mhc_max_tokens,
@@ -132,14 +147,9 @@ from .ops.mhc import (
 )
 from .pipeline import PipelineBoundary, PipelineRelay, get_pipeline_boundaries
 from .quantization import DeferringMarlinExperts
-from .specialized_decode import records_decode_metadata, specialized_decode_config
-from .specialized_decode.ampere import is_ampere
-from .specialized_decode.hopper import is_hopper
 
 if typing.TYPE_CHECKING:
     from vllm.v1.attention.backends.mla.sparse_swa import DeepseekSparseSWAMetadata
-
-    from .specialized_decode.runtime.decode import DecodeStep, SpecializedDecode
 
 logger = init_logger(__name__)
 
@@ -243,7 +253,7 @@ def _select_dsv4_attn_cls(vllm_config: VllmConfig) -> type[DeepseekV4Attention]:
                 "DeepSeek-V4.1 on SM80 runs its own sparse-MLA kernels: it takes "
                 "no attention backend choice and no prefill context parallelism."
             )
-        from .specialized_decode.ampere.attention import DeepseekV41AmpereAttention
+        from .ampere.attention import DeepseekV41AmpereAttention
 
         return DeepseekV41AmpereAttention
     if vllm_config.parallel_config.prefill_context_parallel_size > 1:
@@ -260,7 +270,7 @@ def _select_dsv4_attn_cls(vllm_config: VllmConfig) -> type[DeepseekV4Attention]:
     if backend is None and is_hopper():
         # Decode without FlashMLA's 64-head padding; an explicit FlashMLA
         # backend keeps the stock decode.
-        from .specialized_decode.hopper.attention import DeepseekV41HopperAttention
+        from .hopper.attention import DeepseekV41HopperAttention
 
         return DeepseekV41HopperAttention
     device_capability = current_platform.get_device_capability()
@@ -926,7 +936,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
             if fused_all_reduce:
                 init_mhc_all_reduce(vllm_config)
             else:
-                from .specialized_decode.ampere.indexer import init_ampere_all_gather
+                from .ampere.indexer import init_ampere_all_gather
 
                 init_ampere_all_reduce(vllm_config)
                 # The row-sharded indexers' gathers need the same peer access.
@@ -1046,7 +1056,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         # causal LM), with the Lamport kernel of columns.py.
         self.column_gathers = False
         if (is_ampere() or is_hopper()) and not self.use_sequence_parallel:
-            from .specialized_decode.ampere.columns import supports_column_gathers
+            from .ampere.columns import supports_column_gathers
 
             self.column_gathers = supports_column_gathers(vllm_config)
         if self.column_gathers:
@@ -1196,7 +1206,8 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         intermediate_tensors: IntermediateTensors | None,
         inputs_embeds: torch.Tensor | None = None,
         lookback_token_ids: torch.Tensor | None = None,
-        decode_step: "DecodeStep | None" = None,
+        # A specialized model's decode step: runs the decoder layers instead.
+        decode_step: typing.Any = None,
     ) -> torch.Tensor | IntermediateTensors:
         # A specialized decode step embeds from the executor's copy of the
         # table, which writes the first layer's hc streams too.
@@ -1540,7 +1551,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         """All-gather the TP-sharded Engram layers' heads and wkv output with
         the side-by-side Lamport kernel (`columns.py`). Collective over the
         TP group."""
-        from .specialized_decode.ampere.columns import (
+        from .ampere.columns import (
             all_gather_columns,
             init_column_gathers,
         )
@@ -1856,7 +1867,7 @@ def _make_deepseek_v4_weights_mapper(
 
 
 class DeepseekV41LLMForCausalLM(
-    nn.Module,
+    DeepseekV41StepHooks,
     SupportsPP,
     SupportsEagle3,
     SupportsLoRA,
@@ -1882,10 +1893,7 @@ class DeepseekV41LLMForCausalLM(
 
         config = vllm_config.model_config.hf_config
         self.config = config
-        # decode_backend=latency_specialized: a decode executor over self.model, built
-        # by the model state once the weights are loaded.
-        self.specialized_decode_config = specialized_decode_config(vllm_config)
-        self.specialized_decode: SpecializedDecode | None = None
+        self.vllm_config = vllm_config
         # SM80 and SM90 record the metadata builds of FULL decode steps.
         self.records_decode_metadata = records_decode_metadata(vllm_config)
         expert_dtype = getattr(config, "expert_dtype", "fp4")
@@ -1907,7 +1915,7 @@ class DeepseekV41LLMForCausalLM(
         if self.model.column_gathers and isinstance(self.lm_head, ParallelLMHead):
             # The vocabulary shards go through the Lamport gather; the DSpark
             # draft model's head (same shape) shares it.
-            from .specialized_decode.ampere.columns import (
+            from .ampere.columns import (
                 AmpereLogitsProcessor,
                 init_column_gathers,
             )
@@ -1947,6 +1955,19 @@ class DeepseekV41LLMForCausalLM(
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)
 
+    def warmup_kernels(self, run: Callable[..., bool]) -> None:
+        super().warmup_kernels(run)
+        # Sparse-MLA attention JITs (and, under FlashInfer autotune, tunes) its
+        # mixed prefill+decode path on the first mixed step.
+        run(16, 2)
+        if has_flashinfer() and is_flashinfer_autotuning():
+            # Short-context steps skip the indexer's wq_b; tune it over every
+            # step size, drafts included.
+            max_tokens = self.max_num_tokens
+            buckets = flashinfer_get_hybrid_num_tokens_buckets(max_tokens)
+            with flashinfer_autotune(tuning_buckets=buckets, round_up=True):
+                autotune_indexer_wq_b(self, max_tokens)
+
     def compute_logits(
         self,
         hidden_states: torch.Tensor,
@@ -1959,36 +1980,6 @@ class DeepseekV41LLMForCausalLM(
         hidden_states: torch.Tensor,
     ) -> torch.Tensor:
         return self.logits_processor(self.lm_head, hidden_states, skip_gather=True)
-
-    def build_specialized_decode(self) -> "SpecializedDecode":
-        from .specialized_decode.logits.logits import SpecializedDecodeLogitsProcessor
-        from .specialized_decode.runtime.decode import SpecializedDecode
-
-        assert self.specialized_decode_config is not None
-        self.specialized_decode = SpecializedDecode.for_target(
-            self.model, self.specialized_decode_config, self.lm_head
-        )
-        self.logits_processor = SpecializedDecodeLogitsProcessor(
-            self.config.vocab_size, self.specialized_decode.all_gather
-        )
-        return self.specialized_decode
-
-    def get_model_state_cls(self):
-        if self.specialized_decode_config is not None:
-            from .specialized_decode.runtime.model_state import (
-                DeepseekV41SpecializedDecodeModelState,
-            )
-
-            return DeepseekV41SpecializedDecodeModelState
-        if self.records_decode_metadata:
-            from .specialized_decode.runtime.model_state import (
-                DeepseekV41MetadataGraphModelState,
-            )
-
-            return DeepseekV41MetadataGraphModelState
-        from .model_state import DeepseekV41ModelState
-
-        return DeepseekV41ModelState
 
     @property
     def token_lookback_depth(self) -> int:
@@ -2009,15 +2000,12 @@ class DeepseekV41LLMForCausalLM(
         inputs_embeds: torch.Tensor | None = None,
         lookback_token_ids: torch.Tensor | None = None,
     ) -> torch.Tensor | IntermediateTensors:
-        decode = self.specialized_decode
-        step = None if decode is None else decode.plan(positions, intermediate_tensors)
         hidden_states = self.model(
             input_ids,
             positions,
             intermediate_tensors,
             inputs_embeds,
             lookback_token_ids=lookback_token_ids,
-            decode_step=step,
         )
         return hidden_states
 

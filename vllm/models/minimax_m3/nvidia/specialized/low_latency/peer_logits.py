@@ -8,15 +8,15 @@ with an NCCL ring all-gather and a copy that moves the rank dimension into
 the vocabulary. Here each rank writes its shard with the head's own GEMM into
 a peer-mapped buffer (the TP group's peer transport), pushes it into every rank's
 `[rows, V]` logits buffer over NVLink, and one flag barrier makes every
-shard visible (`PeerPushedLogits`): for the target sampler
-(`runtime/model_state.py`) and the DSpark Markov sampling (`drafter.py`).
+shard visible (`PeerPushedLogits`): for the target's `compute_logits`
+(`model.py`) and the DSpark Markov sampling (`drafter.py`).
 
 Reuse is safe without a second barrier: between two uses of a buffer every
 rank runs collectives that the other ranks can only join after finishing
 their reads (the draft step's, the target forward's).
 
 The buffers, their peer handshake and the kernels' compiles happen in
-`warm_up`, which the model state runs on every rank at start-up, before
+`warm_up`, which the model's `warmup()` runs on every rank at start-up, before
 memory profiling, so serving allocates and compiles nothing here.
 """
 
@@ -84,24 +84,16 @@ class PeerShards:
     def __init__(
         self, weight: torch.Tensor, max_rows: int, name: str, extra_bytes: int = 0
     ) -> None:
-        from vllm.specialized import services
+        from vllm.distributed.parallel_state import get_tp_group
+        from vllm.distributed.peer_memory import peer_arena
 
-        from .kernels._comm import make_transport
-
-        group = services.groups.tp
-        self.world, self.rank = group.size, group.rank
+        group = get_tp_group()
+        self.world, self.rank = group.world_size, group.rank_in_group
         self.shard = weight.shape[0]
         self.dtype = weight.dtype
         self.max_rows = max_rows
         nbytes = max_rows * self.shard * weight.element_size()
-        self._transport = make_transport(
-            "auto",
-            group=group.device_group,
-            cpu_group=group.cpu_group,
-            rank=self.rank,
-            world=self.world,
-            capacity=nbytes + extra_bytes + 8192,
-        )
+        self._transport = peer_arena(nbytes + extra_bytes + 8192)
         logits = self._transport.alloc(name, nbytes)
         flags = self._transport.alloc(name + "_flags", 8 * self.world)
         self.local = logits.local.view(self.dtype).view(max_rows, self.shard)

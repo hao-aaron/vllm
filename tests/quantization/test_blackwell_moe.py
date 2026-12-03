@@ -395,12 +395,14 @@ def test_muse_megamoe_dummy_loading(tmp_path, monkeypatch, vllm_runner, nvfp4):
 
     from vllm import SamplingParams
     from vllm.model_executor.models import ModelRegistry
+    from vllm.models.model_info import ModelInfo
 
     monkeypatch.setenv("VLLM_ALLOW_INSECURE_SERIALIZATION", "1")
     monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
     ModelRegistry.register_model(
         "MuseSparkForCausalLM",
         "vllm.models.muse_spark.nvidia.model:MuseSparkForCausalLM",
+        ModelInfo(features={"lora", "pp"}, may_use_target_embed=True),
     )
     config = dict(
         architectures=["MuseSparkForCausalLM"],

@@ -7,7 +7,7 @@ multimodal checkpoint.
 """
 
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import regex as re
 import torch
@@ -40,19 +40,11 @@ from vllm.models.mistral.amd.mlp import MistralMLP
 from vllm.models.mistral.amd.moe import MistralMoE
 from vllm.models.mistral.common.layer_spec import MistralLayerSpec, get_layer_specs
 from vllm.models.mistral.common.rope import MistralRotaryEmbedding
-from vllm.models.mistral.mistral_large4.amd.specialized_decode import (
-    DecodeConfig,
-    specialized_decode_config,
-)
+from vllm.models.model import Model
 from vllm.v1.attention.backends.mla.index_group import (
     SparseMLAIndexGroupBuilder,
     get_sparse_mla_index_group_max_rows,
 )
-
-if TYPE_CHECKING:
-    from vllm.models.mistral.mistral_large4.amd.specialized_decode.runtime.decode import (  # noqa: E501
-        SpecializedDecode,
-    )
 
 
 def defers_allreduce(vllm_config: VllmConfig) -> bool:
@@ -158,12 +150,6 @@ class MistralLarge4DecoderLayer(nn.Module):
 class MistralLarge4Model(nn.Module, EagleModelMixin):
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
         super().__init__()
-        # before any module allocates weights: an unsupported deployment that
-        # asked for the specialized decode fails here, listing every reason
-        self.specialized_decode_config: DecodeConfig | None = specialized_decode_config(
-            vllm_config
-        )
-        self.specialized_decode: SpecializedDecode | None = None
         config = vllm_config.model_config.hf_config
         self.config = config
         self.layer_specs = get_layer_specs(config)
@@ -210,16 +196,6 @@ class MistralLarge4Model(nn.Module, EagleModelMixin):
         )
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
-    def build_specialized_decode(self, vllm_config: VllmConfig) -> None:
-        from vllm.models.mistral.mistral_large4.amd.specialized_decode.runtime.decode import (  # noqa: E501
-            SpecializedDecode,
-        )
-
-        assert self.specialized_decode_config is not None
-        self.specialized_decode = SpecializedDecode.build(
-            self, self.specialized_decode_config, vllm_config
-        )
-
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.embed_tokens(input_ids)
 
@@ -230,17 +206,6 @@ class MistralLarge4Model(nn.Module, EagleModelMixin):
         intermediate_tensors: object = None,
         inputs_embeds: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, list[torch.Tensor]]:
-        # getattr: tests build bare models without __init__
-        decode = getattr(self, "specialized_decode", None)
-        if decode is not None:
-            step = decode.plan(positions, intermediate_tensors)
-            hidden = (
-                decode.run(step, input_ids, positions, inputs_embeds)
-                if step is not None
-                else self._stock_forward(input_ids, positions, inputs_embeds)
-            )
-            decode.after_step()
-            return hidden
         return self._stock_forward(input_ids, positions, inputs_embeds)
 
     def _stock_forward(
@@ -465,14 +430,17 @@ def _load_weights(
     return loaded
 
 
-class MistralLarge4ForCausalLM(nn.Module, SupportsEagle3):
+class MistralLarge4ForCausalLM(Model, SupportsEagle3):
+    # The backbone class; a specialized subclass swaps in its own.
+    model_cls: type[MistralLarge4Model] = MistralLarge4Model
+
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
         super().__init__()
         config = vllm_config.model_config.hf_config
         self.config = config
         if vllm_config.quant_config is not None:
             _map_quant_config_layers(vllm_config.quant_config, prefix)
-        self.model = MistralLarge4Model(
+        self.model = self.model_cls(
             vllm_config=vllm_config, prefix=maybe_prefix(prefix, "model")
         )
         self.lm_head = ParallelLMHead(
@@ -490,13 +458,6 @@ class MistralLarge4ForCausalLM(nn.Module, SupportsEagle3):
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)
-
-    def get_model_state_cls(self):
-        from vllm.models.mistral.mistral_large4.amd.model_state import (
-            MistralLarge4ModelState,
-        )
-
-        return MistralLarge4ModelState
 
     def forward(
         self,

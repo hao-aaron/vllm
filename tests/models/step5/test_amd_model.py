@@ -56,7 +56,7 @@ def test_sparse_prefill_matches_decode(vllm_runner, monkeypatch):
     gives it (ring replay across chunks that split regions, scored prefill,
     paged sparse attention), on the FP8 KV cache at block size 32. The
     300-token steps also admit the scored-prefill warmup."""
-    from vllm.models.step5.amd import warmup
+    from vllm.models.step5.amd import model as step5_model
     from vllm.platforms.rocm import on_mi3xx
 
     if not on_mi3xx():
@@ -66,13 +66,13 @@ def test_sparse_prefill_matches_decode(vllm_runner, monkeypatch):
     monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
 
     warmed = []
-    run_warmup = warmup.run_step5_scored_prefill_warmup
+    run_warmup = step5_model.run_scored_prefill_warmup
 
-    def spy(worker, topk):
-        warmed.append(run_warmup(worker, topk))
+    def spy(run, vllm_config, topk):
+        warmed.append(run_warmup(run, vllm_config, topk))
         return warmed[-1]
 
-    monkeypatch.setattr(warmup, "run_step5_scored_prefill_warmup", spy)
+    monkeypatch.setattr(step5_model, "run_scored_prefill_warmup", spy)
     prompts = [_prompt(700, 0), _prompt(1003, 1)]
     with vllm_runner(
         info.default,

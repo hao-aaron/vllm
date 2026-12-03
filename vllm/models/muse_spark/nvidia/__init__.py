@@ -1,3 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""NVIDIA-specific MuseSpark model implementations."""
+"""The CUDA general model's declaration; import-light, read by routing."""
+
+from vllm.models.model_info import ModelInfo
+
+MODEL_INFO = ModelInfo(specialized=["specialized.low_latency"])

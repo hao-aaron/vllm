@@ -73,7 +73,6 @@ from vllm.transformers_utils.configs.muse_spark import (
     MuseSparkTextConfig,
 )
 
-from .mono import MuseSparkMono, maybe_attach_mono
 from .muse_moe_runner import (
     MuseMoERunner,
     MuseSparkQuarkOCPMXFusedMoE,
@@ -1043,8 +1042,6 @@ class MuseSparkModel(LlamaModel):
 
         self.fuse_across_layers = get_pp_group().world_size == 1
         self.make_empty_intermediate_tensors = self._make_empty_intermediate_tensors
-        # Set after weight loading under --monokernel.
-        self.mono: MuseSparkMono | None = None
 
     def _make_empty_intermediate_tensors(
         self, batch_size: int, dtype: torch.dtype, device: torch.device
@@ -1062,6 +1059,16 @@ class MuseSparkModel(LlamaModel):
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         hidden_states = self.embed_tokens(input_ids)
         return self.tok_embeddings_norm(hidden_states, out_dtype=self.residual_dtype)
+
+    def _fused_layers(
+        self,
+        positions: torch.Tensor,
+        x: "MuseSparkResidualStream | torch.Tensor",
+        aux_hidden_states: list[torch.Tensor],
+    ) -> "MuseSparkResidualStream | torch.Tensor | None":
+        """The stream after the decoder layers when a subclass ran them all;
+        None runs the layer loop."""
+        return None
 
     def forward(  # type: ignore[override]
         self,
@@ -1086,9 +1093,7 @@ class MuseSparkModel(LlamaModel):
         aux_hidden_states: list[torch.Tensor] = []
         if get_pp_group().is_first_rank:
             self._maybe_add_hidden_state(aux_hidden_states, self.start_layer, x, None)
-        mono_out = None
-        if self.mono is not None:
-            mono_out = self.mono.try_forward(self, positions, x, aux_hidden_states)
+        mono_out = self._fused_layers(positions, x, aux_hidden_states)
         shard = None
         if (
             mono_out is None
@@ -1141,6 +1146,9 @@ class MuseSparkModel(LlamaModel):
 
 
 class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
+    # Its MoE runners raise on LoRA and on EPLB.
+    supports_lora = False  # type: ignore[assignment]
+    supports_eplb = False
     model_cls = MuseSparkModel
     decoder_layer_cls = MuseSparkDecoderLayer
     supported_quantization_configs: tuple[type[QuantizationConfig], ...] = (
@@ -1275,8 +1283,6 @@ class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
         self,
         hidden_states: torch.Tensor,
     ) -> torch.Tensor | None:
-        if self.model.mono is not None:
-            self.model.mono.poll_health()
         hidden_states = hidden_states.to(self.lm_head.weight.dtype)
         logits = self.logits_processor(self.lm_head, hidden_states)
         if logits is None:
@@ -1284,8 +1290,6 @@ class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
         return self._apply_output_transform(logits)
 
     def compute_logits_local(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        if self.model.mono is not None:
-            self.model.mono.poll_health()
         hidden_states = hidden_states.to(self.lm_head.weight.dtype)
         logits = self.logits_processor(self.lm_head, hidden_states, skip_gather=True)
         return self._apply_output_transform(logits)
@@ -1340,11 +1344,6 @@ class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
             "Materialized residual-path constants for %d gated residual connections",
             n_gates,
         )
-        # The experts are in their kernel layout only after the per-layer
-        # quant finalize, which runs between load_weights and this hook. The
-        # monokernel also needs the cached coefficients and the folded router
-        # weights from above.
-        maybe_attach_mono(self)
 
 
 __all__ = [

@@ -9,7 +9,7 @@ from typing import Any
 
 import torch
 
-from vllm.config.attention import MiniMaxM3MSADecodeBackend
+from vllm.models.minimax_m3.nvidia import MSADecodeBackend
 from vllm.platforms import current_platform
 from vllm.triton_utils import tl, triton
 from vllm.v1.kv_cache_interface import get_kv_quant_mode
@@ -310,7 +310,7 @@ def _min_cutlass_batch_size(
 
 def supports_cutlass_sparse_decode(
     *,
-    decode_backend: MiniMaxM3MSADecodeBackend,
+    decode_backend: MSADecodeBackend,
     num_q_heads: int,
     num_kv_heads: int,
     kv_cache_dtype: str,
@@ -334,7 +334,7 @@ def should_prepare_decode_metadata(
     batch_size: int,
     decode_query_len: int,
     *,
-    decode_backend: MiniMaxM3MSADecodeBackend,
+    decode_backend: MSADecodeBackend,
     num_q_heads: int,
     num_kv_heads: int,
     kv_cache_dtype: str,

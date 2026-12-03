@@ -753,7 +753,7 @@ presets:
     # and one decode worker; the label and description give the lane's worker
     # counts (each worker is two trays), which the schema cannot express.
     #
-    # Specialized decode (c16-c32): the latency_specialized backend on decode
+    # Specialized decode (c16-c32): the low_latency specialized model on decode
     # needs FULL decode CUDA graphs, FP32 SSM state and no expert parallelism.
     # --max-num-seqs is 64 // (K + 1) = 12 for the K4 draft, with graphs for
     # every batch size up to 64. Both roles pin the DCP KV interleave to 1 and
@@ -779,8 +779,8 @@ presets:
         roles: &k3_gb300_spec_roles
           decode:
             args:
-              - "--additional-config"
-              - '{"decode_backend":"latency_specialized"}'
+              - "--specialized-model"
+              - "low_latency"
               - "--max-num-seqs"
               - "12"
               - "--max-cudagraph-capture-size"
@@ -880,7 +880,7 @@ presets:
 
       Each point renders one prefill worker and one decode worker; start the table's number of workers per role with the same commands, two trays each. Run every worker command on both of its trays with the same `--master-addr` (the first tray's address), `--nnodes 2` and `--node-rank 0` or `1`. Prefill workers always use `--max-num-seqs 32` and target and draft attention on `TOKENSPEED_MLA`.
 
-      **Specialized decode (16-32 clients).** The decode workers use the `latency_specialized` decode backend from the [GB300 low-latency preset](#preset-gb300_low_latency). Its requirements are listed there: V2 model runner, FULL decode CUDA graphs, BF16 convolution state with FP32 recurrent state, DSpark with at most 7 draft tokens, no pipeline or expert parallelism, and DCP of 1 or TP. Both roles pin `--cp-kv-cache-interleave-size 1`: left unset, NIXL P/D raises the DCP KV interleave to the KV block size after the specialized decode has read it, so its spec-verify causal mask uses the stale value. The prefill workers do not set `--additional-config`, because the backend rejects the expert parallelism they use.
+      **Specialized decode (16-32 clients).** The decode workers use the `low_latency` specialized model from the [GB300 low-latency preset](#preset-gb300_low_latency). Its requirements are listed there: V2 model runner, FULL decode CUDA graphs, BF16 convolution state with FP32 recurrent state, DSpark with at most 7 draft tokens, no pipeline or expert parallelism, and DCP of 1 or TP. Both roles pin `--cp-kv-cache-interleave-size 1`: left unset, NIXL P/D raises the DCP KV interleave to the KV block size after the specialized decode has read it, so its spec-verify causal mask uses the stale value. The prefill workers do not set `--additional-config`, because the backend rejects the expert parallelism they use.
 
       **Regular decode (112-264 clients).** The decode workers run the target and the DSpark draft on `KIMI_K3_KV_BALANCED_MLA`, an FP8 MLA decode backend that plans its split-KV work on the device; it is never selected automatically, and prefill steps use the configured MLA prefill backend. These points cap decode at 128 sequences with ReplaySSM, so TTFT is not traded for ITL by a standing decode queue.
 
@@ -1095,7 +1095,7 @@ presets:
     hardware: gb300
     strategy: multi_node_tp
     workload: "Low latency (client concurrency 1-4)"
-    description: "One aggregated engine on the latency_specialized decode backend with the DSpark draft: TP16/DCP16 over four trays at concurrency 1, TP8/DCP8 over two at 2-4."
+    description: "One aggregated engine on the low_latency specialized model with the DSpark draft: TP16/DCP16 over four trays at concurrency 1, TP8/DCP8 over two at 2-4."
     source: { label: "recipes #1134", href: "https://github.com/vllm-project/recipes/pull/1134" }
     image: "vllm/vllm-openai:nightly"
     select:
@@ -1114,8 +1114,8 @@ presets:
     args:
       - "--dcp-comm-backend"
       - "a2a"
-      - "--additional-config"
-      - '{"decode_backend":"latency_specialized"}'
+      - "--specialized-model"
+      - "low_latency"
       - "--attention-backend"
       - "TOKENSPEED_MLA"
       - "--attention-config"
@@ -1162,9 +1162,9 @@ presets:
         json_args:
           "--compilation-config": { cudagraph_mode: "FULL_AND_PIECEWISE", cudagraph_capture_sizes: [7, 8, 14, 16, 28, 32, 56, 64] }
     runbook: |
-      The `latency_specialized` decode backend provides a CuTe-based implementation for low-concurrency Kimi-K3 serving on Blackwell. The configurations below serve the default [moonshotai/Kimi-K3](https://huggingface.co/moonshotai/Kimi-K3) MXFP4 checkpoint with [Inferact/Kimi-K3-DSpark](https://huggingface.co/Inferact/Kimi-K3-DSpark), using one aggregated engine across 4-GPU GB300 NVLink compute nodes and the native Python vLLM frontend.
+      The `low_latency` specialized model provides a CuTe-based implementation for low-concurrency Kimi-K3 serving on Blackwell. The configurations below serve the default [moonshotai/Kimi-K3](https://huggingface.co/moonshotai/Kimi-K3) MXFP4 checkpoint with [Inferact/Kimi-K3-DSpark](https://huggingface.co/Inferact/Kimi-K3-DSpark), using one aggregated engine across 4-GPU GB300 NVLink compute nodes and the native Python vLLM frontend.
 
-      The explicit opt-in is `--additional-config '{"decode_backend":"latency_specialized"}'`; `auto` keeps the stock decode path in this image. The specialized path requires the V2 model runner, FULL decode CUDA graphs, and BF16 convolution state with FP32 recurrent state (`--mamba-ssm-cache-dtype float32`). Keep `FULL_AND_PIECEWISE` and the capture sizes together: the lists cover DSpark draft and verification shapes. Prefill and eager/piecewise steps still use the stock implementation. This recipe uses PP1, no expert parallelism, and at most seven draft tokens; do not combine it with `--enforce-eager`, ReplaySSM/RecoverSSM, or adaptive verification. See the pinned [backend requirements](https://github.com/vllm-project/vllm/blob/49cb2bbf71cfd36ee5aa33d1e184b1cddff55294/vllm/models/kimi_k3/nvidia/specialized_decode/runtime/__init__.py).
+      The explicit opt-in is `--specialized-model low_latency`; `auto` keeps the general decode path. The specialized path requires the V2 model runner, FULL decode CUDA graphs, and BF16 convolution state with FP32 recurrent state (`--mamba-ssm-cache-dtype float32`). Keep `FULL_AND_PIECEWISE` and the capture sizes together: the lists cover DSpark draft and verification shapes. Prefill and eager/piecewise steps still use the stock implementation. This recipe uses PP1, no expert parallelism, and at most seven draft tokens; do not combine it with `--enforce-eager`, ReplaySSM/RecoverSSM, or adaptive verification. See the pinned [backend requirements](https://github.com/vllm-project/vllm/blob/49cb2bbf71cfd36ee5aa33d1e184b1cddff55294/vllm/models/kimi_k3/nvidia/specialized_decode/runtime/__init__.py).
 
       Make the same target checkpoint available at the same local path on every node, and make `Inferact/Kimi-K3-DSpark` available through the mounted Hugging Face cache. Run the preset's commands inside the nightly image on every allocated node, with four visible GPUs, host networking, sufficient shared memory, and the devices and network access required by your NVLink/RDMA deployment. Use the reachable address of rank 0 for `MASTER_ADDR` on every node and a distinct `NODE_RANK` from `0` through `NODES - 1`. The lane served the checkpoint from a local path with `--served-model-name moonshotai/Kimi-K3` and `--device-ids 0,1,2,3`; the builder serves the Hugging Face id.
 
@@ -1572,8 +1572,10 @@ presets:
           - "1"
           - "--max-num-batched-tokens"
           - "16384"
+          - "--specialized-model"
+          - "low_latency"
           - "--additional-config"
-          - '{"decode_backend":"latency_specialized","kda_prefill_backend":"fused"}'
+          - '{"kda_prefill_backend":"fused"}'
         env: { VLLM_USE_V2_MODEL_RUNNER: "1" }
         json_args:
           "--compilation-config": {mode: 3, cudagraph_mode: "FULL_AND_PIECEWISE", max_cudagraph_capture_size: 16, cudagraph_capture_sizes: [2, 4, 6, 8, 10, 12, 14, 16]}
@@ -1741,7 +1743,7 @@ presets:
 
       **Per-concurrency tuning.** The Point row renders the lane's ten cells. Every cell requests `FULL_AND_PIECEWISE` with breakable CUDA graphs disabled (`VLLM_USE_BREAKABLE_CUDAGRAPH=0`); because Kimi-K3 has no `torch.compile` submodule, vLLM resolves that mode to `FULL_DECODE_ONLY` at load. The [AgentX TP8](#preset-mi355x_agentx) preset keeps the builder's general values for any concurrency.
 
-      Every cell adds `kda_prefill_backend: fused` in `--additional-config`. Only **resident c1** also sets `decode_backend: latency_specialized` and `VLLM_USE_V2_MODEL_RUNNER=1`. On the pinned image, this [MI355X specialized path](https://github.com/vllm-project/vllm/pull/60683) requires TP8, V2, gfx950, no KV connector and BF16 target projections. It handles pure speculative-verification batches of at most eight rows (c1 with K7); other steps use the normal layers. These lane-specific settings stay out of generic MI355X defaults.
+      Every cell adds `kda_prefill_backend: fused` in `--additional-config`. Only **resident c1** also passes `--specialized-model low_latency` and sets `VLLM_USE_V2_MODEL_RUNNER=1`. On the pinned image, this [MI355X specialized path](https://github.com/vllm-project/vllm/pull/60683) requires TP8, V2, gfx950, no KV connector and BF16 target projections. It handles pure speculative-verification batches of at most eight rows (c1 with K7); other steps use the normal layers. These lane-specific settings stay out of generic MI355X defaults.
 
       The `resident` profile keeps KV on GPU; `offload` uses `SimpleCPUOffloadConnector` with 224.875 GB of host DRAM per rank. `--max-num-seqs` is 2 at c4 in both profiles, then 6/10/16/24 at offload c10/c16/c24/c32. Resident c1 stays at 1; offload c48/c52/c60 stay at twice concurrency. These smaller c4–c32 batches target p90 interactivity and can trade off queueing, TTFT and end-to-end latency. Every cell captures every even CUDA-graph size from 2 through `max-num-seqs × (1 + draft tokens)`, except c1 whose maximum remains 16. Agentic benchmark runs replace block rejection with the golden acceptance length; synthetic acceptance is not suitable for serving or accuracy evaluation.
 
@@ -1798,7 +1800,7 @@ presets:
       EXTRA=(--additional-config '{"kda_prefill_backend":"fused"}')
       if [ "$PROFILE:$CLIENTS" = resident:1 ]; then
         export VLLM_USE_V2_MODEL_RUNNER=1
-        EXTRA=(--additional-config '{"decode_backend":"latency_specialized","kda_prefill_backend":"fused"}')
+        EXTRA+=(--specialized-model low_latency)
       else
         EXTRA+=(--quantization-config '{"targets":{"*in_proj_qkvgfab":"fp8_per_channel"}}')
       fi
@@ -2095,7 +2097,7 @@ guide: |
   | 1P2D | 48 | 96 / 48 | 4 | BF16 | 2399 GB | 128 / 240 |
   | 1P3D | 24 | 48 / 16 | 4 | BF16 | 2399 GB | 64 / 120 |
 
-  For c8, set both sequence limits to 1, use K7 and FP32 SSM, and remove prefill CPU offload (use MoRIIO alone). On decode only, set `VLLM_USE_V2_MODEL_RUNNER=1`, add `--additional-config '{"decode_backend":"latency_specialized"}'`, and use graph sizes `[1, 8]` with maximum 8.
+  For c8, set both sequence limits to 1, use K7 and FP32 SSM, and remove prefill CPU offload (use MoRIIO alone). On decode only, set `VLLM_USE_V2_MODEL_RUNNER=1`, add `--specialized-model low_latency`, and use graph sizes `[1, 8]` with maximum 8.
 
   Benchmark concurrency sweeps and harness settings remain in the linked InferenceX configuration. Benchmark runs use its measured golden acceptance curve; the serving commands retain real block verification.
 

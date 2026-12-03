@@ -4,7 +4,7 @@
 
 import math
 from collections.abc import Hashable, Iterable
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 import torch
 from torch import nn
@@ -110,6 +110,7 @@ from vllm.models.kimi_k3.nvidia.low_latency_gemm import (
 )
 from vllm.models.kimi_k3.nvidia.mla import MultiHeadLatentAttention
 from vllm.models.kimi_k3.nvidia.ops import attn_res
+from vllm.models.model import Model
 from vllm.multimodal import MULTIMODAL_REGISTRY
 from vllm.multimodal.inputs import NestedTensors
 from vllm.platforms import current_platform
@@ -125,12 +126,6 @@ from ..common.mm_preprocess import (
     KimiK3MultiModalProcessor,
     KimiK3ProcessingInfo,
 )
-from .specialized_decode.runtime import specialized_decode_config
-
-if TYPE_CHECKING:
-    from vllm.v1.worker.gpu.model_states.interface import ModelState
-
-    from .specialized_decode.runtime.decode import SpecializedDecode
 
 logger = init_logger(__name__)
 
@@ -1491,7 +1486,7 @@ class KimiLinearModel(nn.Module, EagleModelMixin, SupportsQuant):
 
 
 class KimiLinearForCausalLM(
-    nn.Module,
+    Model,
     HasInnerState,
     SupportsPP,
     MixtureOfExperts,
@@ -1523,34 +1518,8 @@ class KimiLinearForCausalLM(
         self.logits_processor = LogitsProcessor(
             self.config.vocab_size, scale=logit_scale
         )
-        # decode_backend=latency_specialized: a specialized decode executor over
-        # self.model, built by the model state once the weights are loaded.
-        self.specialized_decode_config = specialized_decode_config(vllm_config)
-        self.specialized_decode: SpecializedDecode | None = None
-        # The final norm is applied in compute_logits unless the specialized decode
-        # applies it in forward.
-        self.needs_norm_in_logits = True
-
-    def build_specialized_decode(self) -> None:
-        from .specialized_decode.runtime.decode import SpecializedDecode
-
-        self.specialized_decode = SpecializedDecode(
-            self.model, self.specialized_decode_config
-        )
-        # From here on forward() returns normalized hidden states on every step: the
-        # specialized decode's last AttnRes applies the norm, and forward() applies it
-        # to each step that falls back to the stock forward (prefills, larger batches,
-        # PIECEWISE steps).
-        self.needs_norm_in_logits = False
-
-    def get_model_state_cls(self) -> "type[ModelState]":
-        from .model_state import KimiK3ModelState
-
-        return KimiK3ModelState
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
-        if self.specialized_decode is not None:
-            return self.specialized_decode.embed_input_ids(input_ids)
         return self.model.embed_input_ids(input_ids)
 
     def make_empty_intermediate_tensors(
@@ -1569,18 +1538,9 @@ class KimiLinearForCausalLM(
         inputs_embeds: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor | IntermediateTensors | tuple[torch.Tensor, list[torch.Tensor]]:
-        decode = self.specialized_decode
-        if decode is not None:
-            step = decode.plan(positions, intermediate_tensors)
-            if step is not None:
-                return decode.run(step, input_ids, inputs_embeds)
-        hidden_states = self.model(
+        return self.model(
             input_ids, positions, intermediate_tensors, inputs_embeds, **kwargs
         )
-        if not self.needs_norm_in_logits:
-            assert decode is not None
-            hidden_states = decode.normalize(hidden_states)
-        return hidden_states
 
     @classmethod
     def get_mamba_state_dtype_from_config(
@@ -1619,30 +1579,54 @@ class KimiLinearForCausalLM(
     ) -> tuple[MambaStateCopyFunc, MambaStateCopyFunc]:
         return MambaStateCopyFuncCalculator.kda_state_copy_func()
 
+    def warmup_kernels(self, run) -> None:
+        super().warmup_kernels(run)
+        kernel_config = self.vllm_config.kernel_config
+        # Once, on the bound KV layers: the Triton kernels serving can reach.
+        if (
+            not getattr(self, "_triton_warmed", False)
+            and kernel_config.enable_jit_warmup
+            and current_platform.is_cuda()
+        ):
+            from vllm.models.kimi_k3.nvidia.triton_warmup import triton_warmup
+
+            triton_warmup(self, self.vllm_config)
+            self._triton_warmed = True
+        # Tunes in FlashInfer's autotune context, which runs under these conditions.
+        from vllm.utils.flashinfer import has_flashinfer
+
+        if (
+            kernel_config.enable_flashinfer_autotune is not False
+            and has_flashinfer()
+            and current_platform.has_device_capability(90)
+        ):
+            from vllm.models.kimi_k3.nvidia.low_latency_gemm import (
+                autotune_kda_qkvg,
+            )
+
+            autotune_kda_qkvg(self)
+
     def compute_logits(
         self,
         hidden_states: torch.Tensor,
     ) -> torch.Tensor | None:
         # The model's final norm is applied here (not at the end of forward) so
         # that the pre-norm hidden states can be fed to the MTP draft model.
-        if self.needs_norm_in_logits:
-            hidden_states = self.model.norm(hidden_states, None)
+        hidden_states = self.model.norm(hidden_states, None)
         return self.logits_processor(self.lm_head, hidden_states)
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
         loader = AutoWeightsLoader(self)
         return loader.load_weights(weights)
 
+    # A specialized model that packs the DSA projections its own way clears it.
+    packs_dsa_projections = True
+
     def process_weights_after_loading(self) -> None:
-        """The specialized decode is built after the first load and keeps copies
-        derived from the weights; refresh them after a reload."""
-        # The specialized decode packs the DSA projections its own way.
-        if self.specialized_decode_config is None:
+        if self.packs_dsa_projections:
             for module in self.model.modules():
                 if isinstance(module, KimiK3DSAAttention):
                     module.pack_projections()
-        if self.specialized_decode is not None:
-            self.specialized_decode.process_weights_after_loading()
 
 
 def get_spec_layer_idx_from_weight_name(
@@ -2058,9 +2042,6 @@ class KimiK3ForConditionalGeneration(
 
     def compute_logits(self, hidden_states: torch.Tensor, **kwargs) -> torch.Tensor:
         return self.language_model.compute_logits(hidden_states)
-
-    def get_model_state_cls(self) -> "type[ModelState]":
-        return self.language_model.get_model_state_cls()
 
     def copy_inputs_before_cuda_graphs(self, input_buffers, **kwargs):
         return self.language_model.mamba_cache.copy_inputs_before_cuda_graphs(

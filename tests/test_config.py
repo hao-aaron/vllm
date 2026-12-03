@@ -717,41 +717,9 @@ def test_compile_config_repr_succeeds():
     assert "inductor_passes" in val
 
 
-@pytest.mark.parametrize(
-    "monokernel, extra",
-    [
-        (True, {}),
-        (False, {"decode_backend": "latency_specialized"}),
-        (True, {"decode_backend": "latency_specialized"}),
-    ],
-)
-def test_monokernel_and_decode_backend_are_one_switch(monokernel, extra):
-    """Models read either switch, so either spelling must turn on both and
-    hash the same."""
-    config = VllmConfig(
-        kernel_config=KernelConfig(monokernel=monokernel),
-        additional_config=dict(extra),
-    )
-    assert config.kernel_config.monokernel
-    assert config.additional_config["decode_backend"] == "latency_specialized"
-    assert (
-        config.compile_factors()
-        == VllmConfig(kernel_config=KernelConfig(monokernel=True)).compile_factors()
-    )
-
-
-def test_default_config_enables_neither_switch():
-    config = VllmConfig()
-    assert not config.kernel_config.monokernel
-    assert "decode_backend" not in config.additional_config
-
-
-def test_monokernel_rejects_conflicting_decode_backend():
-    with pytest.raises(ValueError, match="conflicts"):
-        VllmConfig(
-            kernel_config=KernelConfig(monokernel=True),
-            additional_config={"decode_backend": "auto"},
-        )
+def test_decode_backend_switch_is_refused():
+    with pytest.raises(ValueError, match="--specialized-model"):
+        VllmConfig(additional_config={"decode_backend": "latency_specialized"})
 
 
 def test_v2_frontend_config_can_be_created_without_triton():
@@ -2723,7 +2691,9 @@ def test_draft_inherits_ep_only_for_moe(
     assert target_parallel_config.tensor_parallel_size == tp_size
 
 
-def _write_deepseek_v2_config(path: Path, num_experts: int) -> ModelConfig:
+def _write_deepseek_v2_config(
+    path: Path, num_experts: int, architecture: str = "DeepseekV2ForCausalLM"
+) -> ModelConfig:
     from transformers import DeepseekV2Config
 
     common = dict(
@@ -2736,7 +2706,7 @@ def _write_deepseek_v2_config(path: Path, num_experts: int) -> ModelConfig:
         max_position_embeddings=2048,
     )
     hf_config = DeepseekV2Config(
-        architectures=["DeepseekV2ForCausalLM"],
+        architectures=[architecture],
         n_routed_experts=num_experts,
         num_experts_per_tok=2,
         n_shared_experts=1,
@@ -2760,6 +2730,17 @@ def _eplb_parallel_config(
         ),
         distributed_executor_backend="mp",
     )
+
+
+@pytest.mark.skip_global_cleanup
+def test_eplb_needs_a_model_declaring_it(tmp_path: Path):
+    """A model whose declaration lacks `eplb` (MiniMax-M3 skips EPLB) fails
+    startup instead of running without it."""
+    model_config = _write_deepseek_v2_config(
+        tmp_path, 6, architecture="MiniMaxM3SparseForCausalLM"
+    )
+    with pytest.raises(ValueError, match="EPLB is not supported"):
+        model_config.verify_with_parallel_config(_eplb_parallel_config(2))
 
 
 @pytest.mark.skip_global_cleanup
@@ -3515,7 +3496,7 @@ def test_get_pooling_config_from_args():
 )
 def test_default_seq_pooling_type(model_id, default_pooling_type, pooling_type):
     model_config = ModelConfig(model_id)
-    assert model_config._model_info.default_seq_pooling_type == default_pooling_type
+    assert model_config._model_info.seq_pooling == default_pooling_type
     assert model_config.pooler_config.seq_pooling_type == pooling_type
 
 
@@ -3528,7 +3509,7 @@ def test_default_seq_pooling_type(model_id, default_pooling_type, pooling_type):
 )
 def test_default_tok_pooling_type(model_id, default_pooling_type, pooling_type):
     model_config = ModelConfig(model_id)
-    assert model_config._model_info.default_tok_pooling_type == default_pooling_type
+    assert model_config._model_info.tok_pooling == default_pooling_type
     assert model_config.pooler_config.tok_pooling_type == pooling_type
 
 

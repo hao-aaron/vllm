@@ -347,7 +347,7 @@ steps:
   - vllm/utils/flashinfer.py
   - tests/models/minimax_m3/
   commands:
-    - pytest -v -s models/minimax_m3 --ignore=models/minimax_m3/amd_specialized_decode
+    - pytest -v -s models/minimax_m3 --ignore=models/minimax_m3/amd/specialized/ffn_launch
   mirror:
     amd:
       label: ":amd: (MI355) MiniMax-M3 Model Tests"

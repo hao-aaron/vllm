@@ -118,44 +118,24 @@ def _reference(weight, scale_inv, ids) -> torch.Tensor:
 
 
 @pytest.mark.parametrize(
-    "architecture,options,tp_size,edp_ranks,etp_ranks",
+    "options,tp_size,edp_ranks,etp_ranks",
     [
-        ("DeepseekV41ForCausalLM", {}, 2, [0, 2], [0, 1]),
+        ({}, 2, [0, 2], [0, 1]),
         # GPU tables span every DP rank only with embedding_across_dp.
-        ("DeepseekV41ForCausalLM", {"cpu_offload": False}, 1, [0, 1], [0]),
+        ({"cpu_offload": False}, 1, [0, 1], [0]),
         (
-            "DeepseekV41ForCausalLM",
             {"cpu_offload": False, "embedding_across_dp": True},
             1,
             [0, 1, 2, 3],
             [0, 1, 2, 3],
         ),
-        ("Qwen4ExpForCausalLM", {}, 2, None, [0, 1]),
-        # The offloaded Qwen4Exp PLE table is only shared over the group, so it
-        # exists with dp_shared_memory unless the table is spread over DP.
-        ("Qwen4ExpForCausalLM", {"dp_shared_memory": True}, 2, [0, 2], [0, 1]),
-        (
-            "Qwen4ExpForCausalLM",
-            {"dp_shared_memory": True, "embedding_across_dp": True},
-            2,
-            None,
-            [0, 1, 2, 3],
-        ),
-        (
-            "Qwen4ExpForCausalLM",
-            {"embedding_across_dp": True},
-            2,
-            None,
-            [0, 1, 2, 3],
-        ),
-        ("Qwen4ExpForConditionalGeneration", {}, 2, None, [0, 1]),
     ],
 )
-def test_engram_group_creation_honors_model_and_options(
-    monkeypatch, architecture, options, tp_size, edp_ranks, etp_ranks
+def test_engram_group_creation_honors_options(
+    monkeypatch, options, tp_size, edp_ranks, etp_ranks
 ):
     config = SimpleNamespace(
-        model_config=SimpleNamespace(architecture=architecture, is_moe=False),
+        model_config=SimpleNamespace(is_moe=False),
         parallel_config=ParallelConfig(
             tensor_parallel_size=tp_size,
             data_parallel_size=4 // tp_size,
@@ -175,7 +155,9 @@ def test_engram_group_creation_honors_model_and_options(
         "_EPLB",
     ):
         monkeypatch.setattr(parallel_state, name, None)
-    monkeypatch.setattr(parallel_state, "_WORLD", SimpleNamespace(local_rank=0))
+    monkeypatch.setattr(
+        parallel_state, "_WORLD", SimpleNamespace(local_rank=0, backend="nccl")
+    )
     monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
     monkeypatch.setattr(torch.distributed, "get_world_size", lambda: 4)
     monkeypatch.setattr(torch.distributed, "get_rank", lambda: 0)
@@ -189,12 +171,13 @@ def test_engram_group_creation_honors_model_and_options(
     monkeypatch.setattr(parallel_state, "init_model_parallel_group", make_group)
     with set_current_vllm_config(config):
         initialize_model_parallel(tensor_model_parallel_size=tp_size, backend="nccl")
+    assert get_engram_dp_group() is None
+    parallel_state.init_engram_dp_group(config)
     group = get_engram_dp_group()
-    assert (group.ranks if group is not None else None) == edp_ranks
+    assert group.ranks == edp_ranks
     assert parallel_state.get_etp_group().ranks == etp_ranks
     # A group with the DP group's ranks reuses its communicators.
-    full_dp = edp_ranks is not None and len(edp_ranks) == 4 // tp_size
-    assert (group is parallel_state._DP) == full_dp
+    assert (group is parallel_state._DP) == (len(edp_ranks) == 4 // tp_size)
 
 
 def _worker(rank: int, tp_size: int, port: int, store_dir: str) -> None:
@@ -234,6 +217,7 @@ def _worker(rank: int, tp_size: int, port: int, store_dir: str) -> None:
         init_distributed_environment()
         with set_current_vllm_config(vllm_config):
             initialize_model_parallel(tensor_model_parallel_size=tp_size)
+        parallel_state.init_engram_dp_group(vllm_config)
         assert get_engram_dp_size() == dp_size
         assert get_engram_dp_group().ranks == [
             tp_rank + replica * tp_size for replica in range(dp_size)

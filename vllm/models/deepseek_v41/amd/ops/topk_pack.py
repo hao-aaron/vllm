@@ -17,7 +17,7 @@ each row's non-negative entries, in order and without holes. It does not
 write the ragged entries past indptr[-1], which
 _compute_global_topk_ragged_indices_and_indptr_old also leaves uninitialized.
 
-On gfx942 with --monokernel (`ops.enabled()`), batches
+On gfx942 under the mono directory (`ops.enabled()`), batches
 of up to MAX_ROWS rows use it. tests/kernels/models/amd/test_dsv41_gfx942_decode_meta.py
 compares it with _compute_global_topk_ragged_indices_and_indptr_old.
 """

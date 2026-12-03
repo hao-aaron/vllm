@@ -98,7 +98,6 @@ class StockFront(FrontStage):
         """The sparse front after `qkv_proj`: q/k norms, RoPE and the KV /
         index-K cache insert of `qkv` (a kernel QKV projection reuses it)."""
         slot_mappings = get_forward_context().slot_mapping
-        assert isinstance(slot_mappings, dict)
         main_slot_mapping = slot_mappings[attn.layer_name]
         index_slot_mapping = slot_mappings[attn.indexer.index_cache.prefix]
         q = attn._allocate_query(num_tokens, dtype, qkv.device)
@@ -376,7 +375,6 @@ def _indexer_metadata(attn: "MiniMaxM3SparseAttention"):
     )
 
     attn_metadata = get_forward_context().attn_metadata
-    assert isinstance(attn_metadata, dict)
     md = attn_metadata[attn.indexer.index_cache.prefix]
     assert isinstance(md, MiniMaxM3IndexerMSAMetadata)
     return md

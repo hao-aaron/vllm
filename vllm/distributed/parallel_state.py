@@ -63,6 +63,7 @@ from vllm.utils.torch_utils import (
 )
 
 if TYPE_CHECKING:
+    from vllm.config import VllmConfig
     from vllm.distributed.stateless_coordinator import StatelessGroupCoordinator
 
 
@@ -2128,6 +2129,56 @@ def _engram_dp_shard_size(
     return shard_size
 
 
+def init_engram_dp_group(vllm_config: "VllmConfig") -> None:
+    """Build the node-local DP group an Engram table is sharded or shared over.
+    Models with such a table call it at the top of their `__init__`."""
+    global _ENGRAM_DP
+    engram_config = vllm_config.engram_config
+    parallel_config = vllm_config.parallel_config
+    data_parallel_size = parallel_config.data_parallel_size
+    if (
+        _ENGRAM_DP is not None
+        or _DP is None
+        or engram_config is None
+        or parallel_config.enable_elastic_ep
+        or data_parallel_size == 1
+    ):
+        return
+    world_size = torch.distributed.get_world_size()
+    tp = get_tp_group().world_size
+    pp = get_pp_group().world_size
+    pcp = get_pcp_group().world_size
+    if not engram_config.cpu_offload and engram_config.embedding_across_dp and tp == 1:
+        # GPU tables are read from peers' HBM, so every DP rank must share
+        # one NVLink domain (e.g. GB200 NVL72).
+        engram_dp_size = data_parallel_size
+    else:
+        engram_dp_size = _engram_dp_shard_size(
+            world_size, data_parallel_size, tp * pp * pcp
+        )
+    if engram_dp_size == data_parallel_size:
+        # Same ranks as the DP group: reuse its communicators.
+        _ENGRAM_DP = _DP
+    elif engram_dp_size > 1:
+        all_ranks = torch.arange(world_size).reshape(
+            -1, data_parallel_size, pp, pcp, tp
+        )
+        group_ranks = (
+            all_ranks.permute(0, 2, 3, 4, 1).reshape(-1, engram_dp_size).unbind(0)
+        )
+        _ENGRAM_DP = init_model_parallel_group(
+            [x.tolist() for x in group_ranks],
+            get_world_group().local_rank,
+            getattr(get_world_group(), "backend", None)
+            or torch.distributed.get_backend(get_world_group().device_group),
+            group_name="edp",
+        )
+    if _ENGRAM_DP is not None:
+        logger.info_once(
+            "Engram node-local DP group size: %d (TP=%d)", engram_dp_size, tp
+        )
+
+
 def initialize_model_parallel(
     tensor_model_parallel_size: int = 1,
     pipeline_model_parallel_size: int = 1,
@@ -2254,59 +2305,6 @@ def initialize_model_parallel(
             group_name="etp",
         )
 
-    # Build the node-local DP group used to shard or share an Engram table.
-    global _ENGRAM_DP
-    assert _ENGRAM_DP is None, "engram data parallel group is already initialized"
-    engram_dp_size = 1
-    engram_config = config.engram_config
-    if (
-        engram_config is not None
-        and config.model_config is not None
-        and (
-            config.model_config.architecture == "DeepseekV41ForCausalLM"
-            # Qwen4Exp only shares its PLE table over this group. embedding_across_dp
-            # spreads the table's vocab over the DP ranks, so they hold different rows.
-            or (
-                config.model_config.architecture
-                in ("Qwen4ExpForCausalLM", "Qwen4ExpForConditionalGeneration")
-                and engram_config.dp_shared_memory
-                and not engram_config.embedding_across_dp
-            )
-        )
-        and not enable_elastic_ep
-    ):
-        if (
-            not engram_config.cpu_offload
-            and engram_config.embedding_across_dp
-            and tensor_model_parallel_size == 1
-        ):
-            # GPU tables are read from peers' HBM, so every DP rank must share
-            # one NVLink domain (e.g. GB200 NVL72).
-            engram_dp_size = data_parallel_size
-        else:
-            engram_dp_size = _engram_dp_shard_size(
-                world_size,
-                data_parallel_size,
-                tensor_model_parallel_size
-                * pipeline_model_parallel_size
-                * prefill_context_model_parallel_size,
-            )
-    if 1 < engram_dp_size < data_parallel_size:
-        group_ranks = (
-            all_ranks.permute(0, 2, 3, 4, 1).reshape(-1, engram_dp_size).unbind(0)
-        )
-        _ENGRAM_DP = init_model_parallel_group(
-            [x.tolist() for x in group_ranks],
-            get_world_group().local_rank,
-            backend,
-            group_name="edp",
-        )
-        logger.info_once(
-            "Engram node-local DP group size: %d (TP=%d)",
-            engram_dp_size,
-            tensor_model_parallel_size,
-        )
-
     # Build the DCP model-parallel groups.
     global _DCP
     assert _DCP is None, "decode context model parallel group is already initialized"
@@ -2393,10 +2391,6 @@ def initialize_model_parallel(
         _DP = init_model_parallel_group(
             group_ranks, get_world_group().local_rank, backend, group_name="dp"
         )
-    if 1 < engram_dp_size == data_parallel_size:
-        # Same ranks as the DP group: reuse its communicators.
-        _ENGRAM_DP = _DP
-
     global _EP
     assert _EP is None, "expert parallel group is already initialized"
     # Don't create EP group for dense models.

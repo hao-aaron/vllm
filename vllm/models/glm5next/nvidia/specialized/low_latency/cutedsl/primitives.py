@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Copy of Kimi K3's
-`vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/common/primitives.py`,
+`vllm/models/kimi_k3/nvidia/ops/cute_dsl/primitives.py`,
 unchanged apart from imports.
 
 Inline-PTX, memory, synchronization and math helpers of the decode kernels."""

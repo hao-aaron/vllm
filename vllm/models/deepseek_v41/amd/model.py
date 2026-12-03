@@ -16,7 +16,6 @@ from vllm.distributed import (
     get_pcp_group,
     get_pp_group,
     get_tensor_model_parallel_world_size,
-    tensor_model_parallel_all_reduce,
 )
 from vllm.forward_context import (
     get_forward_context,
@@ -78,14 +77,10 @@ from vllm.models.deepseek_v41.amd.mhc import (
     mhc_pre_delayed_overlap,
     supports_mhc_overlap,
 )
-from vllm.models.deepseek_v41.amd.mono_decode import (
-    MonoDecodeLayer,
-    link_layers,
-)
-from vllm.models.deepseek_v41.amd.mono_decode import flush as mono_flush
 from vllm.models.deepseek_v41.amd.rocm import DeepseekV41ROCMAiterMLAAttention
 from vllm.models.deepseek_v41.attention import DeepseekV4Attention
 from vllm.models.deepseek_v41.decoder_replay_layers import DecoderReplayLayers
+from vllm.models.deepseek_v41.nvidia.model_state import DeepseekV41StepHooks
 from vllm.platforms.rocm import on_gfx942
 from vllm.sequence import IntermediateTensors
 from vllm.utils.math_utils import cdiv
@@ -207,12 +202,11 @@ def _validate_pcp_config(vllm_config: VllmConfig) -> None:
         or vllm_config.kv_transfer_config is not None
         or vllm_config.cache_config.enable_prefix_caching
         or vllm_config.kernel_config.moe_backend == "aiter_mega_moe"
-        or vllm_config.kernel_config.monokernel
     ):
         raise NotImplementedError(
             "DeepSeek-V4.1 PCP on ROCm currently requires PP=DP=DCP=1, with no "
             "microbatching, speculative decoding, KV transfer, prefix caching, "
-            "MegaMoE, or monokernel."
+            "or MegaMoE."
         )
 
 
@@ -343,16 +337,8 @@ class DeepseekV4DecoderLayer(nn.Module):
         # input as MXFP8 for the first GEMM (fused_wqa_wkv / shared gate_up).
         self.attn_seam_mxfp8 = False
         self.ffn_seam_mxfp8 = False
-        # Decode steps of an eligible layer may run as the mono decode layer.
-        self.mono = MonoDecodeLayer.create(self, vllm_config)
-        if self.mono is not None and self.mono.ffn_only:
-            # A decode step hands wo_b's TP partial to the FFN launch; forward
-            # reduces it on the others.
-            self.attn.wo_b.reduce_results = False
 
     def process_weights_after_loading(self) -> None:
-        if self.mono is not None:
-            self.mono.build_runner(self.attn_norm.weight.device)
         if not self.use_mega_mhc or not self.hc_attn_fn.is_cuda:
             return
         # Reloads and in-place updates end here too; refilled in place, so
@@ -394,20 +380,6 @@ class DeepseekV4DecoderLayer(nn.Module):
         engram_hashes: torch.Tensor | None = None,
         engram_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        if self.mono is not None:
-            out = self.mono(
-                self,
-                x,
-                positions,
-                residual,
-                post_mix,
-                res_mix,
-                pre_mix,
-                engram_hashes,
-                engram_mask,
-            )
-            if out is not None:
-                return out
         # Layer 0's attention seam keeps the separate attn_norm: where the fused
         # kernel exists (gfx950), that seam projects the 2-D embedding with the
         # folded hc_attn_fn_broadcast, which the fused kernel does not take.
@@ -536,11 +508,10 @@ class DeepseekV4DecoderLayer(nn.Module):
             mhc_overlap.join()
         if self.use_sequence_parallel:
             x = sp_reduce_scatter(x)
-        elif self.mono is not None and self.mono.ffn_only:
-            out = self.mono.ffn(self, x, residual, post_mix, res_mix, attn_pre)
+        else:
+            x, out = self._attn_output(x, residual, post_mix, res_mix, attn_pre)
             if out is not None:
                 return out
-            x = tensor_model_parallel_all_reduce(x)
 
         residual, post_mix, res_mix, x, ffn_pre = ffn_pre_fn(
             residual,
@@ -566,6 +537,18 @@ class DeepseekV4DecoderLayer(nn.Module):
         if mhc_overlap is not None:
             mhc_overlap.join()
         return x, residual, post_mix, res_mix, ffn_pre
+
+    def _attn_output(
+        self,
+        x: torch.Tensor,
+        residual: torch.Tensor,
+        post_mix: torch.Tensor,
+        res_mix: torch.Tensor,
+        attn_pre: torch.Tensor,
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, ...] | None]:
+        """The attention output for the FFN seam, or the layer's outputs when a
+        subclass finishes the layer from it."""
+        return x, None
 
     def write_kv(
         self,
@@ -611,7 +594,7 @@ class DeepseekV4DecoderLayer(nn.Module):
 
 
 class DeepseekV4Model(nn.Module, EagleModelMixin):
-    _mono_link_key: tuple[int, ...] | None = None
+    decoder_layer_cls: type[DeepseekV4DecoderLayer] = DeepseekV4DecoderLayer
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__()
@@ -687,7 +670,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
 
         self.start_layer, self.end_layer, self.layers = make_layers(
             config.num_hidden_layers,
-            lambda prefix: DeepseekV4DecoderLayer(
+            lambda prefix: self.decoder_layer_cls(
                 vllm_config,
                 prefix=prefix,
                 topk_indices_buffer=self.topk_indices_buffer,
@@ -792,13 +775,9 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.embed_tokens(input_ids)
 
-    def _link_mono(self) -> None:
-        key = tuple(self.aux_hidden_state_layers)
-        if key != self._mono_link_key:
-            self._mono_link_key = key
-            link_layers(
-                list(islice(self.layers, self.start_layer, self.end_layer)), key
-            )
+    def _finish_layers(self) -> None:
+        """Called before code outside the decoder layers reads their outputs; a
+        subclass whose layers defer work completes it here."""
 
     def make_empty_intermediate_tensors(
         self,
@@ -920,7 +899,6 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         if not get_pp_group().is_first_rank:
             assert intermediate_tensors is not None
             pre_mix = intermediate_tensors["pre_mix"]
-        self._link_mono()
         (
             hidden_states,
             residual,
@@ -948,7 +926,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         collapsed = False
         if self.decoder_replay_layers is not None:
             if self.decoder_replay_layers.uses_replay_batch():
-                mono_flush()
+                self._finish_layers()
             hidden_states, pre_mix, *late_aux = self.decoder_replay_layers(
                 hidden_states,
                 positions,
@@ -961,7 +939,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
             aux_hidden_states.extend(late_aux)
             final_aux_recon = None
             collapsed = True
-        mono_flush()
+        self._finish_layers()
         if ran_layers and not collapsed:
             if (
                 self.end_layer in self.aux_hidden_state_layers
@@ -1041,7 +1019,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
                 self.decoder_replay_layers is not None
                 and idx + 1 == self.decoder_replay_start
             ):
-                mono_flush()
+                self._finish_layers()
                 aux_recon = self.mhc_post(hidden_states, residual, post_mix, res_mix)
                 aux_hidden_state = aux_recon.mean(dim=1)
                 if self.use_sequence_parallel:
@@ -1078,7 +1056,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         # and sequence parallel is unsupported while replay is on.
         cut_aux: list[torch.Tensor] = []
         if self.decoder_replay_start in self.aux_hidden_state_layers:
-            mono_flush()
+            self._finish_layers()
             cut_aux.append(
                 self.mhc_post(hidden_states, residual, post_mix, res_mix).mean(dim=1)
             )
@@ -1104,7 +1082,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
             None,
             positions.shape[0],
         )
-        mono_flush()
+        self._finish_layers()
         assert residual is not None and post_mix is not None
         assert res_mix is not None and pre_mix is not None
         if (
@@ -1458,7 +1436,7 @@ class DeepseekV4MixtureOfExperts(MixtureOfExperts):
 
 
 class DeepseekV41LLMForCausalLM(
-    nn.Module,
+    DeepseekV41StepHooks,
     SupportsPP,
     SupportsEagle3,
     SupportsLoRA,
@@ -1484,6 +1462,7 @@ class DeepseekV41LLMForCausalLM(
 
         config = vllm_config.model_config.hf_config
         self.config = config
+        self.vllm_config = vllm_config
         expert_dtype = getattr(config, "expert_dtype", "fp4")
         self.hf_to_vllm_mapper = _make_deepseek_v4_weights_mapper(
             expert_dtype, _linear_scale_param_name(vllm_config, expert_dtype)
@@ -1541,6 +1520,12 @@ class DeepseekV41LLMForCausalLM(
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)
 
+    def warmup_kernels(self, run: Callable[..., bool]) -> None:
+        super().warmup_kernels(run)
+        # Sparse-MLA attention JITs (and, under FlashInfer autotune, tunes) its
+        # mixed prefill+decode path on the first mixed step.
+        run(16, 2)
+
     def compute_logits(
         self,
         hidden_states: torch.Tensor,
@@ -1553,12 +1538,6 @@ class DeepseekV41LLMForCausalLM(
         hidden_states: torch.Tensor,
     ) -> torch.Tensor:
         return self.logits_processor(self.lm_head, hidden_states, skip_gather=True)
-
-    @staticmethod
-    def get_model_state_cls():
-        from ..nvidia.model_state import DeepseekV41ModelState
-
-        return DeepseekV41ModelState
 
     @property
     def token_lookback_depth(self) -> int:

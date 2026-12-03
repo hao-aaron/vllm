@@ -42,6 +42,10 @@ def init_speculator(
             f"must be a subclass of {BaseSpeculator.__module__}."
             f"{BaseSpeculator.__qualname__}."
         )
+    from vllm.models._routing import speculator_class
+
+    # A routed specialized directory may subclass it.
+    speculator_cls = speculator_class(vllm_config, speculator_cls)
     # BaseSpeculator doesn't define the constructor signature.
     factory = cast(Callable[..., "BaseSpeculator"], speculator_cls)
     if "req_states" in inspect.signature(factory).parameters:

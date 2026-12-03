@@ -19,7 +19,6 @@ The MiniMax-M3-preview config selects a single set of branches:
 
 from collections.abc import Iterable
 from functools import partial
-from typing import TYPE_CHECKING
 
 import torch
 from torch import nn
@@ -120,7 +119,6 @@ from vllm.models.minimax_m3.amd.indexer_nvfp4 import (
     MiniMaxM3IndexerRocmNvfp4Impl,
     init_rocm_nvfp4_indexer_decode_cp,
 )
-from vllm.models.minimax_m3.amd.mono.envs import envs as mono_envs
 from vllm.models.minimax_m3.amd.ops import (
     gemma_fused_add_rmsnorm,
     gemma_fused_add_rmsnorm_mxfp8,
@@ -137,9 +135,6 @@ from vllm.models.minimax_m3.amd.sparse_attention_msa import (
     MiniMaxM3SparseAiterPADecodeMetadata,
     MiniMaxM3SparseAiterPAImpl,
     MiniMaxM3SparseAiterPAPrefillMetadata,
-)
-from vllm.models.minimax_m3.amd.specialized_decode.runtime import (
-    specialized_decode_config,
 )
 from vllm.models.minimax_m3.common.encoder_cudagraph import (
     MiniMaxM3EncoderCudaGraphMixin,
@@ -159,6 +154,7 @@ from vllm.models.minimax_m3.common.sparse_attention import (
     select_main_backend_and_impl_cls,
 )
 from vllm.models.minimax_m3.common.vision_tower import MiniMaxVLVisionModel
+from vllm.models.model import Model
 from vllm.multimodal import MULTIMODAL_REGISTRY
 from vllm.platforms.rocm import on_gfx942
 from vllm.sequence import IntermediateTensors
@@ -173,9 +169,6 @@ from vllm.v1.kv_cache_interface import (
     get_kv_quant_mode,
     is_quantized_kv_cache,
 )
-
-if TYPE_CHECKING:
-    from .specialized_decode.runtime.decode import SpecializedDecode
 
 logger = init_logger(__name__)
 
@@ -1802,8 +1795,6 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
         cache_config = vllm_config.cache_config
         quant_config = vllm_config.quant_config
         self.config = config
-        self.specialized_decode_config = specialized_decode_config(vllm_config)
-        self.specialized_decode: SpecializedDecode | None = None
 
         self.vocab_size = config.vocab_size
 
@@ -1940,26 +1931,11 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
         self.make_empty_intermediate_tensors = make_empty_intermediate_tensors_factory(
             ["hidden_states", "residual"], config.hidden_size
         )
-        # VLLM_ROCM_MINIMAX_M3_MONO=1: supported decode steps run one FlyDSL
-        # launch per layer (mono kernels)
-        self._mono = None
-        if mono_envs.MONO_ENABLE:
-            from vllm.models.minimax_m3.amd.mono.dispatch import MonoDecode
-
-            self._mono = MonoDecode(self, vllm_config)
         # MiniMax-M3.1 TP4 glue paths (glue/): None where they do not apply
         self.m3_glue = M3Glue.create(self, vllm_config)
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.embed_tokens(input_ids)
-
-    def build_specialized_decode(self) -> None:
-        from .specialized_decode.runtime.decode import SpecializedDecode
-
-        assert self.specialized_decode_config is not None
-        self.specialized_decode = SpecializedDecode.build(
-            self, self.specialized_decode_config
-        )
 
     def forward(
         self,
@@ -1968,10 +1944,6 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
         intermediate_tensors: IntermediateTensors | None,
         inputs_embeds: torch.Tensor | None = None,
     ) -> torch.Tensor | IntermediateTensors | tuple[torch.Tensor, list[torch.Tensor]]:
-        if self._mono is not None and self._mono.supports(
-            input_ids, positions, intermediate_tensors, inputs_embeds
-        ):
-            return self._mono.forward(input_ids, positions, inputs_embeds)
         if get_pp_group().is_first_rank:
             if inputs_embeds is not None:
                 hidden_states = inputs_embeds
@@ -1983,13 +1955,11 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
             hidden_states = intermediate_tensors["hidden_states"]
             residual = intermediate_tensors["residual"]
 
-        decode = self.specialized_decode
         aux_hidden_states: list[torch.Tensor] = []
         if get_pp_group().is_first_rank:
             self._maybe_add_hidden_state(
                 aux_hidden_states, self.start_layer, hidden_states, residual
             )
-        layers = self.layers[self.start_layer : self.end_layer]
         # one glue plan for the whole forward (the MoE layers read it)
         glue = self.m3_glue
         plan = (
@@ -1998,27 +1968,13 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
             else None
         )
         try:
-            if decode is None:
-                for idx, layer in enumerate(layers, start=self.start_layer):
-                    hidden_states, residual = layer(positions, hidden_states, residual)
-                    self._maybe_add_hidden_state(
-                        aux_hidden_states, idx + 1, hidden_states, residual
-                    )
-            else:
-                step = decode.plan(positions, intermediate_tensors)
-                failure: Exception | None = None
-                try:
-                    for idx, layer in enumerate(layers, start=self.start_layer):
-                        kernel = step.layer(layer.layer_id) if step else None
-                        hidden_states, residual = (kernel or layer)(
-                            positions, hidden_states, residual
-                        )
-                        self._maybe_add_hidden_state(
-                            aux_hidden_states, idx + 1, hidden_states, residual
-                        )
-                except Exception as err:
-                    failure = err
-                decode.after_step(step, failure)
+            hidden_states, residual = self.run_layers(
+                positions,
+                intermediate_tensors,
+                hidden_states,
+                residual,
+                aux_hidden_states,
+            )
         finally:
             if glue is not None:
                 glue.end_forward(plan)
@@ -2038,6 +1994,23 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
             return hidden_states, aux_hidden_states
         return hidden_states
 
+    def run_layers(
+        self,
+        positions: torch.Tensor,
+        intermediate_tensors: IntermediateTensors | None,
+        hidden_states: torch.Tensor,
+        residual: torch.Tensor | None,
+        aux_hidden_states: list[torch.Tensor],
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """This rank's decoder layers; a specialized backbone may override it."""
+        layers = self.layers[self.start_layer : self.end_layer]
+        for idx, layer in enumerate(layers, start=self.start_layer):
+            hidden_states, residual = layer(positions, hidden_states, residual)
+            self._maybe_add_hidden_state(
+                aux_hidden_states, idx + 1, hidden_states, residual
+            )
+        return hidden_states, residual
+
     def get_expert_mapping(self) -> list[tuple[str, str, int, str]]:
         # Checkpoint experts use w1=gate, w2=down, w3=up. When fusing the shared
         # expert, include the appended slot (id == num_local_experts).
@@ -2054,9 +2027,11 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
         )
 
 
-class MiniMaxM3SparseForCausalLM(nn.Module, SupportsPP, SupportsEagle3):
+class MiniMaxM3SparseForCausalLM(Model, SupportsPP, SupportsEagle3):
     """MiniMax M3 (sparse/dense backbone) for causal language modeling."""
 
+    # The backbone class; a specialized subclass may swap it.
+    model_cls: type[MiniMaxM3Model] = MiniMaxM3Model
     packed_modules_mapping = {
         "qkv_proj": ["q_proj", "k_proj", "v_proj"],
         "gate_up_proj": ["gate_proj", "up_proj"],
@@ -2085,7 +2060,7 @@ class MiniMaxM3SparseForCausalLM(nn.Module, SupportsPP, SupportsEagle3):
         quant_config = vllm_config.quant_config
         self.config = config
         self.quant_config = quant_config
-        self.model = MiniMaxM3Model(
+        self.model = self.model_cls(
             vllm_config=vllm_config, prefix=maybe_prefix(prefix, "model")
         )
         if get_pp_group().is_last_rank:
@@ -2112,11 +2087,17 @@ class MiniMaxM3SparseForCausalLM(nn.Module, SupportsPP, SupportsEagle3):
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)
 
-    @staticmethod
-    def get_model_state_cls():
-        from .model_state import MiniMaxM3ModelState
-
-        return MiniMaxM3ModelState
+    def postprocess_state(
+        self,
+        idx_mapping: torch.Tensor,
+        num_sampled: torch.Tensor,
+        num_computed_tokens: torch.Tensor | None = None,
+    ) -> None:
+        super().postprocess_state(idx_mapping, num_sampled, num_computed_tokens)
+        # The decode glue's periodic collective epoch reset (glue/runtime.py).
+        glue = getattr(self.model, "m3_glue", None)
+        if glue is not None:
+            glue.output_step()
 
     def forward(
         self,
@@ -2343,9 +2324,6 @@ class MiniMaxM3SparseForConditionalGeneration(
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
         return self.language_model.compute_logits(hidden_states)
-
-    def get_model_state_cls(self):
-        return self.language_model.get_model_state_cls()
 
     def get_expert_mapping(self) -> list[tuple[str, str, int, str]]:
         return self.language_model.get_expert_mapping()

@@ -5,7 +5,7 @@ written from the model definitions, never from a vLLM, AITER or Triton kernel.
 
 Rounding points a kernel documents are explicit calls here (`bf16_rne`,
 `to_e4m3_rne`, the E8M0 code rules), so a test reproduces them on purpose.
-`tests/models/deepseek_v41/amd/mono/test_primitives.py` proves each rounding
+`tests/models/common/amd/flydsl/test_primitives.py` proves each rounding
 and code rule bit-exact against the device helpers the kernels use.
 
 This is the formats and rounding half, which is what the primitive tier (T1)

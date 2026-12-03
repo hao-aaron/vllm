@@ -5,11 +5,12 @@ This is useful specifically for JIT'ed kernels as we don't want JIT'ing to
 happen during model execution.
 """
 
+import functools
 import gc
 import json
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -32,16 +33,8 @@ from vllm.model_executor.warmup.flashinfer_autotune_cache import (
 )
 from vllm.model_executor.warmup.flashinfer_sparse_mla_warmup import (
     autotune_hisparse_flashinfer_attention,
-    deepseek_v4_sparse_mla_attention_warmup,
     flashinfer_sparse_mla_decode_autotune_warmup,
 )
-from vllm.model_executor.warmup.kimi_k3_triton_warmup import (
-    kimi_k3_triton_warmup,
-)
-from vllm.model_executor.warmup.qwen4_exp_qsa_warmup import (
-    qwen4_exp_qsa_triton_warmup,
-)
-from vllm.model_executor.warmup.qwen_triton_warmup import qwen_triton_warmup
 from vllm.model_executor.warmup.qwen_vl_triton_warmup import qwen_vl_triton_warmup
 from vllm.model_executor.warmup.replayssm_warmup import (
     replayssm_autotune_warmup,
@@ -229,10 +222,8 @@ def _warmup_bf16x3_router_gemm(
 
 
 def _warmup_gemm_rs_ar() -> None:
-    # Model construction (Kimi-K3, DeepSeek-V4.1) imports this module only
-    # when GEMM-RS/AR is enabled and initializes its singleton before
-    # kernel_warmup runs. Avoid importing it here so other models do not
-    # compile the RS/AR variants.
+    # Models that enable GEMM-RS/AR import this module at construction; others
+    # skip it so they don't compile the RS/AR variants.
     module = sys.modules.get("vllm.model_executor.kernels.linear.cute_dsl.gemm_rs_ar")
     if module is None:
         return
@@ -241,10 +232,38 @@ def _warmup_gemm_rs_ar() -> None:
         logger.info_once("Warmed up %d GEMM-RS/AR variants.", compiled)
 
 
-def _autotune_kimi_k3_kda_qkvg(model: torch.nn.Module) -> None:
-    module = sys.modules.get("vllm.models.kimi_k3.nvidia.low_latency_gemm")
-    if module is not None:
-        module.autotune_kda_qkvg(model)
+def _engine_step(worker: "Worker") -> Callable[..., bool]:
+    """`run(num_tokens, num_reqs, num_decode_tokens_per_req=1)` for
+    `Model.warmup_kernels`: one dummy engine step of that shape."""
+    from vllm.v1.worker.gpu.warmup import run_mixed_prefill_decode_warmup
+
+    runner = worker.model_runner
+
+    def run(num_tokens: int, num_reqs: int, num_decode_tokens_per_req: int = 1) -> bool:
+        num_tokens = min(num_tokens, runner.max_num_tokens)
+        decode_only = num_tokens == num_reqs * num_decode_tokens_per_req
+        # Mixed: one decode request at the decode query length, prefills after.
+        if (
+            num_reqs >= 2
+            and not decode_only
+            and run_mixed_prefill_decode_warmup(
+                runner, worker.execute_model, worker.sample_tokens, num_tokens
+            )
+        ):
+            return True
+        uniform = decode_only and num_decode_tokens_per_req == runner.decode_query_len
+        runner._dummy_run(
+            num_tokens, skip_eplb=True, is_profile=not uniform, uniform_decode=uniform
+        )
+        return True
+
+    return run
+
+
+def _model_warmup_kernels(worker: "Worker") -> None:
+    state = worker.model_runner.model_state
+    logger.info("Running warmup_kernels of %s.", type(state).__name__)
+    state.warmup_kernels(_engine_step(worker))
 
 
 def _aiter_gemm_m_buckets(max_m: int) -> list[int]:
@@ -291,8 +310,6 @@ def _rocm_aiter_gemm_warmup(worker: "Worker") -> None:
 
 
 def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
-    from vllm.model_executor.warmup.step5_dsa_warmup import step5_dsa_warmup
-
     enable_jit_warmup = worker.vllm_config.kernel_config.enable_jit_warmup
     if enable_jit_warmup:
         logger.info("JIT kernel warmup starting.")
@@ -310,7 +327,6 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
             time.perf_counter() - jit_warmup_start,
         )
 
-    qwen_triton_warmup(worker.model_runner, worker.vllm_config.model_config)
     qwen_vl_triton_warmup(worker.model_runner)
     replayssm_lifecycle_warmup(worker.model_runner)
     if enable_jit_warmup and worker.vllm_config.cache_config.enable_prefix_caching:
@@ -323,9 +339,7 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
 
     # Run next so input-prep kernels JIT against pristine runner state.
     if enable_jit_warmup:
-        kimi_k3_triton_warmup(worker)
         watermark_sample_warmup(worker)
-        qwen4_exp_qsa_triton_warmup(worker)
 
     if enable_jit_warmup and current_platform.is_device_capability_family(100):
         _warmup_bf16x3_router_gemm(
@@ -357,8 +371,6 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
         _rocm_aiter_gemm_warmup(worker)
 
     flashinfer_sparse_mla_decode_autotune_warmup(worker)
-    deepseek_v4_sparse_mla_attention_warmup(worker)
-    step5_dsa_warmup(worker)
 
     # Deep GEMM warmup
     do_deep_gemm_warmup = (
@@ -373,14 +385,6 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
                 deep_gemm_warmup(model, max_tokens)
 
     b12x_warmup(worker, cudagraph_capture_sizes)
-
-    if current_platform.is_cuda():
-        # The MSA kernels, and the CuTe DSL their modules import, are CUDA-only.
-        from vllm.model_executor.warmup.minimax_m3_msa_warmup import (
-            minimax_m3_msa_warmup,
-        )
-
-        minimax_m3_msa_warmup(worker)
 
     # Allocate the exact decode-sized workspace, autotune cache misses, and
     # resolve every CUDA Graph bucket before capture begins.
@@ -397,11 +401,17 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
         worker.vllm_config.kernel_config.enable_flashinfer_autotune
     )
     # FlashInfer autotune for Hopper (SM 9.0) and Blackwell (SM 10.0) GPUs
+    # The model's own warmups run inside FlashInfer's autotune context when
+    # there is one.
+    model_warmup = functools.partial(_model_warmup_kernels, worker)
     if enable_flashinfer_autotune is False:
         logger.info_once("Skipping FlashInfer autotune because it is disabled.")
+        model_warmup()
     elif has_flashinfer() and current_platform.has_device_capability(90):
         with _outside_kv_cache_transient_window(worker):
-            flashinfer_autotune(worker.model_runner)
+            flashinfer_autotune(worker.model_runner, model_warmup=model_warmup)
+    else:
+        model_warmup()
 
     _warmup_flashinfer_attention(worker)
 
@@ -522,7 +532,6 @@ def _run_flashinfer_autotune_dummy_runs(
     runner: "GPUModelRunner", *, skip_attn: bool = False
 ) -> None:
     import vllm.utils.flashinfer as fi_utils
-    from vllm.models.deepseek_v41.attention import autotune_indexer_wq_b
 
     dummy_run_kwargs = {"skip_attn": True} if skip_attn else {}
     for num_tokens in _flashinfer_autotune_token_counts(runner):
@@ -559,7 +568,6 @@ def _run_flashinfer_autotune_dummy_runs(
                 randomize_inputs=True,
                 **dummy_run_kwargs,
             )
-            autotune_indexer_wq_b(runner.get_model(), max_tuning_tokens)
 
 
 def _autotune_cache_fingerprint(path: Path) -> tuple[str, int] | None:
@@ -603,7 +611,12 @@ def _load_shared_autotune_cache(cache_path: Path, tuner, tune_group) -> bool:
     return loaded
 
 
-def flashinfer_autotune(runner: "GPUModelRunner", *, skip_attn: bool = False) -> None:
+def flashinfer_autotune(
+    runner: "GPUModelRunner",
+    *,
+    skip_attn: bool = False,
+    model_warmup: Callable[[], None] | None = None,
+) -> None:
     """Autotune FlashInfer operations.
     FlashInfer have many implementations for the same operation,
     autotuning runs benchmarks for each implementation and stores
@@ -615,6 +628,7 @@ def flashinfer_autotune(runner: "GPUModelRunner", *, skip_attn: bool = False) ->
     Args:
         runner: The model runner to tune.
         skip_attn: Additionally skip attention in the tuning dummy runs.
+        model_warmup: Runs the model's `warmup_kernels` inside the context.
 
     With PP > 1, stages run different layers and may profile different ops,
     so each stage's TP group tunes separately with its own cache file;
@@ -695,7 +709,8 @@ def flashinfer_autotune(runner: "GPUModelRunner", *, skip_attn: bool = False) ->
                 _run_flashinfer_autotune_dummy_runs(runner, skip_attn=skip_attn)
                 _run_flashinfer_autotune_mm_encoder(runner)
             replayssm_autotune_warmup(runner)
-            _autotune_kimi_k3_kda_qkvg(runner.get_model())
+            if model_warmup is not None:
+                model_warmup()
     finally:
         set_autotune_process_group(None)
 

@@ -146,9 +146,9 @@ Hybrid READ transfers every attention group, so drafters that share the target's
 
 ### Kimi-K3 specialized decode
 
-Kimi-K3 on MI355X supports specialized decode on built-in MoRIIO READ and WRITE consumers. Set `--additional-config '{"decode_backend":"latency_specialized"}'` on the consumer and keep the producer on the default `decode_backend=auto`.
+Kimi-K3 on MI355X supports specialized decode on built-in MoRIIO READ and WRITE consumers. Set `--specialized-model low_latency` on the consumer and keep the producer on the general model (the default).
 
-Use matching transfer modes and cache layouts. See [supported deployments](https://github.com/vllm-project/vllm/blob/main/vllm/models/kimi_k3/amd/specialized_decode/README.md#supported-deployments) for the hardware, state dtype, and execution requirements.
+Use matching transfer modes and cache layouts. See [supported deployments](https://github.com/vllm-project/vllm/blob/main/vllm/models/kimi_k3/amd/specialized/low_latency/README.md#supported-deployments) for the hardware, state dtype, and execution requirements.
 
 ### Different prefill and decode TP sizes
 

@@ -17,7 +17,7 @@ only build the inputs that make a rounding rule observable (the ties, the
 subnormals, the overflow edges).
 
 The per-model file supplies the helpers and the assertions; see
-`tests/models/deepseek_v41/amd/mono/test_primitives.py` for the shape of one.
+`tests/models/common/amd/flydsl/test_primitives.py` for the shape of one.
 This file assumes only that the helpers are FlyDSL device functions a test
 kernel can call. A model whose kernels emit their instructions inline, with no
 callable helper to import, cannot be checked at this tier at all, and relies

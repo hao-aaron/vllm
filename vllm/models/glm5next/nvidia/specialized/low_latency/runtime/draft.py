@@ -49,6 +49,7 @@ class SpecializedDraft(LayerStages):
         self.moe_layers = self.layers
         # Draft decode steps run one token per request; draft prefills run q.
         self.batches = sorted(b for b in config.capture_sizes if b <= MAX_TOKENS)
+        self.fast_sizes: set[int] = set()  # captured token counts it planned
         # Token counts whose BF16 projections take the split-K GEMM.
         self.split_k_tokens = [b for b in self.batches if b > PROJECTION_MAX_TOKENS]
         self.kda: dict[int, Any] = {}
@@ -148,16 +149,20 @@ class SpecializedDraft(LayerStages):
             return None
         if not is_forward_context_available():
             return None
-        context = get_forward_context()
-        if context.cudagraph_runtime_mode == CUDAGraphMode.PIECEWISE:
+        if get_forward_context().cudagraph_runtime_mode == CUDAGraphMode.PIECEWISE:
             return None
-        by_layer = context.attn_metadata
-        if not isinstance(by_layer, dict) or not by_layer:
+        by_layer = get_forward_context().attn_metadata
+        if not by_layer:
             return None
         rows = list(by_layer.values())
         for q in dict.fromkeys((self.q, 1)):
             if b % q == 0 and all(is_decode(md, q, b) for md in rows):
-                logger.info_once("Specialized draft captures %d-token steps", b)
+                self.fast_sizes.add(b)
+                logger.info_once(
+                    "GLM-5.3-Flash specialized draft captures %d-token steps",
+                    b,
+                    scope="process",
+                )
                 return Step(q, positions, by_layer)
         logger.info_once("Specialized draft skips a %d-token capture", b)
         return None
