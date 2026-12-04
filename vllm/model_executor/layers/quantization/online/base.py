@@ -56,10 +56,11 @@ from vllm.model_executor.layers.quantization.online.lm_head import (
     OnlineLMHeadMethodBase,
 )
 from vllm.model_executor.layers.quantization.online.loading import (
+    auto_quantizes_on_load,
     block_dims_fit,
     checkpoint_method,
-    has_checkpoint_counterpart,
     keeps_online_methods,
+    quantizes_on_load_spec,
 )
 from vllm.model_executor.layers.quantization.online.lut_b import (
     LutBOnlineMoEMethod,
@@ -508,25 +509,13 @@ class OnlineQuantizationConfig(QuantizationConfig):
         take checkpoint methods that quantize on load (direct reload). Decided
         for the whole model from the config: layerwise reload cannot run
         those loaders."""
-        from vllm.config import get_current_vllm_config_or_none
-        from vllm.model_executor.model_loader.reload.direct import (
-            direct_reload_enabled,
-        )
+        from vllm.config import get_current_vllm_config
 
-        config = get_current_vllm_config_or_none()
-        if (
-            envs.VLLM_RELOAD_MODE != "auto"
-            or keeps_online_methods()
-            or config is None
-            # requantizes a checkpoint (a model's copy of an online config is fine)
-            or not isinstance(config.quant_config, OnlineQuantizationConfig)
-            # vision towers' widths are not checked below
-            or config.model_config.is_multimodal_model
-            or self.args.targets is not None
-            or config.parallel_config.enable_eplb  # its expert reload is layerwise
-            or not direct_reload_enabled()
+        if self.args.targets is not None or not auto_quantizes_on_load(
+            OnlineQuantizationConfig
         ):
             return False
+        config = get_current_vllm_config()
         for spec, table, is_moe in (
             (self.args.linear, _ONLINE_LINEAR_METHODS, False),
             (self.args.moe, _ONLINE_MOE_METHODS, True),
@@ -534,16 +523,17 @@ class OnlineQuantizationConfig(QuantizationConfig):
             if spec is None or spec.weight is None:
                 continue
             default = getattr(table.get(spec.weight), "activation_quant_key", None)
-            if (
-                ("activation" in spec.fields_set and spec.activation != default)
-                or spec.hadamard_size is not None
-                or not has_checkpoint_counterpart(spec.weight, is_moe)
-                or (
-                    spec.weight == kFp8Static128BlockSym
-                    and not block_dims_fit(
-                        config.model_config.hf_text_config,
-                        config.parallel_config.tensor_parallel_size,
-                    )
+            if "activation" not in spec.fields_set:
+                spec = QuantSpec(
+                    weight=spec.weight,
+                    activation=default,
+                    hadamard_size=spec.hadamard_size,
+                )
+            if not quantizes_on_load_spec(spec, is_moe, default) or (
+                spec.weight == kFp8Static128BlockSym
+                and not block_dims_fit(
+                    config.model_config.hf_text_config,
+                    config.parallel_config.tensor_parallel_size,
                 )
             ):
                 return False

@@ -461,6 +461,25 @@ REFIT_CASES = [
         DEEPSEEK_V3,
         engine=dict(quantization="fp8_per_block"),
     ),
+    # fused shards share one NVFP4 global scale; the loader rotates the weight
+    RefitCase(
+        "qwen3",
+        "bf16-online-nvfp4a16",
+        "Qwen/Qwen3-0.6B",
+        engine=dict(quantization="nvfp4_weight_only"),
+    ),
+    RefitCase(
+        "qwen3",
+        "bf16-online-mxfp4-hadamard",
+        "Qwen/Qwen3-0.6B",
+        engine=dict(quantization="mxfp4_hadamard32"),
+    ),
+    RefitCase(
+        "deepseek-v3",
+        "bf16-online-int8",
+        DEEPSEEK_V3,
+        engine=dict(quantization="int8_per_channel_weight_only"),
+    ),
     # two GPUs
     *(
         RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8, parallel)
