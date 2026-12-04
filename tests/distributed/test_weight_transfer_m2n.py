@@ -7,6 +7,7 @@ validation, and the vLLM-owned source contract. The transfer itself needs the
 M2N runtime and multiple GPUs, so it is exercised separately.
 """
 
+import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
@@ -15,7 +16,7 @@ from functools import cached_property, partial
 from math import prod
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 
 import pybase64 as base64
 import pytest
@@ -45,10 +46,8 @@ from vllm.distributed.weight_transfer.m2n_common import (
     M2NParamMeta,
     M2NWireParam,
     agree_destination_placements,
-    agree_m2n_transfer_waves,
     build_m2n_param_routes,
     build_m2n_transfer_routes,
-    build_m2n_transfer_waves,
     candidate_placements,
     check_complete_plan_agreement,
     check_data_plane_agreement,
@@ -56,7 +55,9 @@ from vllm.distributed.weight_transfer.m2n_common import (
     check_runtime_ready_agreement,
     check_source_plan_agreement,
     create_m2n_communicator,
+    decode_route_unique_ids,
     expected_local_shape,
+    m2n_issue_order,
     m2n_param_meta,
     resolve_layout,
     source_plan_digest,
@@ -94,8 +95,8 @@ from vllm.utils.network_utils import get_open_port
 @pytest.mark.parametrize(
     "engine_type,group_attribute",
     [
-        (M2NWeightTransferEngine, "model_update_group"),
-        (M2NTrainerWeightTransferEngine, "group"),
+        (M2NWeightTransferEngine, "_model_update_groups"),
+        (M2NTrainerWeightTransferEngine, "_route_communicators"),
     ],
 )
 def test_shutdown_releases_resources_once(monkeypatch, engine_type, group_attribute):
@@ -103,7 +104,6 @@ def test_shutdown_releases_resources_once(monkeypatch, engine_type, group_attrib
     handle = Mock()
     engine._handle = handle
     group = Mock()
-    setattr(engine, group_attribute, group)
     engine._route_streams = {}
     engine._model_update_groups = {0: group}
     engine._route_communicators = {0: group}
@@ -124,7 +124,7 @@ def test_shutdown_releases_resources_once(monkeypatch, engine_type, group_attrib
     group.abort.assert_called_once_with()
     group.destroy.assert_not_called()
     assert engine._handle is None
-    assert getattr(engine, group_attribute) is None
+    assert getattr(engine, group_attribute) == {}
     assert engine._metadata_group is None
     if engine_type is M2NWeightTransferEngine:
         assert engine._parameter_destinations == []
@@ -135,8 +135,8 @@ def test_shutdown_releases_resources_once(monkeypatch, engine_type, group_attrib
 @pytest.mark.parametrize(
     "engine_type,group_attribute",
     [
-        (M2NWeightTransferEngine, "model_update_group"),
-        (M2NTrainerWeightTransferEngine, "group"),
+        (M2NWeightTransferEngine, "_model_update_groups"),
+        (M2NTrainerWeightTransferEngine, "_route_communicators"),
     ],
 )
 @pytest.mark.parametrize("failure", ["synchronize", "handle"])
@@ -147,7 +147,6 @@ def test_shutdown_attempts_all_cleanup_after_failure(
     handle = Mock()
     group = Mock()
     engine._handle = handle
-    setattr(engine, group_attribute, group)
     engine._route_streams = {}
     engine._model_update_groups = {0: group}
     engine._route_communicators = {0: group}
@@ -167,7 +166,7 @@ def test_shutdown_attempts_all_cleanup_after_failure(
     handle.destroy.assert_called_once_with()
     group.abort.assert_called_once_with()
     assert engine._handle is None
-    assert getattr(engine, group_attribute) is None
+    assert getattr(engine, group_attribute) == {}
     assert engine._metadata_group is None
 
     engine.shutdown()
@@ -357,7 +356,6 @@ class TestSourceRoutes:
         assert len(routes) == 1
         assert routes[0].members == (0, 1, 2)
         assert routes[0].param_indices == ()
-        assert build_m2n_transfer_waves(routes, ()) == ()
 
     @pytest.mark.parametrize("owners", [((0, 1), (1, 2)), ((0, 1), (1, 0)), ((4,),)])
     def test_overlapping_or_out_of_range_owners_are_rejected(self, owners):
@@ -369,11 +367,6 @@ class TestSourceRoutes:
                 dst_mesh_dims=(1, 2),
             )
 
-    @pytest.mark.parametrize("owners", [(), (0, 0), (-1,), (True,)])
-    def test_malformed_wire_owners_are_rejected(self, owners):
-        with pytest.raises(ValueError, match="owners"):
-            M2NWireParam("w", "float32", (4,), (1, 1), None, owners=owners)
-
     def test_group_mesh_must_cover_its_owners(self):
         params = self._params()
         with pytest.raises(ValueError, match="cover its owners"):
@@ -384,48 +377,19 @@ class TestSourceRoutes:
                 dst_mesh_dims=(1, 2),
             )
 
-    def test_workers_agree_one_schedule_for_different_receive_modes(self):
+    def test_issue_order_holds_one_ordered_parameter_per_route(self):
+        # Stage 0 = 0..3 with a late fallback 3; stage 1 = 4..7 with 4 and 6.
         routes = build_m2n_transfer_routes(
-            self._params(), num_trainer_ranks=4, world_size=6, dst_mesh_dims=(1, 2)
-        )
-        store = torch.distributed.HashStore()
-        groups = [StatelessProcessGroup(rank, 6, store) for rank in range(6)]
-        modes = [None] * 4 + [[False, True, False], [True, False, False]]
-        with ThreadPoolExecutor(max_workers=6) as executor:
-            futures = [
-                executor.submit(
-                    agree_m2n_transfer_waves, group, routes, M2NMesh((1, 2), 4), mode
-                )
-                for group, mode in zip(groups, modes)
-            ]
-            schedules = [future.result(timeout=10) for future in futures]
-        assert all(schedule == schedules[0] for schedule in schedules)
-        schedule = schedules[0]
-        assert schedule[0].issue_indices == (0, 1)
-        assert [
-            wave.consume_index for wave in schedule if wave.consume_index is not None
-        ] == [0, 1]
-        assert [index for wave in schedule for index in wave.issue_indices] == [0, 1, 2]
-
-    def test_fallback_order_and_one_pending_buffer_per_route(self):
-        routes = build_m2n_transfer_routes(
-            self._params(((0,), (0,), (1,), (1,))),
+            self._params(((0,),) * 4 + ((1,),) * 4),
             num_trainer_ranks=2,
             world_size=3,
             dst_mesh_dims=(1, 1),
         )
-        waves = build_m2n_transfer_waves(routes, (0, 0, 0, 0))
-        assert waves[0].issue_indices == (0, 2)
-        assert [wave.consume_index for wave in waves] == [0, 1, 2, 3]
-        owners = build_m2n_param_routes(routes, 4)
-        pending = set()
-        for wave in waves:
-            for index in wave.issue_indices:
-                assert owners[index] not in pending
-                pending.add(owners[index])
-            assert wave.consume_index is not None
-            pending.remove(owners[wave.consume_index])
-        assert not pending
+        order = m2n_issue_order(routes, {3, 4, 6}, range(8))
+        # Stage 1 passes its held fallback 4 but waits at 6 until 3 and 4 are
+        # consumed in manifest order.
+        assert order == [0, 4, 1, 5, 2, 3, 6, 7]
+        assert m2n_issue_order(routes, set(), range(2, 6)) == [2, 4, 3, 5]
 
 
 class TestPreflightAgreement:
@@ -464,7 +428,7 @@ class TestPreflightAgreement:
 
         group.all_gather_obj.side_effect = gather
         with pytest.raises(RuntimeError, match="data-plane identity disagrees"):
-            check_data_plane_agreement(group, None, routes=routes)
+            check_data_plane_agreement(group, [None], routes=routes)
 
     def test_mismatched_route_membership_is_rejected_on_all_ranks(self):
         store = torch.distributed.HashStore()
@@ -505,11 +469,12 @@ class TestPreflightAgreement:
     def test_complete_plan_error_is_shared_before_first_reshard(self):
         group = Mock(world_size=2)
         group.all_gather_obj.return_value = [
-            {"phase": "complete_plan", "digest": "same", "error": None},
+            {"phase": "complete_plan", "digest": "same", "error": None, "ordered": []},
             {
                 "phase": "complete_plan",
                 "digest": None,
                 "error": "ValueError: bad destination",
+                "ordered": [],
             },
         ]
 
@@ -577,29 +542,15 @@ class TestWireTypes:
     def test_accepts_a_consistent_plan(self):
         assert [param.name for param in self._init_info().parse_wire_params()] == ["w"]
 
-    def test_route_unique_ids_match_and_require_one_id_per_route(self):
+    def test_route_unique_ids_need_one_distinct_id_per_route(self):
         ids = (bytes(128), bytes([1]) * 128)
         encoded = [base64.b64encode(value).decode() for value in ids]
-        trainer = M2NTrainerInitInfo(
-            rank=0,
-            master_address="127.0.0.1",
-            master_port=1234,
-            num_trainer_ranks=2,
-            world_size=3,
-            nccl_unique_ids_b64=encoded,
-        )
-        worker = self._init_info(nccl_unique_ids_b64=encoded)
-        assert trainer.data_plane_unique_ids(2) == ids
-        assert worker.nccl_unique_id_bytes_by_route(2) == ids
-        with pytest.raises(ValueError, match="expected 1"):
-            trainer.data_plane_unique_ids(1)
-        with pytest.raises(ValueError, match="exactly one UID"):
-            worker.nccl_unique_id_bytes_by_route(1)
-        trainer = replace(
-            trainer, nccl_unique_ids_b64=None, nccl_unique_id_b64=encoded[0]
-        )
-        with pytest.raises(ValueError, match="only for one transfer"):
-            trainer.data_plane_unique_ids(2)
+        assert decode_route_unique_ids(encoded, 2) == ids
+        assert decode_route_unique_ids(None, 2) == (None, None)
+        with pytest.raises(ValueError, match="one per transfer route"):
+            decode_route_unique_ids(encoded, 1)
+        with pytest.raises(ValueError, match="distinct"):
+            decode_route_unique_ids([encoded[0]] * 2, 2)
 
     def test_m2n_communicator_uses_nccl4py_uid_under_unpinned_env(self, monkeypatch):
         nccl = Mock()
@@ -629,7 +580,7 @@ class TestWireTypes:
             unpinned,
         )
 
-        result = create_m2n_communicator(nccl, group, b"shared-id")
+        result = create_m2n_communicator(nccl, group, b"shared-id", range(3))
 
         assert result is communicator
         nccl.UniqueId.from_bytes.assert_called_once_with(b"shared-id")
@@ -726,7 +677,7 @@ class TestWireTypes:
         old_handle = Mock()
         old_group = Mock()
         engine._handle = old_handle
-        engine.model_update_group = old_group
+        engine._model_update_groups = {0: old_group}
 
         with pytest.raises(RuntimeError, match="already initialized"):
             engine.init_transfer_engine(self._init_info(params=[]))
@@ -738,7 +689,7 @@ class TestWireTypes:
         engine.init_transfer_engine(self._init_info())
 
         assert engine._handle is worker_init_env.handle
-        assert engine.model_update_group is worker_init_env.communicator
+        assert engine._model_update_groups == {0: worker_init_env.communicator}
 
     def test_partial_worker_initialization_releases_transport_resources(
         self, worker_init_env
@@ -765,8 +716,6 @@ class TestWireTypes:
         phases = []
 
         def gather(envelope):
-            if isinstance(envelope, list):
-                return [None, envelope, envelope]
             phases.append(envelope["phase"])
             if envelope["phase"] == "destination":
                 return [dict(envelope, masks=None), envelope, envelope]
@@ -820,7 +769,7 @@ class TestWireTypes:
         param = self._param(dtype_name=dtype_name)
 
         with pytest.raises(ValueError, match=r"parameter 'w'.*dtype"):
-            engine._prepare_source_plan((param,), num_trainer_ranks=1)
+            engine._prepare_source_plan((param,))
 
     @pytest.mark.parametrize("placement", [(REPLICATE, 1), REPLICATED])
     def test_fan_in_over_capacity_is_rejected(self, placement):
@@ -832,7 +781,7 @@ class TestWireTypes:
     def test_update_preflights_all_names_before_reshard(self, monkeypatch):
         engine = object.__new__(M2NWeightTransferEngine)
         engine._handle = Mock()
-        engine.model_update_group = object()
+        engine._model_update_groups = {0: object()}
         engine._index = {"valid": 0}
         engine._plan = object()  # later updates reject locally
         engine._metas = [
@@ -869,7 +818,6 @@ class TestWireTypes:
         direct = torch.zeros(1)
         engine = object.__new__(M2NWeightTransferEngine)
         engine._handle = object()
-        engine.model_update_group = object()
         engine.device = torch.device("cpu")
         engine.model = model
         engine._index = {"pair.weight": 0, "direct": 1, "pair.scale": 2}
@@ -899,7 +847,8 @@ class TestWireTypes:
             params, num_trainer_ranks=1, world_size=2, dst_mesh_dims=(1, 1)
         )
         engine._param_routes = (0, 0, 0)
-        engine._transfer_waves = build_m2n_transfer_waves(engine._routes, (0, None, 0))
+        engine._ordered = frozenset({0, 2})
+        engine._staging, engine._staging_bytes = {}, {}
         for destination in engine._parameter_destinations:
             destination.shape = (1,)
         reshard_order = []
@@ -913,8 +862,10 @@ class TestWireTypes:
         monkeypatch.setattr(torch.cuda, "current_stream", lambda: stream)
         monkeypatch.setattr(torch.cuda, "stream", lambda _: nullcontext())
         monkeypatch.setattr(torch.Tensor, "record_stream", lambda self, stream: None)
+        event = Mock()
+        monkeypatch.setattr(torch.cuda, "Event", lambda: event)
         engine._route_streams = {0: stream}
-        engine._model_update_groups = {0: engine.model_update_group}
+        engine._model_update_groups = {0: object()}
 
         engine.receive_weights(
             M2NWeightTransferUpdateInfo(names=["pair.weight", "direct", "pair.scale"])
@@ -925,7 +876,7 @@ class TestWireTypes:
         assert [tensor.item() for _, tensor in model.loaded] == [1, 3]
         assert direct.item() == 2
         assert reshard_order == ["pair.weight", "direct", "pair.scale"]
-        assert stream.synchronize.call_count == 3
+        assert event.synchronize.call_count == 2
 
     def test_trainer_rank_must_be_a_trainer_rank(self):
         """A trainer rank must fall within the trainer portion of the group."""
@@ -1007,29 +958,21 @@ class TestTrainerSourceContract:
         engine._prepare_source_plan(source, num_trainer_ranks=trainers)
         engine._dst_mesh = M2NMesh((1, 1), trainers)
         engine._dst_placements = [REPLICATED] * len(engine._metas)
-        engine.group = Mock(comm=1)
         engine._routes = build_m2n_transfer_routes(
             engine._wire_params,
             num_trainer_ranks=trainers,
             world_size=trainers + 1,
             dst_mesh_dims=(1, 1),
         )
-        engine._param_routes = build_m2n_param_routes(
-            engine._routes, len(engine._metas)
-        )
-        engine._transfer_waves = build_m2n_transfer_waves(
-            engine._routes, [None] * len(engine._metas)
-        )
         joined = [
             index
             for index, route in enumerate(engine._routes)
             if rank in route.source_ranks
         ]
-        engine._route_communicators = {index: engine.group for index in joined}
+        engine._route_communicators = {index: Mock(comm=1) for index in joined}
         engine._route_streams = {index: Mock() for index in joined}
         if not joined:
             engine._handle = None
-            engine.group = None
         return engine
 
     def test_partial_trainer_initialization_releases_transport_resources(
@@ -1078,7 +1021,7 @@ class TestTrainerSourceContract:
         communicator.abort.assert_called_once_with()
         communicator.destroy.assert_not_called()
         handle.destroy.assert_called_once_with()
-        assert engine.group is None
+        assert engine._route_communicators == {}
         assert engine._handle is None
 
     @pytest.mark.parametrize(
@@ -1108,6 +1051,9 @@ class TestTrainerSourceContract:
             sender._send.side_effect = RuntimeError("transfer failed")
         elif failure == "peer":
             engines[1]._send.side_effect = RuntimeError("peer failed after sending")
+            # Workers stay blocked on the failed route.
+            released = threading.Event()
+            sender.client.update_weights.side_effect = lambda _: released.wait(20)
         else:
             sender.client.finish_weight_update.side_effect = (
                 [RuntimeError("finish failed"), None]
@@ -1131,112 +1077,18 @@ class TestTrainerSourceContract:
                 else:
                     with pytest.raises(RuntimeError, match=f"{failure} failed"):
                         future.result(timeout=10)
-        expected_rounds = (
-            0 if failure == "init" else (2 if failure.startswith("finish") else 1)
-        )
-        assert [engine._round_id for engine in engines] == [expected_rounds] * trainers
+        if failure == "peer":
+            released.set()
         assert all(
             bool(engine._routes) == (failure not in ("peer", "transfer"))
             for engine in engines
         )
         if failure == "peer":
-            sender.client.finish_weight_update.assert_called_once_with()
+            sender.client.finish_weight_update.assert_not_called()
         expected_sends = (
             2 if failure.startswith("finish") else int(failure not in ("init", "start"))
         )
         assert all(engine._send.call_count == expected_sends for engine in engines)
-
-    @pytest.mark.parametrize("finish_fails", [False, True])
-    def test_sender_rejects_invalid_round_outcome_acknowledgement(self, finish_fails):
-        source = _StaticSource([self._meta()], [])
-        sender = self._engine(source, trainers=2)
-        sender.is_sender = True
-        sender._metadata_group = Mock()
-        sender._metadata_group.recv_obj.side_effect = [
-            {
-                "phase": "round_dispatch_consumed",
-                "round_id": 0,
-                "rank": 1,
-                "error": None,
-            },
-            {"phase": "round_send", "round_id": 0, "rank": 1, "error": None},
-            {"phase": "wrong"},
-        ]
-        sender._num_trainer_ranks = 2
-        sender._send = Mock()
-        sender.client = Mock()
-        if finish_fails:
-            sender.client.finish_weight_update.side_effect = RuntimeError(
-                "finish failed"
-            )
-
-        match = "finish failed" if finish_fails else "invalid round_outcome_consumed"
-        with pytest.raises(RuntimeError, match=match):
-            sender.send_weights()
-        sender.client.start_weight_update.assert_called_once_with()
-        assert sender._routes == ()
-
-    def test_non_sender_consumes_outcome_then_aborts_after_local_failure(self):
-        source = _StaticSource([self._meta()], [])
-        receiver = self._engine(source, rank=1, trainers=2)
-        receiver._send = Mock(side_effect=ValueError("local send failed"))
-        receiver._metadata_group = Mock()
-        receiver._metadata_group.recv_obj.side_effect = [
-            {
-                "phase": "round_dispatch",
-                "round_id": 0,
-                "ok": True,
-                "error": None,
-                "requires_reinit": False,
-                "retry_update": False,
-            },
-            {
-                "phase": "round_outcome",
-                "round_id": 0,
-                "ok": False,
-                "error": "RuntimeError: first round failed",
-                "requires_reinit": True,
-                "retry_update": False,
-            },
-        ]
-
-        with pytest.raises(ValueError, match="local send failed"):
-            receiver.send_weights()
-        with pytest.raises(RuntimeError, match="not initialized"):
-            receiver.send_weights()
-
-        assert receiver._send.call_count == 1
-        assert receiver._metadata_group.recv_obj.call_count == 2
-        assert receiver._metadata_group.send_obj.call_args_list == [
-            call(
-                {
-                    "phase": "round_dispatch_consumed",
-                    "round_id": 0,
-                    "rank": 1,
-                    "error": None,
-                },
-                0,
-            ),
-            call(
-                {
-                    "phase": "round_send",
-                    "round_id": 0,
-                    "rank": 1,
-                    "error": "ValueError: local send failed",
-                },
-                0,
-            ),
-            call(
-                {
-                    "phase": "round_outcome_consumed",
-                    "round_id": 0,
-                    "rank": 1,
-                    "error": None,
-                },
-                0,
-            ),
-        ]
-        assert receiver._routes == () and receiver._handle is None
 
     @pytest.mark.parametrize(
         ("case", "match"),
@@ -1432,7 +1284,7 @@ def _m2n_trainer_send(
         init_info=M2NTrainerInitInfo(
             master_address=master_address,
             master_port=master_port,
-            nccl_unique_id_b64=nccl_unique_id_b64,
+            nccl_unique_ids_b64=nccl_unique_id_b64 and [nccl_unique_id_b64],
             world_size=world_size,
             num_trainer_ranks=num_trainer_ranks,
             dst_mesh_dims=None if default_mesh else dst_mesh_dims,
@@ -1499,7 +1351,7 @@ def _m2n_worker_receive(
                 schema_version=M2N_WIRE_SCHEMA_VERSION,
                 master_address=master_address,
                 master_port=master_port,
-                nccl_unique_id_b64=nccl_unique_id_b64,
+                nccl_unique_ids_b64=nccl_unique_id_b64 and [nccl_unique_id_b64],
                 rank_offset=num_trainer_ranks,
                 world_size=world_size,
                 dst_mesh_dims=dst_mesh_dims,
@@ -1829,9 +1681,10 @@ class _PlanModel(torch.nn.Module):
     """Fused writes, casts, a column shard, a non-square transpose, two-target
     copies and a value fallback."""
 
-    def __init__(self, workers, rank, device, all_direct=False):
+    def __init__(self, workers, rank, device, all_direct=False, fallbacks=()):
         super().__init__()
         self.workers, self.rank = workers, rank
+        self.fallbacks = {"fallback", *fallbacks}
         self.fused = torch.nn.Parameter(
             torch.zeros(16 // workers, 4, device=device), requires_grad=False
         )
@@ -1872,11 +1725,9 @@ class _PlanModel(torch.nn.Module):
                 self.get_parameter("mirror_b").copy_(tensor.t())
                 loaded.update(("mirror_a", "mirror_b"))
             else:
-                value = (
-                    tensor.t()
-                    if name == "transposed"
-                    else (tensor + 1 if name == "fallback" else tensor)
-                )
+                value = tensor.t() if name == "transposed" else tensor
+                if name in self.fallbacks:
+                    value = value + 1
                 getattr(self, name).copy_(value)
                 loaded.add(name)
         return loaded
@@ -1901,7 +1752,8 @@ class _PlanSource(WeightSource):
                 name,
                 value.dtype,
                 tuple(value.shape),
-                owners=(index % self.trainers,)
+                # Pipeline stages: contiguous halves of the manifest.
+                owners=(index * self.trainers // len(weights),)
                 if self.partitioned
                 else tuple(range(self.trainers)),
                 mesh_shape=(1, 1)
@@ -1911,9 +1763,8 @@ class _PlanSource(WeightSource):
                 if index % 2 and value.ndim == 2
                 else (Shard(0), Replicate()),
             )
-            for index, (name, value) in enumerate(
-                _plan_weights(0, self.device, self.all_direct).items()
-            )
+            for weights in [_plan_weights(0, self.device, self.all_direct)]
+            for index, (name, value) in enumerate(weights.items())
         ]
 
     def iter_local(self):
@@ -1982,7 +1833,9 @@ def _plan_worker(master_port, trainers, workers, rank, all_direct, partitioned):
         model_config=ModelConfig(model="facebook/opt-125m", dtype="float16"),
         parallel_config=ParallelConfig(tensor_parallel_size=workers, rank=rank),
     )
-    model = _PlanModel(workers, rank, device, all_direct)
+    # Workers differ in their fallbacks; worker 1's is stage 0's last parameter.
+    fallbacks = ({"cast"} if rank == 0 else {"transposed"}) if partitioned else ()
+    model = _PlanModel(workers, rank, device, all_direct, fallbacks)
     _record_model(model, _plan_weights(0, device, all_direct).items())
     value = torch.arange(4, device=device, dtype=torch.float32).view(4, 1)
     stream = torch.cuda.Stream()
@@ -2029,7 +1882,7 @@ def _plan_worker(master_port, trainers, workers, rank, all_direct, partitioned):
             engine.start_weight_update()
             engine.update_weights({"names": names})
             engine.finish_weight_update()
-            reference = _PlanModel(workers, rank, device, all_direct)
+            reference = _PlanModel(workers, rank, device, all_direct, fallbacks)
             reference.load_weights(_plan_weights(version, device, all_direct).items())
             for got, expected in zip(model.parameters(), reference.parameters()):
                 assert torch.equal(got, expected)
@@ -2051,7 +1904,9 @@ def _plan_worker(master_port, trainers, workers, rank, all_direct, partitioned):
     )
     if not all_direct:
         assert kinds["column"] == "direct"
-        assert kinds["transposed"] == "staged"
+        assert kinds["transposed"] == (
+            "fallback" if "transposed" in fallbacks else "staged"
+        )
     assert len(set(observed)) == 4
     return observed
 
@@ -2156,7 +2011,7 @@ class _LLMTrainer:
                     # A valid but mismatched UID fails data-plane agreement.
                     init_info = dict(
                         init_info,
-                        nccl_unique_id_b64=base64.b64encode(bytes(128)).decode(),
+                        nccl_unique_ids_b64=[base64.b64encode(bytes(128)).decode()],
                     )
                 super().init_weight_transfer_engine(init_info)
 
