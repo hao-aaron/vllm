@@ -631,6 +631,9 @@ def _config(**overrides) -> SimpleNamespace:
     fields = dict(
         offload_config=offload,
         model_config=SimpleNamespace(quantization=None, enable_sleep_mode=False),
+        parallel_config=SimpleNamespace(
+            enable_fault_tolerance=False, enable_eplb=False
+        ),
         quant_config=None,
         lora_config=None,
         speculative_config=None,
@@ -679,11 +682,22 @@ def test_refused_config_update_leaves_model_untouched(monkeypatch, overrides, ma
     _assert_same(_state(model), before, addresses=True)
 
 
-def test_sleep_mode_records_without_weight_transfer(monkeypatch):
-    # level 2 sleep wakes by `reload_weights` (e.g. `vllm snapshot` restore)
-    config = _config(
-        model_config=SimpleNamespace(quantization=None, enable_sleep_mode=True)
-    )
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        # level 2 sleep wakes by `reload_weights` (e.g. `vllm snapshot` restore)
+        {"model_config": SimpleNamespace(quantization=None, enable_sleep_mode=True)},
+        # EPLB fault-tolerance scale-down reloads from disk
+        {
+            "parallel_config": SimpleNamespace(
+                enable_fault_tolerance=True, enable_eplb=True
+            )
+        },
+    ],
+    ids=["sleep-mode", "fault-tolerance-eplb"],
+)
+def test_records_without_weight_transfer(monkeypatch, overrides):
+    config = _config(**overrides)
     monkeypatch.setattr(direct, "get_current_vllm_config_or_none", lambda: config)
     model = _cold_start(_checkpoint())
     before = _state(model)

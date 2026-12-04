@@ -5,9 +5,10 @@ checkpoint-format weight update reloads directly: the checkpoint-format
 [weight transfer](README.md) backends and `reload_weights` from disk or from a
 weights iterator. Each update must load every weight.
 
-Weight updates need `weight_transfer_config` or sleep mode
-(`enable_sleep_mode`, whose level 2 wakes by `reload_weights`) at startup,
-because cold start records the checkpoint layout direct reload uses only then:
+Weight updates need `weight_transfer_config`, sleep mode (`enable_sleep_mode`,
+whose level 2 wakes by `reload_weights`), or fault tolerance with EPLB (whose
+scale-down reloads from disk) at startup, because cold start records the
+checkpoint layout direct reload uses only then:
 
 ```bash
 vllm serve Qwen/Qwen3-0.6B --weight-transfer-config '{"backend": "ipc"}'
@@ -24,7 +25,7 @@ llm.collective_rpc(
 ```
 
 `reload_weights` also accepts a `weights_iterator` of `(name, tensor)` pairs.
-Without `weight_transfer_config` or sleep mode, or for a configuration listed under
+Without any of these, or for a configuration listed under
 [Refused Configurations](#refused-configurations), an update raises
 `weight update refused: <reason>` before it touches the model. Startup logs a
 warning when a model's updates will be refused; the model still serves.

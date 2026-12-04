@@ -99,20 +99,23 @@ def direct_reload_refusal(config: VllmConfig) -> str | None:
 
 def direct_reload_enabled() -> bool:
     """Whether a model loaded now records its checkpoint layout: with
-    `weight_transfer_config`, or sleep mode (level 2 wakes by `reload_weights`)."""
+    `weight_transfer_config`, sleep mode (level 2 wakes by `reload_weights`), or
+    fault tolerance with EPLB (scale-down reloads from disk)."""
     config = get_current_vllm_config_or_none()
     if config is None:
         return False
-    model_config = config.model_config
-    return config.weight_transfer_config is not None or (
-        model_config is not None and model_config.enable_sleep_mode
+    model, parallel = config.model_config, config.parallel_config
+    return (
+        config.weight_transfer_config is not None
+        or (model is not None and model.enable_sleep_mode)
+        or (parallel.enable_fault_tolerance and parallel.enable_eplb)
     )
 
 
 _NOT_RECORDED = (
     "weight updates need weight_transfer_config (e.g. --weight-transfer-config "
-    '\'{"backend": "ipc"}\') or sleep mode at startup, which records the '
-    "checkpoint layout direct reload uses"
+    '\'{"backend": "ipc"}\'), sleep mode or fault tolerance with EPLB at '
+    "startup, which records the checkpoint layout direct reload uses"
 )
 
 
