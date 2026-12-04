@@ -494,6 +494,28 @@ def test_auto_reload_quantizes_on_load(default_vllm_config, monkeypatch, case):
     assert isinstance(method, OnlineLinearBase) == (case not in _FITS)
 
 
+@pytest.mark.skipif(not current_platform.is_cuda(), reason="NVFP4 quantizes on CUDA")
+@override_parallel_groups(SingleRankGroup())
+def test_nvfp4_on_load_shards_share_global_scale(default_vllm_config, monkeypatch):
+    """Weight-only NVFP4 quantizes a fused layer's shards on load with one
+    global scale, as the online method does; ModelOpt would only take the max."""
+    monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
+    default_vllm_config.model_config = SimpleNamespace(
+        dtype=torch.bfloat16, quantization="online", quantization_config=None
+    )
+    config = OnlineQuantizationConfig(_ONLINE_SHORTHANDS["nvfp4_weight_only"])
+    default_vllm_config.quant_config = config
+    with torch.device("cuda"):
+        layer = MergedColumnParallelLinear(256, [128, 128], quant_config=config)
+    gate = torch.randn(128, 256, dtype=torch.bfloat16)
+    up = 4 * torch.randn(128, 256, dtype=torch.bfloat16)
+    layer.weight.weight_loader(layer.weight, gate, 0)
+    layer.weight.weight_loader(layer.weight, up, 1)
+    amax = torch.cat([gate, up]).abs().max().float().cuda()
+    expected = (amax / (6.0 * 448.0)).expand(2)
+    torch.testing.assert_close(layer.weight_scale_2, expected)
+
+
 @pytest.mark.skipif(not current_platform.is_cuda(), reason="Humming requires CUDA.")
 @pytest.mark.parametrize(
     "scheme", ["fp8_per_block", "fp8_per_channel", "mxfp8", "mxfp4"]

@@ -302,6 +302,8 @@ _ONLINE_SHORTHANDS: dict[str, QuantizationConfigArgs] = {
         linear=QuantSpec(weight=kMxfp4Static, hadamard_size=32),
     ),
     # INT8 weight-only on MoE; linear stays unquantized (no `linear` field).
+    # TODO: this is broken since at least #41566, as Int8OnlineMoEMethod
+    # defaults to activation_quant_key=kInt8DynamicTokenSym.
     "int8_per_channel_weight_only": QuantizationConfigArgs(
         moe=QuantSpec(weight=kInt8StaticChannelSym),
     ),

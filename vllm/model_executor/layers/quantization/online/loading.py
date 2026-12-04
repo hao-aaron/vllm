@@ -121,7 +121,9 @@ def _nvfp4_linear_on_load(layer: torch.nn.Module, method: Any) -> None:
         weight = loaded_weight.to(param.device, layer.params_dtype, copy=True)
         shard_id = args[0] if args else kwargs.get("loaded_shard_id")
         if shard_id is None or num_shards == 1:
-            return load(param, _quantize_nvfp4(weight, weight_amax(weight)), *args, **kwargs)
+            return load(
+                param, _quantize_nvfp4(weight, weight_amax(weight)), *args, **kwargs
+            )
         copied = torch.Event()
         copied.record()
         pending[shard_id] = (weight, copied, args, kwargs)
@@ -435,7 +437,9 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
         quantize = _quantize_int8_per_channel
     elif weight == qu.kNvfp4Static and not is_moe:  # weight-only
         nvfp4_spec = QuantSpec(weight=weight, activation=None)
-        method = modelopt.ModelOptLinearMethod(nvfp4_spec, modelopt.CkptCtx(group_size=16))
+        method = modelopt.ModelOptLinearMethod(
+            nvfp4_spec, modelopt.CkptCtx(group_size=16)
+        )
     elif weight == qu.kNvfp4Static:
         config = modelopt.ModelOptNvFp4Config(is_checkpoint_nvfp4_serialized=True)
         config.moe_activation_override = spec.activation
