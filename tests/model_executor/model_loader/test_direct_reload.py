@@ -414,17 +414,32 @@ class TestRefusals:
         with pytest.raises(RuntimeError, match="online quantization"):
             _cold_start(_checkpoint())
 
-    def test_online_shared_experts_refused(self, monkeypatch):
-        # post-load processing deletes the staging parameters a reload loads
+    @pytest.mark.parametrize("staged", [True, False])
+    def test_online_shared_experts(self, monkeypatch, staged):
+        # post-load processing deletes staged shared experts; shared experts
+        # quantized on arrival reload directly, but not through a load plan
+        from vllm.model_executor.model_loader.reload.plan import check_plannable
+
         init = _ToyModel.__init__
+        loader = SimpleNamespace(
+            stages_shared_experts=staged,
+            quantizes_on_arrival=not staged,
+            finalize=lambda layer: None,
+        )
 
         def with_online_shared_experts(self):
             init(self)
-            self.proj.shared_expert_online_loader = object()
+            self.proj.shared_expert_online_loader = loader
 
         monkeypatch.setattr(_ToyModel, "__init__", with_online_shared_experts)
-        with pytest.raises(RuntimeError, match="online quantization"):
-            _cold_start(_checkpoint())
+        if staged:
+            with pytest.raises(RuntimeError, match="staged fused shared experts"):
+                _cold_start(_checkpoint())
+            return
+        model = _cold_start(_checkpoint())
+        assert reloads_directly(model)
+        with pytest.raises(RuntimeError, match="load plan: online quantization"):
+            check_plannable(model)
 
     def test_load_bypassing_online_quantization_refused(self, monkeypatch):
         # a model writing the weight without its loader leaves it unquantized
@@ -827,12 +842,15 @@ def test_auto_refused_model_reloads_layerwise(monkeypatch):
     # with a layer quantized on load it can reload neither way: it starts,
     # and its first update fails
     mixed = _ToyModel()
-    mixed.proj.shared_expert_online_loader = object()  # refused in direct mode
+    # refused in direct mode
+    mixed.proj.shared_expert_online_loader = SimpleNamespace(stages_shared_experts=True)
     record_checkpoint_layout(mixed)
     with pytest.raises(RuntimeError, match="VLLM_RELOAD_MODE=layerwise"):
         start_reload(mixed)
     target = _ToyModel()
-    target.proj.shared_expert_online_loader = object()
+    target.proj.shared_expert_online_loader = SimpleNamespace(
+        stages_shared_experts=True
+    )
     target.online.quantizes_on_load = False
     record_checkpoint_layout(target)
     calls = []

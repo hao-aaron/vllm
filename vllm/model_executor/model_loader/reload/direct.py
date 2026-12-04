@@ -228,12 +228,13 @@ def _module_refusal(model: torch.nn.Module) -> str | None:
             inner := getattr(method, "quant_method", None), QuantizeMethodBase
         ):
             method = inner
-        # also without an online config (experts_int8); fused shared experts
-        # quantize staging parameters that post-load processing deletes
-        if isinstance(method, (OnlineLinearBase, OnlineMoEMethodBase)) or (
-            getattr(module, "shared_expert_online_loader", None) is not None
-        ):
+        # also without an online config (experts_int8)
+        if isinstance(method, (OnlineLinearBase, OnlineMoEMethodBase)):
             return f"online quantization ({name}: {type(method).__name__})"
+        # post-load processing deletes the staging parameters a reload loads
+        shared = getattr(module, "shared_expert_online_loader", None)
+        if getattr(shared, "stages_shared_experts", False):
+            return f"online quantization of staged fused shared experts ({name})"
         if isinstance(method, (HummingLinearMethod, HummingMoEMethod)):
             # its post-load processing runs once per quant method (a guard on
             # the method, not the module): a reload would keep checkpoint bytes

@@ -234,7 +234,10 @@ def check_plannable(model: torch.nn.Module) -> None:
         parallel = getattr(moe_config, "moe_parallel_config", None)
         if getattr(parallel, "enable_eplb", False):
             raise RuntimeError(f"load plan: EPLB is not supported ({name})")
-        if getattr(module, "quantizes_on_load", False):
+        shared = getattr(module, "shared_expert_online_loader", None)
+        if getattr(module, "quantizes_on_load", False) or getattr(
+            shared, "quantizes_on_arrival", False
+        ):
             raise RuntimeError(f"load plan: online quantization ({name})")
 
 
