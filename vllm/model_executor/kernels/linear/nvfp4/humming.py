@@ -96,11 +96,7 @@ class HummingNvFp4LinearKernel(NvFp4LinearKernel):
             allow_input_schema_fallback=self.allow_input_schema_fallback,
         )
         self.compute_config = get_humming_linear_compute_config()
-        if getattr(self, "locks", None) is None:
-            # kept when a direct reload reruns this: CUDA graphs read it
-            self.locks = create_humming_locks(layer.weight.device)
-        else:
-            self.locks.zero_()  # level-2 sleep does not keep its contents
+        self.locks = create_humming_locks(layer.weight.device)
 
     def apply_weights(
         self,
