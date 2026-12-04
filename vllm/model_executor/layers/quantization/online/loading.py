@@ -356,9 +356,6 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
     import vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe.compressed_tensors_moe_w8a8_mxfp8 as ct_mxfp8  # noqa: E501
     from vllm.config.quantization import QuantSpec
     from vllm.model_executor.layers.fused_moe import RoutedExperts
-    from vllm.model_executor.layers.fused_moe.oracle.mxfp4 import (
-        select_mxfp4_moe_backend,
-    )
     from vllm.model_executor.layers.linear import LinearBase
     from vllm.model_executor.layers.quantization import fp8, modelopt, mxfp4
     from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors import (  # noqa: E501
@@ -425,10 +422,6 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
         quantize = mxfp8_utils.mxfp8_e4m3_quantize
     elif weight == qu.kMxfp4Static and is_moe:
         method = mxfp4.Mxfp4MoEMethod(moe, spec.activation)
-        # the online method's backend, which computes its activation format
-        method.mxfp4_backend, method.experts_cls = select_mxfp4_moe_backend(
-            config=moe, activation_key=spec.activation
-        )
         quantize = mxfp4_utils.mxfp4_quantize
     elif weight == qu.kMxfp4Static:
         scheme = QuarkOCP_MX(weight, spec.activation)

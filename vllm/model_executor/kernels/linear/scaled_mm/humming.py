@@ -92,6 +92,8 @@ class HummingFP8ScaledMMLinearKernel(FP8ScaledMMLinearKernel):
         if getattr(self, "locks", None) is None:
             # kept when a direct reload reruns this: CUDA graphs read it
             self.locks = create_humming_locks(layer.weight.device)
+        else:
+            self.locks.zero_()  # level-2 sleep does not keep its contents
 
     def apply_weights(
         self,
