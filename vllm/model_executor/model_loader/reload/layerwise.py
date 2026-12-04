@@ -201,7 +201,7 @@ def make_online_process_loader(layer: torch.nn.Module, param_name: str) -> Calla
         )
 
         # Do not online process attention layers, must wait until finalize
-        # Deferred layers (e.g. a fault-tolerance expert reload) process at finalize.
+        # Deferred layers process at finalize.
         if info.defer_processing or is_deferred_attention_layer(layer):
             return ret
 

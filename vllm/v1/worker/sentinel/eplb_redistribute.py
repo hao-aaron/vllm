@@ -11,13 +11,11 @@ recovery.
 
 from __future__ import annotations
 
-from collections.abc import Generator
 from itertools import zip_longest
 from typing import TYPE_CHECKING
 
 import torch
 
-from vllm.config import VllmConfig
 from vllm.logger import init_logger
 
 if TYPE_CHECKING:
@@ -142,94 +140,20 @@ def redistribute_expert_placement(
     return reassignments
 
 
-def reload_experts_from_disk(
-    model: torch.nn.Module,
-    vllm_config: VllmConfig,
-    reload_set: set[tuple[int, int]],
-) -> None:
-    """Reload complete MoE layers affected by expert reassignment from disk.
-
-    Args:
-        model: The model whose FusedMoE layers receive the reloaded weights.
-        vllm_config: Engine config, used for the model loader and model config.
-        reload_set: {(moe_layer_idx, logical_expert_id), ...} from
-            redistribute_expert_placement.
-
-    """
-    if not reload_set:
-        return
-
-    from vllm.model_executor.model_loader import get_model_loader
-    from vllm.model_executor.model_loader.reload import (
-        finalize_layerwise_reload,
-        initialize_layerwise_reload,
-    )
-
-    moe_layers = list(model.moe_layers)
-    prefix_renames = getattr(
-        getattr(model, "hf_to_vllm_mapper", None), "orig_to_new_prefix", {}
-    )
-
-    def ckpt_prefix(layer_idx: int) -> str:
-        prefix = moe_layers[layer_idx].layer_name + "."
-        for orig, new in prefix_renames.items():
-            if new and prefix.startswith(new):
-                return orig + prefix[len(new) :]
-        return prefix
-
-    # Runtime-format expert reload: processing can merge scales or repack weights.
-    # Reload every expert in an affected layer so finalization never consumes
-    # uninitialized checkpoint storage for unchanged local experts.
-    layer_indices = sorted({i for i, _ in reload_set})
-    prefixes = tuple(ckpt_prefix(i) for i in layer_indices)
-    layers = [
-        getattr(moe_layers[i], "routed_experts", moe_layers[i]) for i in layer_indices
-    ]
-    loader = get_model_loader(vllm_config.load_config)
-    all_weights = loader.get_all_weights(vllm_config.model_config, model)
-    matched: set[int] = set()
-    rename_checkpoint_weight = getattr(
-        model, "_rename_weight_for_modelopt_checkpoint", lambda name: name
-    )
-
-    def filtered_iter() -> Generator[tuple[str, torch.Tensor], None, None]:
-        for name, tensor in all_weights:
-            # Honor model-specific checkpoint renaming before filtering, while
-            # passing the original name to load_weights for its normal conversion.
-            renamed = rename_checkpoint_weight(name)
-            for layer_idx, prefix in zip(layer_indices, prefixes):
-                runtime_prefix = moe_layers[layer_idx].layer_name + "."
-                if name.startswith(prefix) or renamed.startswith(runtime_prefix):
-                    matched.add(layer_idx)
-                    yield name, tensor
-                    break
-
-    # Expert loaders write the recovered placement, which the caller committed.
-    for layer in layers:
-        if getattr(layer, "quant_config", None) is not None and (
-            layer.quant_config.get_name() == "gpt_oss_mxfp4"
-        ):
+def reload_experts_from_disk(model_runner: GPUModelRunner) -> None:
+    """Reload the model from disk; expert loaders write each expert into the
+    slots of the committed EPLB placement."""
+    for layer in model_runner.get_model().moe_layers:
+        quant_config = getattr(
+            getattr(layer, "routed_experts", layer), "quant_config", None
+        )
+        if quant_config is not None and quant_config.get_name() == "gpt_oss_mxfp4":
+            # its loader writes all experts at once, in the initial placement
             raise NotImplementedError(
                 "Scale-down reload of fused GPT-OSS MXFP4 weights"
             )
-        initialize_layerwise_reload(layer, defer_processing=True)
-
-    logger.info("[FT] Reloading %d (layer, expert) pair(s) from disk.", len(reload_set))
-
-    loaded = model.load_weights(filtered_iter())
-
-    unmatched = set(layer_indices) - matched
-    if unmatched:
-        raise RuntimeError(
-            f"[FT] MoE layers {sorted(unmatched)} had no matching checkpoint weights."
-        )
-    for layer in layers:
-        finalize_layerwise_reload(layer, vllm_config.model_config)
-
-    logger.info(
-        "[FT] Expert weight reload complete: loaded=%d tensors.",
-        len(loaded) if loaded else 0,
-    )
+    logger.info("[FT] Reloading all weights from the checkpoint on disk.")
+    model_runner.reload_weights()
 
 
 def reset_eplb_async_state(model_runner: GPUModelRunner) -> None:

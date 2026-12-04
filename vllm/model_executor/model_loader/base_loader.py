@@ -119,8 +119,7 @@ class BaseModelLoader(ABC):
         model_config: ModelConfig,
         model: nn.Module,
     ) -> Generator[tuple[str, torch.Tensor], None, None]:
-        """Iterate over all weights by checkpoint name, for filtered
-        partial reloads (e.g. FT expert reload after scale_down)."""
+        """Iterate over all weights by checkpoint name (used by reloads)."""
         raise NotImplementedError(
             f"load_format={self.load_config.load_format!r} does not support "
             "iterating weights by checkpoint name"
