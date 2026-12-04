@@ -520,6 +520,7 @@ class GptOssModel(nn.Module, EagleModelMixin):
             self.norm = PPMissingLayer()
         # The checkpoint expert methods direct reload uses do not fit gpt-oss
         # yet (e.g. MXFP4 serves wrong outputs).
+        # Redundant once `reloads_online_quant_layerwise` keeps gpt-oss online.
         if any(
             isinstance(m, GptOssRoutedExperts)
             and getattr(m, "quantizes_on_load", False)
