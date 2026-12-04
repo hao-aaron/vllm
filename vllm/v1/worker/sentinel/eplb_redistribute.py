@@ -140,10 +140,15 @@ def redistribute_expert_placement(
     return reassignments
 
 
-def reload_experts_from_disk(model_runner: GPUModelRunner) -> None:
-    """Reload the model from disk; expert loaders write each expert into the
-    slots of the committed EPLB placement."""
-    for layer in model_runner.get_model().moe_layers:
+def check_expert_reload(model: torch.nn.Module) -> None:
+    """Raise for models that refuse the scale-down reload; run before
+    committing the placement."""
+    from vllm.model_executor.model_loader.reload.types import WeightReloadValidator
+
+    for module in model.modules():
+        if isinstance(module, WeightReloadValidator):
+            module.validate_weight_reload()
+    for layer in model.moe_layers:
         quant_config = getattr(
             getattr(layer, "routed_experts", layer), "quant_config", None
         )
@@ -152,6 +157,11 @@ def reload_experts_from_disk(model_runner: GPUModelRunner) -> None:
             raise NotImplementedError(
                 "Scale-down reload of fused GPT-OSS MXFP4 weights"
             )
+
+
+def reload_experts_from_disk(model_runner: GPUModelRunner) -> None:
+    """Reload the model from disk; expert loaders write each expert into the
+    slots of the committed EPLB placement."""
     logger.info("[FT] Reloading all weights from the checkpoint on disk.")
     model_runner.reload_weights()
 

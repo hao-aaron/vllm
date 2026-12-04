@@ -67,12 +67,13 @@ def _lose_and_recover(worker) -> tuple[int, bool]:
     from vllm.distributed.parallel_state import get_ep_group
     from vllm.model_executor.model_loader.reload.direct import reloads_directly
     from vllm.v1.worker.sentinel.eplb_redistribute import (
+        check_expert_reload,
         redistribute_expert_placement,
         reload_experts_from_disk,
     )
 
     (state,) = worker.model_runner.eplb_state.model_states.values()
-    p2l = state.physical_to_logical_map
+    p2l = state.physical_to_logical_map.clone()
     for row in p2l:
         counts = Counter(row.tolist())
         lost = [s for s, e in enumerate(row.tolist()) if counts[e] == 1][:2]
@@ -82,6 +83,7 @@ def _lose_and_recover(worker) -> tuple[int, bool]:
         state.logical_replica_count.shape[1],
         p2l.shape[1] // get_ep_group().world_size,
     )
+    check_expert_reload(worker.model_runner.get_model())
     state._commit_eplb_maps(p2l.cpu())
     with set_current_vllm_config(worker.vllm_config):  # as the sentinel runs it
         reload_experts_from_disk(worker.model_runner)

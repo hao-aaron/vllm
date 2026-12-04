@@ -30,6 +30,7 @@ from vllm.utils.network_utils import get_ip
 from vllm.v1.fault_tolerance.utils import FaultToleranceRequest
 from vllm.v1.serial_utils import run_method
 from vllm.v1.worker.sentinel.eplb_redistribute import (
+    check_expert_reload,
     compute_dead_ep_ranks,
     mark_dead_expert_slots_inplace,
     redistribute_expert_placement,
@@ -257,7 +258,8 @@ class WorkerSentinel:
         model_runner = self.worker.model_runner
         eplb_model_state = self._eplb_model_state()
 
-        p2l = eplb_model_state.physical_to_logical_map
+        # a copy, committed only once the reload it needs is known to work
+        p2l = eplb_model_state.physical_to_logical_map.clone()
         num_logical = eplb_model_state.logical_replica_count.shape[1]
         ep_world_size = get_ep_group().world_size
         num_local_experts = p2l.shape[1] // ep_world_size
@@ -266,10 +268,10 @@ class WorkerSentinel:
         reassignments = redistribute_expert_placement(
             p2l, num_logical, num_local_experts
         )
-        # p2l was updated in place; the commit derives l2p/lrc from it.
+        if reassignments:
+            check_expert_reload(model_runner.get_model())
+        # the commit derives l2p/lrc from p2l
         eplb_model_state._commit_eplb_maps(p2l.cpu())
-        # Preserve physical expert IDs: slot ownership is unchanged by EPLB;
-        # only the logical expert stored in each surviving slot changes.
 
         if reassignments:
             # not Worker.reload_weights: its async-EPLB drain needs every EP rank
