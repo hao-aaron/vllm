@@ -105,8 +105,7 @@ when their layer is built elsewhere. Loading fails if a local substituted
 expert has no constant.
 
 Direct `load_weights` updates may change individual constants. Layerwise
-reloads (`reload_weights` in checkpoint format) are rejected, and the model
-keeps its previous weights.
+reloads are not supported.
 
 ## Supported configurations
 
@@ -118,4 +117,4 @@ keeps its previous weights.
 
 Expert and data parallelism, EPLB, MoE LoRA, fused shared experts, quantized
 experts, and routed input/output transforms are rejected at initialization.
-Deferred MoE finalize and layerwise weight reloads are rejected when used.
+Deferred MoE finalize is rejected when used.

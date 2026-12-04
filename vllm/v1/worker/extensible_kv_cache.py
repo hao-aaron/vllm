@@ -20,7 +20,6 @@ from vllm.distributed.kv_transfer import (
     has_kv_transfer_group,
 )
 from vllm.logger import init_logger
-from vllm.model_executor.model_loader.reload.layerwise import max_layer_reload_bytes
 from vllm.multimodal.gpu_ipc_memory import reserve_mm_ipc_gpu_memory
 from vllm.platforms import current_platform
 from vllm.utils.extensible_tensor import ExtensibleTensor
@@ -705,10 +704,21 @@ def measure_kv_cache_blocks(
     return num_blocks
 
 
-# A layerwise weight update holds a layer's checkpoint-format copy while weight
-# processing (format conversion, padding, shuffles) allocates around as much
-# again, or twice that, before the result is copied into place.
+# Rerunning a layer's weight processing (format conversion, padding, shuffles)
+# on a weight update allocates up to a few copies of the layer.
 WEIGHT_UPDATE_PEAK_LAYER_FACTOR = 3
+
+
+def _max_layer_bytes(model: torch.nn.Module) -> int:
+    """Device bytes of the largest module's own parameters; host-resident
+    ones (CPU-offloaded tables) need no device memory to update."""
+    return max(
+        (
+            sum(p.nbytes for p in m.parameters(recurse=False) if not p.is_cpu)
+            for m in model.modules()
+        ),
+        default=0,
+    )
 
 
 @contextmanager
@@ -719,7 +729,7 @@ def kv_cache_lent_for_weight_update(
     reclaimable: bool,
     fail_if_short: bool,
 ) -> Generator[None]:
-    """Make room for a layerwise weight update of model within the context.
+    """Make room for a weight update of model within the context.
 
     Only an extensible KV cache (kv_cache, None for a standard one) leaves
     the free memory short, since it keeps free just the transients warmup
@@ -763,7 +773,7 @@ def _release_for_weight_update(
     if not kv_cache.buffer.physical_bytes:
         # Released by sleep or release_kv_cache_memory(), which also restores it.
         return False
-    layer_bytes = max_layer_reload_bytes(model)
+    layer_bytes = _max_layer_bytes(model)
     needed = WEIGHT_UPDATE_PEAK_LAYER_FACTOR * layer_bytes
     free = (
         current_platform.free_device_memory()
@@ -784,7 +794,7 @@ def _release_for_weight_update(
         kv_cache.release_physical()
         return True
     message = (
-        f"Updating weights layer by layer needs about {format_gib(needed)} GiB "
+        f"A weight update needs about {format_gib(needed)} GiB "
         f"of free device memory, at least {format_gib(layer_bytes)} GiB for the "
         f"largest layer alone, but only {format_gib(free)} GiB is free beside "
         "the extensible KV cache. Pause generation with the cache cleared "
