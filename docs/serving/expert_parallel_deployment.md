@@ -471,9 +471,10 @@ except Exception as e:
 
 ## Fault tolerance and scale-down recovery
 
-Scale-down reloads every surviving physical replica using the recovered EPLB
-placement. The fused GPT-OSS MXFP4 checkpoint loader is not supported for this
-reload path; recovery rejects it rather than loading weights into the wrong slots.
+Scale-down reloads the whole model from the original checkpoint, writing each
+expert into the slots of the recovered EPLB placement; weights updated since
+startup are lost. The fused GPT-OSS MXFP4 checkpoint loader is not supported for
+this reload path; recovery rejects it rather than loading weights into the wrong slots.
 
 Fault tolerance lets vLLM recover from certain distributed engine failures without
 restarting the entire deployment. An external orchestrator detects failures and
@@ -489,7 +490,7 @@ Retry can recover from a fault when all workers remain alive.
 For scale-down recovery, also enable `--enable-eplb` and configure enough
 redundant expert slots with `--eplb-config.num_redundant_experts` to fit all
 logical experts on the surviving ranks. The original checkpoint must remain
-accessible to survivors so they can reload expert weights.
+accessible to survivors so they can reload their weights.
 The orchestrator selects the recovery mode when it sends the recovery request.
 
 The `FaultToleranceConfig.request_failure_policy` setting controls how faults

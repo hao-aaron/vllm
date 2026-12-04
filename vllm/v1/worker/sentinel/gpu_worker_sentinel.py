@@ -272,11 +272,8 @@ class WorkerSentinel:
         # only the logical expert stored in each surviving slot changes.
 
         if reassignments:
-            reload_experts_from_disk(
-                model_runner.model,
-                self.worker.vllm_config,
-                reassignments,
-            )
+            # not Worker.reload_weights: its async-EPLB drain needs every EP rank
+            reload_experts_from_disk(model_runner)
 
         logger.info(
             "[FT] Expert redistribution: num_logical=%d, "
