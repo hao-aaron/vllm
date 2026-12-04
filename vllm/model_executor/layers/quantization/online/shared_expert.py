@@ -54,10 +54,6 @@ class OnlineSharedExpertLoader:
         num_logical_experts: int,
         num_fused_shared_experts: int,
     ):
-        from vllm.model_executor.layers.quantization.online.moe_base import (
-            OnlineMoEMethodBase,
-        )
-
         self.shared_expert_prefix = shared_expert_prefix
         self.num_logical_experts = num_logical_experts
         self.num_fused_shared_experts = num_fused_shared_experts
@@ -96,6 +92,10 @@ class OnlineSharedExpertLoader:
             # Quantized shared experts are staged, as their weight and scale
             # are needed together to be dequantized.
             self.stages_shared_experts = self.stored_key is not None
+            from vllm.model_executor.layers.quantization.online.moe_base import (
+                OnlineMoEMethodBase,
+            )
+
             if self.stages_shared_experts and isinstance(
                 quant_method, OnlineMoEMethodBase
             ):
@@ -105,12 +105,10 @@ class OnlineSharedExpertLoader:
                     "with routed experts quantized online from high "
                     "precision. Disable FSE or open an issue."
                 )
-        # `load` quantizes full-precision shared experts into the slots of
-        # pre-quantized routed experts (a load plan would skip it).
+        # `load` quantizes full-precision shared experts as they arrive (a load
+        # plan would skip it).
         self.quantizes_on_arrival = (
-            self.quantizer is not None
-            and not self.stages_shared_experts
-            and not isinstance(quant_method, OnlineMoEMethodBase)
+            self.quantizer is not None and not self.stages_shared_experts
         )
         self.staging_parameters: dict[str, torch.nn.Parameter] = {}
 
