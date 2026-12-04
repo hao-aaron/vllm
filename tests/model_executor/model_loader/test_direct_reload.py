@@ -842,15 +842,13 @@ def test_auto_refused_model_reloads_layerwise(monkeypatch):
     # with a layer quantized on load it can reload neither way: it starts,
     # and its first update fails
     mixed = _ToyModel()
-    # refused in direct mode
-    mixed.proj.shared_expert_online_loader = SimpleNamespace(stages_shared_experts=True)
+    staged = SimpleNamespace(stages_shared_experts=True)  # refused in direct mode
+    mixed.proj.shared_expert_online_loader = staged
     record_checkpoint_layout(mixed)
     with pytest.raises(RuntimeError, match="VLLM_RELOAD_MODE=layerwise"):
         start_reload(mixed)
     target = _ToyModel()
-    target.proj.shared_expert_online_loader = SimpleNamespace(
-        stages_shared_experts=True
-    )
+    target.proj.shared_expert_online_loader = staged
     target.online.quantizes_on_load = False
     record_checkpoint_layout(target)
     calls = []
