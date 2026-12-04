@@ -93,6 +93,7 @@ class DefaultModelLoader(BaseModelLoader):
     def __init__(self, load_config: LoadConfig):
         super().__init__(load_config)
         self.local_expert_ids: set[int] | None = None
+        self.ep_filter_enabled = False
         # Set in load_weights when --mm-encoder-only; used to drop LM-only shards.
         self._encoder_only_lm_prefixes: tuple[str, ...] | None = None
         self._encoder_only_weights_mapper: WeightsMapper | None = None
@@ -356,6 +357,7 @@ class DefaultModelLoader(BaseModelLoader):
                     hf_weights_files,
                     self.load_config.use_tqdm_on_load,
                     local_expert_ids=self.local_expert_ids,
+                    ep_filter_enabled=self.ep_filter_enabled,
                     load_engram_on_cpu=bool(
                         engram_config and engram_config.cpu_offload
                     ),
@@ -503,6 +505,10 @@ class DefaultModelLoader(BaseModelLoader):
         ep_size = dp_size * pcp_size * tp_size
         ep_rank = dp_rank * pcp_size * tp_size + pcp_rank * tp_size + tp_rank
 
+        # From the config alone, so that every rank agrees on it: the layout
+        # check below can differ across pipeline stages.
+        self.ep_filter_enabled = ep_size > 1 and not parallel_config.enable_elastic_ep
+
         if parallel_config.enable_eplb:
             # Redundant slots replicate experts from other ranks' shards, so
             # filter by the initial EPLB placement instead of the EP shard.
@@ -603,7 +609,9 @@ class DefaultModelLoader(BaseModelLoader):
                     )
                 # ignore online quantization scales
                 quant_method = getattr(module, "quant_method", None)
-                has_online_quant = getattr(quant_method, "uses_meta_device", False)
+                has_online_quant = getattr(
+                    quant_method, "uses_meta_device", False
+                ) or getattr(module, "quantizes_on_load", False)
                 has_postprocess_quant = getattr(
                     quant_method, "process_weights_after_loading", None
                 )

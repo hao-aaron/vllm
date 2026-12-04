@@ -460,7 +460,12 @@ _FITS = {
 
 
 @pytest.mark.parametrize(
+<<<<<<< HEAD
     "case", [*_FITS, "no-updates", "moe-override", "width-misfit", "layer-misfit"]
+=======
+    "case",
+    ["fits", "no-updates", "moe-only", "width-misfit", "gdn-misfit", "layer-misfit"],
+>>>>>>> 7e1c9f333489f2dc756c0659b48262f3d4b2e333
 )
 @override_parallel_groups(SingleRankGroup())
 def test_auto_reload_quantizes_on_load(default_vllm_config, monkeypatch, case):
@@ -468,13 +473,19 @@ def test_auto_reload_quantizes_on_load(default_vllm_config, monkeypatch, case):
     checkpoint methods (direct reload) only if the config lets every layer of
     the model do so; a layer the config check misses stays online."""
     monkeypatch.setenv("VLLM_RELOAD_MODE", "auto")
-    # whole 128 blocks per shard, also per entry of a per-layer list
-    intermediate = [1024, 1000] if case == "width-misfit" else 1024
+    # whole 128 blocks per shard for every *intermediate_size, also per entry
+    # of a per-layer list
+    shared = [1024, 1000] if case == "width-misfit" else 1024
     default_vllm_config.model_config = SimpleNamespace(
         dtype=torch.bfloat16,
         quantization="online",
         quantization_config=None,
-        hf_text_config=SimpleNamespace(intermediate_size=intermediate),
+        hf_text_config=SimpleNamespace(
+            intermediate_size=1024,
+            shared_expert_intermediate_size=shared,
+            # GDN's merged b/a projection is this wide
+            linear_num_value_heads=32 if case == "gdn-misfit" else None,
+        ),
         is_multimodal_model=False,
     )
     if case != "no-updates":
@@ -1545,6 +1556,7 @@ def test_online_requantized_moe_reload(
         w13_num_shards=2,
         has_bias=False,
         is_act_and_mul=True,
+        activation=MoEActivation.SILU,
         tp_size=1,
         use_mxfp4_w4a4_dsv4=False,
     )
@@ -2361,7 +2373,13 @@ def test_nvfp4_one_sided_rejects_unsupported_input_dtype(input_dtype: torch.dtyp
             {"moe": {"weight": "mxfp4", "activation": None}},
             Mxfp4OnlineLinearMethod,
             Mxfp4OnlineMoEMethod,
-            {},
+            # AITER_MXFP4_BF16 experts compute with MXFP8 activations and reject
+            # a BF16 request; the Triton W4A16 kernel computes in BF16.
+            (
+                {"moe_backend": "aiter_triton_mxfp4_bf16"}
+                if current_platform.is_rocm()
+                else {}
+            ),
             id="mxfp4_null_activation_override",
         ),
         pytest.param(

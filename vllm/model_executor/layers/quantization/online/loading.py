@@ -279,23 +279,38 @@ def quantizes_on_load_spec(spec: Any, is_moe: bool, default: Any) -> bool:
     return weight in both or (is_moe and weight in moe_only)
 
 
+# configs with layers one head count wide (mamba heads, per-head attention gates)
+_PER_HEAD_KEYS = (
+    "mamba_num_heads",
+    "mamba_n_heads",
+    "n_mamba_heads",
+    "mamba_d_state",
+    "ssm_state_size",
+    "state_size",
+    "use_head_wise_attn_gate",
+    "gating",
+)
+
+
 def block_dims_fit(hf_config: Any, tp_size: int) -> bool:
-    """Whether the MLP and attention widths split into whole 128 blocks per TP
-    shard, which the block FP8 checkpoint methods need (the online ones pad).
-    Widths it cannot read (e.g. per-layer lists of another kind) do not fit."""
+    """Whether the config's MLP, attention and GDN widths split into whole 128
+    blocks per TP shard (block FP8 checkpoint methods); unreadable ones do not."""
     get = partial(getattr, hf_config)
     try:
         heads, kv_heads = get("num_attention_heads", 0), get("num_key_value_heads", 0)
         head_dim = get("head_dim", None) or (heads and get("hidden_size") // heads)
-        widths = [
-            get("intermediate_size", 0),
-            get("moe_intermediate_size", 0),
-            heads * head_dim,
-            kv_heads * head_dim,
-        ]
+        mlp = [v for k, v in vars(hf_config).items() if k.endswith("intermediate_size")]
+        mlp.append(get("intermediate_size", 0))  # may be an attribute_map alias
+        # GDN merges per-head b/a projections (linear_num_value_heads wide)
+        gdn = get("linear_num_value_heads", 0)
+        widths = [*mlp, heads * head_dim, kv_heads * head_dim, gdn]
+        if tp_size > 1 and any(getattr(hf_config, k, None) for k in _PER_HEAD_KEYS):
+            return False  # mamba in_proj and per-head gates shard to heads / tp
+        if (get("q_lora_rank", None) or 0) % 128:  # MLA's fused q/kv-a, not split
+            return False
         flat = [x for w in widths for x in (w if isinstance(w, list) else [w])]
-        return all(w // tp_size % 128 == 0 for w in flat if w)
-    except (AttributeError, TypeError, ValueError):
+        return all(w % (128 * tp_size) == 0 for w in flat if w)
+    except Exception:  # remote-code configs may raise anything
         return False
 
 
@@ -406,8 +421,7 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
         method = CompressedTensorsLinearMethod(None)  # type: ignore[arg-type]
         quantize = _quantize_fp8_per_channel
     elif weight == qu.kFp8StaticChannelSym:
-        token_spec = QuantSpec(weight=qu.kFp8StaticTokenSym, activation=spec.activation)
-        method = modelopt.ModelOptLinearMethod(token_spec, ckpt)
+        method = modelopt.ModelOptLinearMethod(spec, ckpt)
 
         def quantize(w):  # its channel scales are 1-D
             values, scales = _quantize_fp8_per_channel(w)

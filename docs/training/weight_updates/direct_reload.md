@@ -23,6 +23,11 @@ those refusals; `VLLM_RELOAD_MODE=layerwise` turns it off.
 No layer is buffered and no tensor changes address, so captured CUDA graphs
 stay valid. Each update must send every weight.
 
+The [sharded RDT](engines/sharded_rdt.md) backend requires direct
+reload: it writes each worker's slices straight into the tensors the load plan
+names. With `VLLM_RELOAD_MODE=layerwise`, or a configuration direct reload
+refuses, the server refuses to start.
+
 ## Online Quantization
 
 When direct reload applies, the
@@ -44,7 +49,9 @@ vllm serve Qwen/Qwen3-30B-A3B --quantization fp8_per_block \
 
 `fp8_per_tensor` quantizes each shard of a merged layer (QKV, gate/up) as it
 arrives, then requantizes the layer to one scale, so its values differ slightly
-from the online method's single quantization of the merged weight.
+from the online method's single quantization of the merged weight. MXFP4 MoE
+layers pick their kernel as an MXFP4 checkpoint does, so their activation
+format can differ from the online method's.
 
 With NVFP4, the w1 and w3 (gate and up) weights of an expert share one global
 scale, so both must arrive in the same update (between one
@@ -54,14 +61,14 @@ arrives, and an update that delivers only one of them fails at finish.
 
 ## Refused Configurations
 
-- Weight offloading, `torchao` quantization, `draft_lm_head_quantization`, and
-  the `sharded_rdt` weight transfer backend.
+- Weight offloading, `torchao` quantization, and `draft_lm_head_quantization`.
 - LoRA, in `auto` mode only.
 - Online quantization, unless the config lets every online layer quantize on
   load: schemes from the table above for `--quantization` or the
   `linear`/`moe` specs, no `targets`, activation override or `hadamard_size`,
   a text-only model, and for `fp8_per_block` MLP and attention widths that
-  split into whole 128 blocks per TP shard. Also layerwise: EPLB, online
+  split into whole 128 blocks per TP shard (a draft is checked against its
+  target's widths). Also layerwise: EPLB, online
   quantization composed with a pre-quantized checkpoint, and model classes
   that load some layers around their weight loaders (gpt-oss, OpenAI Privacy
   Filter, Step3, K2 Horizon, Nemotron-Parse, Muse Spark, Inkling and MiMo-V2
@@ -75,5 +82,5 @@ arrives, and an update that delivers only one of them fails at finish.
 - Pre-processed weights (weight cache), with a log even under
   `VLLM_RELOAD_MODE=direct`.
 
-The NCCL weight transfer load plan (`use_load_plan`) requires direct reload and
-refuses online quantization.
+The NCCL weight transfer load plan (`use_load_plan`) and the `sharded_rdt`
+weight transfer backend require direct reload and refuse online quantization.

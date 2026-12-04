@@ -14,7 +14,6 @@ from vllm.config.quantization import (
     QuantizationConfigArgs,
     QuantSpec,
 )
-from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe import (
     RoutedExperts,
 )
@@ -100,8 +99,6 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
     kNvfp4Static,
 )
 from vllm.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
-
-logger = init_logger(__name__)
 
 
 class OnlineQuantizationSource(StrEnum):
@@ -505,10 +502,8 @@ class OnlineQuantizationConfig(QuantizationConfig):
         )
 
     def _quantizes_on_load(self) -> bool:
-        """Under `VLLM_RELOAD_MODE=auto`, whether this model's online layers
-        take checkpoint methods that quantize on load (direct reload). Decided
-        for the whole model from the config: layerwise reload cannot run
-        those loaders."""
+        """Under `auto`, whether this model's online layers take checkpoint
+        methods that quantize on load; decided per model from the config."""
         from vllm.config import get_current_vllm_config
 
         if self.args.targets is not None or not auto_quantizes_on_load(
