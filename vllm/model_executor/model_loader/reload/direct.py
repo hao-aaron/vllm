@@ -42,6 +42,7 @@ logger = init_logger(__name__)
 
 __all__ = [
     "begin_direct_reload",
+    "check_reload_refusal",
     "direct_reload_active",
     "direct_reload_enabled",
     "direct_reload_refusal",
@@ -49,7 +50,6 @@ __all__ = [
     "loadable_tensors",
     "mark_loaded",
     "record_checkpoint_layout",
-    "check_reload_refusal",
     "reload_refusal",
     "track_loaded_params",
 ]
@@ -298,7 +298,11 @@ def record_checkpoint_layout(model: torch.nn.Module) -> None:
         return
     if reason := _reload_refusal(model):
         model._reload_refusal = reason
-        logger.warning_once(
+        config = get_current_vllm_config_or_none()
+        log = logger.info_once
+        if config is not None and config.weight_transfer_config is not None:
+            log = logger.warning_once  # updates were asked for
+        log(
             "Weight updates will be refused: direct reload does not support %s.",
             reason,
             scope="process",

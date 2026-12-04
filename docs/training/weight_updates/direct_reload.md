@@ -46,8 +46,9 @@ No layer is buffered and no tensor changes address, so captured CUDA graphs
 stay valid. Each update must send every weight.
 
 The [sharded RDT](engines/sharded_rdt.md) backend writes each worker's slices
-straight into the tensors the load plan names. With a refused configuration it
-refuses to start, instead of at the first update.
+straight into the tensors the load plan names. With weight offloading, torchao,
+`draft_lm_head_quantization` or LoRA it refuses to start, instead of at the
+first update.
 
 ## Online Quantization
 
@@ -66,7 +67,7 @@ models are refused for now. Cold start with online quantization is unaffected.
 - MegaMoE experts of Muse Spark, DeepSeek-V4 (AITER) and Step-5.
 - Qwen4Exp PLE disk offload.
 - DeepSeek-V4/V4.1 AMD `--monokernel` decode layers.
-- conch W4A16 layers whose output width is padded to its tile (ROCm).
+- conch W4A16 layers whose output width is padded to its tile.
 
 The NCCL weight transfer load plan (`use_load_plan`) and the `sharded_rdt`
 weight transfer backend also refuse EPLB.

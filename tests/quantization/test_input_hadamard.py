@@ -101,9 +101,7 @@ def _make_layer(
 def test_rotates_weight_once_and_input_on_apply():
     layer, method = _make_layer(rotate_weight=True)
     assert layer.weight.weight_loader == "v1", "wrapped v1 methods keep the v1 loader"
-    assert (
-        getattr(layer, "input_rotation", None) is None or layer.input_rotation.retired
-    )
+    assert not hasattr(layer, "input_rotation")
     set_random_seed(0)
     w = torch.randn(16, 128)
     x = torch.randn(4, 128)
@@ -117,7 +115,7 @@ def test_rotates_weight_once_and_input_on_apply():
     torch.testing.assert_close(method.apply(layer, x), x @ w.T, rtol=1e-4, atol=1e-4)
 
 
-def test_checkpoint_rotation_is_checked_and_dropped():
+def test_checkpoint_rotation_is_checked_and_retired():
     layer, method = _make_layer(rotate_weight=False)
     set_random_seed(0)
     w = torch.randn(16, 128)
@@ -129,9 +127,7 @@ def test_checkpoint_rotation_is_checked_and_dropped():
 
     method.process_weights_after_loading(layer)
 
-    assert (
-        getattr(layer, "input_rotation", None) is None or layer.input_rotation.retired
-    )
+    assert layer.input_rotation.retired  # kept for the next update to load
     torch.testing.assert_close(method.apply(layer, x), x @ w.T, rtol=1e-4, atol=1e-4)
 
 
@@ -181,7 +177,9 @@ def test_reload(rotate_weight: bool, weight_updates):
 
     assert layer.weight is weight
     assert (
-        getattr(layer, "input_rotation", None) is None or layer.input_rotation.retired
+        not hasattr(layer, "input_rotation")
+        if rotate_weight
+        else (layer.input_rotation.retired)
     )
     torch.testing.assert_close(layer.weight, block_hadamard_rotate(w, h))
     torch.testing.assert_close(method.apply(layer, x), x @ w.T, rtol=1e-4, atol=1e-4)

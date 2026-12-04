@@ -66,7 +66,7 @@ class InputHadamardLinearMethod(LinearMethodBase):
     right before the wrapped method processes it, for example before online
     quantization. Otherwise the checkpoint stores the weight already rotated,
     together with an int8 `input_rotation` tensor holding the unnormalized
-    (+-1) Sylvester matrix, which is checked and then dropped.
+    (+-1) Sylvester matrix, which is checked and then retired.
 
     The activation rotation runs in PyTorch unless the wrapped method takes it
     over through `InputHadamardFusable`.

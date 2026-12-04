@@ -720,7 +720,7 @@ def _padded_conch(model):
     )
 
     kernel = object.__new__(ConchLinearKernel)
-    kernel.config = SimpleNamespace(partition_weight_shape=(128, 96))
+    kernel.config = SimpleNamespace(partition_weight_shape=(128, 65))
     model.proj.scheme = SimpleNamespace(kernel=kernel)
 
 

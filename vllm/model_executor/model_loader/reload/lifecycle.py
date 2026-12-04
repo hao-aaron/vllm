@@ -55,8 +55,10 @@ def _warn_deprecated(name: str, replacement: str) -> None:
     )
 
 
-def initialize_layerwise_reload(model: torch.nn.Module) -> None:
-    """Deprecated alias of `start_reload`."""
+def initialize_layerwise_reload(
+    model: torch.nn.Module, *, defer_processing: bool = False
+) -> None:
+    """Deprecated alias of `start_reload`; processing always runs at finish."""
     _warn_deprecated("initialize_layerwise_reload", "start_reload")
     start_reload(model)
 
