@@ -102,8 +102,6 @@ def test_nested_module_sees_the_update(weight_updates):
 class _CPUOffloadedEngram(torch.nn.Module):
     """A host table whose loader and post-load hook must keep its storage."""
 
-    _skip_layerwise_reload = True
-
     def __init__(self):
         super().__init__()
         self.weight = torch.nn.Parameter(torch.zeros(8, 4), requires_grad=False)

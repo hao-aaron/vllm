@@ -141,22 +141,15 @@ def redistribute_expert_placement(
 
 
 def check_expert_reload(model: torch.nn.Module) -> None:
-    """Raise for models that refuse the scale-down reload; run before
-    committing the placement."""
+    """Raise if the scale-down reload of `model` is refused; run before
+    committing the placement, so a refusal keeps the old one."""
+    from vllm.model_executor.model_loader.reload.direct import check_reload_refusal
     from vllm.model_executor.model_loader.reload.types import WeightReloadValidator
 
+    check_reload_refusal(model)
     for module in model.modules():
         if isinstance(module, WeightReloadValidator):
             module.validate_weight_reload()
-    for layer in model.moe_layers:
-        quant_config = getattr(
-            getattr(layer, "routed_experts", layer), "quant_config", None
-        )
-        if quant_config is not None and quant_config.get_name() == "gpt_oss_mxfp4":
-            # its loader writes all experts at once, in the initial placement
-            raise NotImplementedError(
-                "Scale-down reload of fused GPT-OSS MXFP4 weights"
-            )
 
 
 def reload_experts_from_disk(model_runner: GPUModelRunner) -> None:

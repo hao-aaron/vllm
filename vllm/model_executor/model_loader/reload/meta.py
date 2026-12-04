@@ -7,7 +7,7 @@ import torch
 from torch.nn.parameter import UninitializedParameter
 from torch.utils._python_dispatch import TorchDispatchMode
 
-from .sanitize import restore_layer_refs, sanitize_layer_refs
+from .sanitize import sanitize_layer_refs
 from .types import LayerReloadingInfo, LayerTensors
 from .utils import get_layer_params_buffers, get_layer_tensors, get_tensor_load_numel
 
@@ -15,7 +15,6 @@ __all__ = [
     "to_meta_tensor",
     "materialize_meta_tensor",
     "capture_layer_to_meta",
-    "restore_layer_on_meta",
     "materialize_layer",
     "get_numel_loaded",
 ]
@@ -96,9 +95,7 @@ def _parameter_storage_ptrs(layer: torch.nn.Module) -> set[int]:
 
 
 def capture_layer_to_meta(layer: torch.nn.Module) -> LayerTensors:
-    if layer.__class__.__name__ in SKIP_MODULES or getattr(
-        layer, "_skip_layerwise_reload", False
-    ):
+    if layer.__class__.__name__ in SKIP_MODULES:
         return ({}, {})
 
     params, buffers = get_layer_params_buffers(layer)
@@ -120,38 +117,9 @@ def capture_layer_to_meta(layer: torch.nn.Module) -> LayerTensors:
     )
 
 
-def restore_layer_on_meta(layer: torch.nn.Module, info: LayerReloadingInfo):
-    """Restore a layer to model format with tensors on the meta device."""
-    if layer.__class__.__name__ in SKIP_MODULES or getattr(
-        layer, "_skip_layerwise_reload", False
-    ):
-        return
-
-    non_persistent = set(layer._non_persistent_buffers_set)
-    restore_params, restore_buffers = info.restore_metadata
-    tensor_names = (
-        get_layer_tensors(layer).keys() | restore_params.keys() | restore_buffers.keys()
-    )
-    for name in tensor_names:
-        if name not in SKIP_TENSORS and hasattr(layer, name):
-            delattr(layer, name)
-
-    for name, param in restore_params.items():
-        if name not in SKIP_TENSORS:
-            param = restore_layer_refs(param, layer)
-            layer.register_parameter(name, param)
-
-    for name, buffer in restore_buffers.items():
-        if name not in SKIP_TENSORS:
-            buffer = restore_layer_refs(buffer, layer)
-            layer.register_buffer(name, buffer, persistent=name not in non_persistent)
-
-
 def materialize_layer(layer: torch.nn.Module, info: LayerReloadingInfo):
     """Materialize all meta tensors in a layer to actual tensors."""
-    if layer.__class__.__name__ in SKIP_MODULES or getattr(
-        layer, "_skip_layerwise_reload", False
-    ):
+    if layer.__class__.__name__ in SKIP_MODULES:
         return
 
     with torch.device("cpu") if info.stage_on_cpu else info.restore_device:

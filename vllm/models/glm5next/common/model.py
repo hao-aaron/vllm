@@ -673,7 +673,7 @@ class Glm5NextDecoderLayer(nn.Module):
 
     def _load_hc_attn_fn(self, param: torch.Tensor, loaded_weight: torch.Tensor):
         default_weight_loader(param, loaded_weight)
-        # Layerwise reload also runs loaders on meta tensors, to count them.
+        # The layerwise loader also runs loaders on meta tensors, to count them.
         if self.hc_attn_fn_split is not None and not param.is_meta:
             split_mhc_fn(param, out=self.hc_attn_fn_split)
 

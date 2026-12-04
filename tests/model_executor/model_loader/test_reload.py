@@ -31,21 +31,16 @@ from vllm.model_executor.model_loader.checkpoint_weight_patch import (
 )
 from vllm.model_executor.model_loader.reload.layerwise import (
     finalize_layerwise_processing,
-    finalize_layerwise_reload,
-    initialize_layerwise_reload,
     initialize_online_processing,
-    record_metadata_for_reloading,
 )
 from vllm.model_executor.model_loader.reload.meta import (
     capture_layer_to_meta,
     get_numel_loaded,
     materialize_layer,
     materialize_meta_tensor,
-    restore_layer_on_meta,
     to_meta_tensor,
 )
 from vllm.model_executor.model_loader.reload.types import LayerReloadingInfo
-from vllm.model_executor.model_loader.reload.utils import get_layer_tensors
 from vllm.model_executor.model_loader.weight_utils import (
     composed_weight_loader,
     default_weight_loader,
@@ -55,23 +50,6 @@ from vllm.model_executor.model_loader.weight_utils import (
 )
 from vllm.platforms import current_platform
 from vllm.transformers_utils.repo_utils import hf_api
-
-
-def test_preserve_placement_remapping_until_checkpoint_iteration_finishes():
-    """Deferred reload keeps loaders installed through trailing checkpoint entries."""
-    layer = torch.nn.Linear(2, 2, bias=False)
-    record_metadata_for_reloading(layer)
-    initialize_layerwise_reload(layer, defer_processing=True)
-    checkpoint = torch.arange(4, dtype=torch.float32).reshape(2, 2)
-    loader = layer.weight.weight_loader
-    loader(layer.weight, checkpoint)
-    assert layer.weight.is_meta
-    assert layer.weight.weight_loader is loader
-    loader(layer.weight, checkpoint + 1)
-    assert layer.weight.is_meta
-    finalize_layerwise_reload(layer, model_config=None)
-    assert torch.equal(layer.weight, checkpoint + 1)
-    assert not reload_layerwise.get_layerwise_info(layer).defer_processing
 
 
 @pytest.mark.parametrize("tp_rank", [0, 1])
@@ -324,45 +302,6 @@ def test_attention_first_load_processes_weights(default_vllm_config, layer_cls):
 
     assert layer.post_load_called
     assert torch.equal(layer.weight, loaded_weight)
-
-
-def test_reload_lifecycle():
-    layer = torch.nn.Linear(2, 3)
-    info = LayerReloadingInfo(
-        restore_metadata=capture_layer_to_meta(layer),
-        restore_device=torch.device("cpu"),
-    )
-
-    restore_layer_on_meta(layer, info)
-    for name, tensor in get_layer_tensors(layer).items():
-        meta_tensor = getattr(layer, name)
-        assert tensor.dtype == meta_tensor.dtype
-        assert tensor.shape == meta_tensor.shape
-        assert tensor.__class__ == meta_tensor.__class__
-        assert tensor.__dict__ == meta_tensor.__dict__
-
-    materialize_layer(layer, info)
-    for name, tensor in get_layer_tensors(layer).items():
-        materialized_tensor = getattr(layer, name)
-        assert tensor.dtype == materialized_tensor.dtype
-        assert tensor.shape == materialized_tensor.shape
-        assert tensor.__class__ == materialized_tensor.__class__
-        assert tensor.__dict__ == materialized_tensor.__dict__
-
-
-def test_restore_layer_replaces_postprocessed_tensor_attribute():
-    layer = torch.nn.Linear(2, 3, bias=False)
-    info = LayerReloadingInfo(
-        restore_metadata=capture_layer_to_meta(layer),
-        restore_device=torch.device("cpu"),
-    )
-    del layer.weight
-    layer.weight = torch.empty(3, 2)
-
-    restore_layer_on_meta(layer, info)
-
-    assert isinstance(layer.weight, torch.nn.Parameter)
-    assert layer.weight.is_meta
 
 
 def test_materialize_layer_preserves_non_meta_tensors():

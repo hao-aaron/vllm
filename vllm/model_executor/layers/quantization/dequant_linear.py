@@ -33,8 +33,8 @@ class DequantLinearMethod(LinearMethodBase):
     in BF16, as RL trainers send it; it then needs no scale. Post-load
     processing dequantizes an FP8 weight (per-tensor, per-channel, block or MX
     scales) to BF16 and retires the scales. A reload first restores the
-    checkpoint layout (direct reload views the BF16 storage as FP8, layerwise
-    reload restages the layer), so each update dequantizes what it loaded."""
+    checkpoint layout (direct reload views the BF16 storage as FP8), so each
+    update dequantizes what it loaded."""
 
     supports_pre_processed_weights = True
 
@@ -140,7 +140,7 @@ def _view_as(param: torch.Tensor, dtype: torch.dtype) -> torch.Tensor | None:
 def _load_weight_in_sent_dtype(layer: torch.nn.Module) -> None:
     """Keep a whole weight in the dtype it is sent in: FP8, or BF16 (no scale
     needed), on storage sized for BF16. The loader is bound to the layer, so
-    layerwise reload's metadata does not keep the layer alive
+    the layerwise metadata does not keep the layer alive
     (`sanitize_layer_refs`)."""
     param = layer.weight
     bf16 = torch.empty(param.shape, dtype=layer.params_dtype, device=param.device)

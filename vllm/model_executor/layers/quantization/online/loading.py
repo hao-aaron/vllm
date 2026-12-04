@@ -165,7 +165,11 @@ def _nvfp4_on_load(layer: torch.nn.Module, method: Any) -> None:
     pending: dict[int, tuple[str, torch.Tensor, torch.Event]] = {}
 
     def loader(load, param, loaded_weight, weight_name, shard_id, expert_id, **kw):
-        if layer._map_global_expert_id_to_local_expert_id(expert_id) == -1:
+        slots = layer._eplb_slots(expert_id)  # where EPLB moved it, if it did
+        if all(
+            layer._map_global_expert_id_to_local_expert_id(slot) == -1
+            for slot in ([expert_id] if slots is None else slots)
+        ):
             return False
         weight = loaded_weight.to(param.device, layer.params_dtype, copy=True)
         shards = [(shard_id, weight)]
@@ -245,7 +249,6 @@ def auto_quantizes_on_load(config_cls: type) -> bool:
         or not isinstance(config.quant_config, config_cls)
         # vision towers' widths are not checked
         or config.model_config.is_multimodal_model
-        or config.parallel_config.enable_eplb  # its expert reload is layerwise
         or not quantizes_on_load_enabled(config)
     )
 
@@ -461,6 +464,8 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
         method = modelopt.ModelOptNvFp4FusedMoE(config, moe)
     else:
         return None
+    if is_moe and moe.moe_parallel_config.enable_eplb and not method.supports_eplb:
+        return None  # the online method serves EPLB
     scale = "weight_scale_inv" if block else "weight_scale"
     create_weights = method.create_weights
 

@@ -526,7 +526,7 @@ class DeepGemmMegaMoEExperts(nn.Module):
             scale_k = k // (4 * spec.scale_group_k)
             scale = torch.zeros(*outer, scale_k, n, dtype=torch.int32)
             register(f"{name}_weight_scale", scale.transpose(-1, -2))
-            # Loaders copy the scales as bytes; layerwise reload counts those.
+            # Loaders copy the scales as bytes; the layerwise loader counts those.
             param = getattr(self, f"{name}_weight_scale")
             param.weight_loader_numel = param.numel() * param.element_size()
 

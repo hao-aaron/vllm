@@ -12,7 +12,12 @@ from tests.models.utils import check_logprobs_close
 from tests.utils import multi_gpu_test
 from vllm import LLM, SamplingParams
 
-MODEL = "Qwen/Qwen3-30B-A3B-FP8"
+# a pre-quantized checkpoint, and online quantization of a BF16 one, which
+# quantizes on load
+MODELS = {
+    "fp8": ("Qwen/Qwen3-30B-A3B-FP8", None),
+    "online-fp8": ("Qwen/Qwen3-30B-A3B-Instruct-2507", "fp8_per_block"),
+}
 PROMPTS = ["The capital of France is", "def fibonacci(n):"]
 
 
@@ -60,12 +65,11 @@ def _move_experts(worker) -> None:
     torch.accelerator.synchronize()
 
 
-def _lose_and_recover(worker) -> tuple[int, bool]:
+def _lose_and_recover(worker) -> int:
     """Mark two single-replica experts per layer dead, then recover as
     `WorkerSentinel._redistribute_experts` does."""
     from vllm.config import set_current_vllm_config
     from vllm.distributed.parallel_state import get_ep_group
-    from vllm.model_executor.model_loader.reload.direct import reloads_directly
     from vllm.v1.worker.sentinel.eplb_redistribute import (
         check_expert_reload,
         redistribute_expert_placement,
@@ -87,17 +91,19 @@ def _lose_and_recover(worker) -> tuple[int, bool]:
     state._commit_eplb_maps(p2l.cpu())
     with set_current_vllm_config(worker.vllm_config):  # as the sentinel runs it
         reload_experts_from_disk(worker.model_runner)
-    return len(reassignments), reloads_directly(worker.model_runner.get_model())
+    return len(reassignments)
 
 
 @multi_gpu_test(num_gpus=2)
-@pytest.mark.parametrize("weight_transfer", [False, True], ids=["plain", "direct"])
-def test_scale_down_reload_fills_reassigned_slots(monkeypatch, weight_transfer):
+@pytest.mark.parametrize("checkpoint", MODELS)
+def test_scale_down_reload_fills_reassigned_slots(monkeypatch, checkpoint):
     """Every slot holds its expert's weights after recovery, also after EPLB
     moved experts before the fault."""
     monkeypatch.setenv("VLLM_ALLOW_INSECURE_SERIALIZATION", "1")
+    model, quantization = MODELS[checkpoint]
     llm = LLM(
-        MODEL,
+        model,
+        quantization=quantization,
         tensor_parallel_size=2,
         enable_expert_parallel=True,
         enable_eplb=True,
@@ -105,7 +111,9 @@ def test_scale_down_reload_fills_reassigned_slots(monkeypatch, weight_transfer):
         enforce_eager=True,
         max_model_len=1024,
         gpu_memory_utilization=0.7,
-        weight_transfer_config={"backend": "ipc"} if weight_transfer else None,
+        # fault tolerance records the checkpoint layout too, but needs
+        # external DP load balancing
+        weight_transfer_config={"backend": "ipc"},
     )
     params = SamplingParams(temperature=0.0, max_tokens=16, logprobs=5)
 
@@ -123,8 +131,7 @@ def test_scale_down_reload_fills_reassigned_slots(monkeypatch, weight_transfer):
         for rank in llm.collective_rpc(_slots)
         for (layer, _), (expert, sums) in rank.items()
     }
-    num_reassigned, direct = llm.collective_rpc(_lose_and_recover)[0]
-    assert num_reassigned > 0 and direct == weight_transfer
+    assert llm.collective_rpc(_lose_and_recover)[0] > 0
 
     wrong = [
         key

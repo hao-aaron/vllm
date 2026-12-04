@@ -52,7 +52,7 @@ class Fp8PerTensorOnlineLinearMethod(LinearMethodBase):
 
 | Function | Purpose | Called by |
 | - | - | - |
-| `record_metadata_for_reloading` | Record tensor metadata so that layers can be restored on the meta device | `BaseModelLoader` |
+| `record_metadata_for_reloading` | Record the device to materialize each layer on | `BaseModelLoader` |
 | `initialize_online_processing` | Wrap weight loaders with the `online_process_loader` wrapper, which buffers weights until all layer weights have been loaded | `...OnlineLinearMethod.create_weights` |
 | `_layerwise_process` | Process a layer once all its weights are loaded | `online_process_loader` during loading |
 | `finalize_layerwise_processing` | Catch any layers which did not load all weights (for example attention weights or weights with padding) | `BaseModelLoader` |
@@ -74,5 +74,5 @@ For this reason, checkpoint weights should be loaded "in order", meaning that ea
 Users will see a warning like the one below if weights are loaded out-of-order.
 
 ```console
-WARNING [layerwise.py:230] Allocating 28.5 MB of device memory to buffers to load ["QKVParallelLinear", "MergedColumnParallelLinear"] layers. This extra memory usage can be avoided by ordering weights by their parent layer when reloading.
+WARNING [layerwise.py:230] Allocating 28.5 MB of device memory to buffers to load ["QKVParallelLinear", "MergedColumnParallelLinear"] layers. This extra memory usage can be avoided by ordering weights by their parent layer when loading.
 ```

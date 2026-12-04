@@ -473,8 +473,9 @@ except Exception as e:
 
 Scale-down reloads the whole model from the original checkpoint, writing each
 expert into the slots of the recovered EPLB placement; weights updated since
-startup are lost. The fused GPT-OSS MXFP4 checkpoint loader is not supported for
-this reload path; recovery rejects it rather than loading weights into the wrong slots.
+startup are lost. Models whose weight updates are refused (see
+[Direct Weight Reload](../training/weight_updates/direct_reload.md#refused-configurations))
+cannot recover this way; recovery rejects them before changing the placement.
 
 Fault tolerance lets vLLM recover from certain distributed engine failures without
 restarting the entire deployment. An external orchestrator detects failures and

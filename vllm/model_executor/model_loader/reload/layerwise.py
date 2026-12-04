@@ -12,22 +12,17 @@ from vllm.config import ModelConfig
 from vllm.logger import init_logger
 from vllm.model_executor.layers.attention import is_deferred_attention_layer
 from vllm.model_executor.layers.quantization.base_config import QuantizeMethodBase
-from vllm.model_executor.model_loader.weight_utils import (
-    default_weight_loader,
-    finalize_model_weights,
-)
+from vllm.model_executor.model_loader.weight_utils import default_weight_loader
 
 from .meta import (
     SKIP_LOAD_TENSORS,
     capture_layer_to_meta,
     get_numel_loaded,
     materialize_layer,
-    restore_layer_on_meta,
 )
 from .types import LayerReloadingInfo
 from .utils import (
     get_info_size,
-    get_layer_params_buffers,
     get_layer_size,
     get_layer_tensors,
     has_device_tensors,
@@ -38,9 +33,7 @@ logger = init_logger(__name__)
 __all__ = [
     "get_layerwise_info",
     "record_metadata_for_reloading",
-    "initialize_layerwise_reload",
     "finalize_layerwise_processing",
-    "finalize_layerwise_reload",
 ]
 
 
@@ -73,8 +66,8 @@ def get_layerwise_info(layer: torch.nn.Module) -> LayerReloadingInfo:
 def record_metadata_for_reloading(model: torch.nn.Module):
     """Record layer metadata needed for later reloading.
 
-    Stores parameter and buffer metadata as meta tensors for restoration.
-    Must be called before `initialize_layerwise_reload`.
+    Stores parameter and buffer metadata as meta tensors, and the device to
+    materialize each layer on.
     """
     for layer in model.modules():
         info = get_layerwise_info(layer)
@@ -82,52 +75,9 @@ def record_metadata_for_reloading(model: torch.nn.Module):
         info.restore_device = torch.get_default_device()
 
 
-@torch.no_grad()
-def initialize_layerwise_reload(
-    model: torch.nn.Module, *, defer_processing: bool = False
-):
-    """Set up layerwise weight loading with deferred processing.
-
-    Must be called after `record_metadata_for_reloading`. This function:
-    1. Saves current kernel tensors for later copying
-    2. Restores layer parameters/buffers from metadata (on meta device)
-    3. Wraps weight loaders to defer processing until all weights are loaded
-
-    When all weights for a layer are loaded, the wrapped loaders will:
-    1. Materialize the layer onto the target device
-    2. Load all cached weights
-    3. Run quantization processing if applicable
-    4. Copy processed values back to original tensor storage
-
-    With defer_processing=True, only finalize_layerwise_reload triggers processing.
-    """
-    for layer in model.modules():
-        if getattr(layer, "_skip_layerwise_reload", False):
-            continue
-
-        info = get_layerwise_info(layer)
-
-        # Skip if the layer has already been initialized
-        if info.can_load():
-            continue
-
-        # Save current tensors for later copying
-        info.kernel_tensors = get_layer_params_buffers(layer)
-        # snapshot now: restore_layer_on_meta drops alias buffers from the live set
-        info.kernel_non_persistent_buffers = set(layer._non_persistent_buffers_set)
-
-        # Restore layer parameters/buffers onto meta device
-        restore_layer_on_meta(layer, info)
-
-        # Wrap weight loaders to buffer loading
-        initialize_online_processing(layer)
-        info.defer_processing = defer_processing
-
-
 def initialize_online_processing(layer: torch.nn.Module):
-    """Wrap a layer's weight loaders with online processing loaders.
-    Called by either `initialize_layerwise_reload` or an online quantization scheme,
-    prevents double wrapping in the case of online quantization + reloading
+    """Wrap a layer's weight loaders with online processing loaders, as an
+    online quantization scheme's `create_weights` does.
 
     Args:
         layer: layer whose parameter weight loaders will be wrapped
@@ -201,8 +151,7 @@ def make_online_process_loader(layer: torch.nn.Module, param_name: str) -> Calla
         )
 
         # Do not online process attention layers, must wait until finalize
-        # Deferred layers process at finalize.
-        if info.defer_processing or is_deferred_attention_layer(layer):
+        if is_deferred_attention_layer(layer):
             return ret
 
         # Log warnings allocating excessive buffers on device
@@ -216,7 +165,7 @@ def make_online_process_loader(layer: torch.nn.Module, param_name: str) -> Calla
                 logger.warning_once(
                     "Allocating %.1f MB of device memory to buffers to load %s layers. "
                     "This extra memory usage can be avoided by ordering weights "
-                    "by their parent layer when reloading.",
+                    "by their parent layer when loading.",
                     mem_used / 1e6,
                     str(list(names)),
                 )
@@ -236,12 +185,9 @@ def finalize_layerwise_processing(model: torch.nn.Module, model_config: ModelCon
     This includes attention layers and layers which have weight elements which are not
     loaded (due to padding).
 
-    This function should be applied after `initialize_layerwise_reload` is applied
-    unwrap the layerwise weight loaders.
-
     Args:
         model: model to finalize processing for
-        model_config: config needed for applying processing to attention layers
+        model_config: unused
 
     """
     deferred_attn: list[tuple[torch.nn.Module, LayerReloadingInfo]] = []
@@ -257,25 +203,16 @@ def finalize_layerwise_processing(model: torch.nn.Module, model_config: ModelCon
             deferred_attn.append((layer, info))
             continue
 
-        # No weights were loaded
+        # The checkpoint did not contain weights for this layer
         if info.load_numel <= 0:
-            # first load: checkpoint did not contain weights for this layer
-            if info.kernel_tensors is None:
-                _layerwise_process(layer, info)
-                continue
-
-            # reloading: place kernel tensors back as a fallback. Always place, even
-            # when nothing is loadable (load_numel_total == 0), so parameter-alias
-            # buffers on such layers are restored rather than left deleted.
-            if info.load_numel_total > 0:  # type: ignore[operator]
-                logger.warning("%s: Failed to load weights", layer.__class__.__name__)
-            _place_kernel_tensors(layer, info)
+            _layerwise_process(layer, info)
+            continue
 
         # Process non-attention layers which did not load all elements. This can happen
         # if the created weight has extra padding elements which are not loaded
         # Having too many of these delayed layers can lead to excess memory usage
         # see Limitations(4)
-        elif info.defer_processing or info.load_numel < info.load_numel_total:  # type: ignore[operator]
+        if info.load_numel < info.load_numel_total:  # type: ignore[operator]
             _check_requantization_source_fully_loaded(layer, info)
             logger.debug("%s: Delayed processing", layer.__class__.__name__)
             _layerwise_process(layer, info)
@@ -283,8 +220,10 @@ def finalize_layerwise_processing(model: torch.nn.Module, model_config: ModelCon
         info.reset()
 
     # Process attention layers after all other layers are done
+    # (their post-load hooks run from finalize_model_weights)
     for layer, info in deferred_attn:
-        _finalize_attention_layer(layer, info, model_config)
+        if info.load_numel > 0:
+            _layerwise_process(layer, info)
         info.reset()
 
     LOADING_LAYERS.clear()
@@ -315,64 +254,6 @@ def _check_requantization_source_fully_loaded(
     )
 
 
-def finalize_layerwise_reload(model: torch.nn.Module, model_config: ModelConfig):
-    finalize_layerwise_processing(model, model_config)
-    finalize_model_weights(model)
-
-
-def _finalize_attention_layer(
-    layer: torch.nn.Module, info: LayerReloadingInfo, model_config: ModelConfig
-) -> None:
-    if info.kernel_tensors is None:
-        if info.load_numel > 0:
-            _layerwise_process(layer, info)
-    elif info.load_numel > 0:
-        # Reload with new scale weights from checkpoint
-        _place_kernel_tensors(layer, info)
-        _reload_attention_scales(layer, info)
-    else:
-        _place_kernel_tensors(layer, info)
-    # its post-load hook runs from finalize_model_weights
-
-
-def _reload_attention_scales(layer: torch.nn.Module, info: LayerReloadingInfo) -> None:
-    """Load and process attention scale weights (k_scale, v_scale, etc.)
-    during reload.
-
-    Assumes dtype/shapes of attention tensors do not change during
-    processing, since we use .data.copy_() to preserve kernel tensor
-    references."""
-    quant_method = getattr(layer, "quant_method", None)
-    if quant_method is not None:
-        # Re-create scale Parameters with sentinel values so unloaded scales
-        # are correctly detected by process_weights_after_loading
-        quant_method.create_weights(layer)
-
-    for name, args in info.loaded_weights:
-        param = getattr(layer, name)
-        args.arguments["param"] = param
-        _get_weight_loader(param)(*args.args, **args.kwargs)
-
-    if quant_method is not None:
-        from vllm.model_executor.layers.quantization.online.fp8 import OnlineLinearBase
-        from vllm.model_executor.layers.quantization.online.moe_base import (
-            OnlineMoEMethodBase,
-        )
-        from vllm.model_executor.model_loader.utils import (
-            online_quantization_timing_context,
-        )
-
-        timing_context = (
-            online_quantization_timing_context(layer, quant_method)
-            if isinstance(quant_method, (OnlineLinearBase, OnlineMoEMethodBase))
-            else nullcontext()
-        )
-        with timing_context:
-            quant_method.process_weights_after_loading(layer)
-
-    _copy_and_restore_kernel_tensors(layer, info)
-
-
 def _layerwise_process(layer: torch.nn.Module, info: LayerReloadingInfo):
     """Finalize layer loading after all weights have been buffered.
 
@@ -380,7 +261,6 @@ def _layerwise_process(layer: torch.nn.Module, info: LayerReloadingInfo):
     1. Materializes the layer onto the target device
     2. Loads all buffered weights
     3. Runs quantization processing if applicable
-    4. Copies processed values back to original tensor storage
     """
     # Materialize layer tensors onto device
     materialize_layer(layer, info)
@@ -401,13 +281,7 @@ def _layerwise_process(layer: torch.nn.Module, info: LayerReloadingInfo):
 
 def _process_loaded_layer(layer: torch.nn.Module, info: LayerReloadingInfo) -> None:
     """Finish a layer whose weights are all loaded: run its quant method's
-    processing, copy the result into the persistent kernel storage and reset
-    its reload info.
-
-    Shared by `_layerwise_process` and the sharded-RDT engine's quant stream,
-    which loads a layer's weights by scattering into it instead of through the
-    buffered loaders but finishes it exactly the same way.
-    """
+    processing and reset its layerwise info."""
     # Reset online quantization flag so process_weights_after_loading
     # will run again during reload
     if hasattr(layer, "_already_called_process_weights_after_loading"):
@@ -437,11 +311,6 @@ def _process_loaded_layer(layer: torch.nn.Module, info: LayerReloadingInfo) -> N
         if hasattr(layer, "update_param_tp_status"):
             layer.update_param_tp_status()
 
-    # Copy processed values into original tensor storage (preserves cudagraph refs)
-    # this code is a no-op if not reloading (because kernel tensors is empty)
-    if info.kernel_tensors is not None:
-        _copy_and_restore_kernel_tensors(layer, info)
-
     info.reset()
 
 
@@ -456,35 +325,3 @@ def _get_original_loader(tensor: torch.Tensor) -> Callable:
 
 def _get_weight_loader(tensor: torch.Tensor):
     return getattr(tensor, "weight_loader", default_weight_loader)
-
-
-def _copy_and_restore_kernel_tensors(layer: torch.nn.Module, info: LayerReloadingInfo):
-    """Copy processed values into original kernel tensor storage and restore
-    kernel tensor references on the layer. Preserves cudagraph references."""
-    assert info.kernel_tensors is not None
-    parameters, buffers = info.kernel_tensors
-    non_persistent = info.kernel_non_persistent_buffers
-    loaded_tensor_names = {name for name, _ in info.loaded_weights}
-    for name, param in parameters.items():
-        param.data.copy_(getattr(layer, name))
-    for name, buffer in buffers.items():
-        if name not in layer._buffers:
-            continue
-        if name in non_persistent and name not in loaded_tensor_names:
-            continue
-        buffer.data.copy_(getattr(layer, name))
-
-    _place_kernel_tensors(layer, info)
-
-
-def _place_kernel_tensors(layer: torch.nn.Module, info: LayerReloadingInfo):
-    for name in get_layer_tensors(layer):
-        delattr(layer, name)
-
-    assert info.kernel_tensors is not None
-    parameters, buffers = info.kernel_tensors
-    non_persistent = info.kernel_non_persistent_buffers
-    for name, param in parameters.items():
-        layer.register_parameter(name, param)
-    for name, buffer in buffers.items():
-        layer.register_buffer(name, buffer, persistent=name not in non_persistent)

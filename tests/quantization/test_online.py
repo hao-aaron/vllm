@@ -448,6 +448,7 @@ def test_online_hadamard_target_wraps_resolved_method(default_vllm_config) -> No
 _FITS = {
     "fits": "fp8_per_block",
     "fits-sleep": "fp8_per_block",
+    "fits-eplb": "fp8_per_block",
     "fits-mxfp4": "mxfp4",
     "fits-hadamard": "mxfp4_hadamard32",
     "fits-nvfp4": "nvfp4_weight_only",
@@ -492,6 +493,8 @@ def test_auto_reload_quantizes_on_load(default_vllm_config, case):
     )
     if case not in ("no-updates", "fits-sleep"):
         default_vllm_config.weight_transfer_config = SimpleNamespace(backend="ipc")
+    if case == "fits-eplb":  # fault-tolerance scale-down reloads directly
+        default_vllm_config.parallel_config.enable_eplb = True
     if case == "offload":  # refused, so it keeps the online methods
         default_vllm_config.offload_config.uva.cpu_offload_gb = 1
     args = _FITS.get(case, "fp8_per_block")
@@ -3239,11 +3242,10 @@ def test_fp8_moe_dequantize_weight_numerics(
     )
 
 
-@pytest.mark.parametrize("defer_processing", [False, True])
 @pytest.mark.parametrize("requantization_source", [True, False])
 @pytest.mark.skip_global_cleanup
 def test_finalize_rejects_partially_loaded_requantization_source(
-    requantization_source, defer_processing, monkeypatch
+    requantization_source, monkeypatch
 ) -> None:
     """A missing serialized tensor would be materialized as zeros and silently
     requantized: only padded full-precision weights may be partially loaded."""
@@ -3260,7 +3262,6 @@ def test_finalize_rejects_partially_loaded_requantization_source(
     info = get_layerwise_info(layer)
     info.load_numel_total = 10
     info.load_numel = 4
-    info.defer_processing = defer_processing
     model = torch.nn.Sequential(layer)
 
     if requantization_source:
