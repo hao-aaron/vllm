@@ -105,6 +105,11 @@ class OnlineSharedExpertLoader:
                     "with routed experts quantized online from high "
                     "precision. Disable FSE or open an issue."
                 )
+        # `load` quantizes full-precision shared experts as they arrive (a load
+        # plan would skip it).
+        self.quantizes_on_arrival = (
+            self.quantizer is not None and not self.stages_shared_experts
+        )
         self.staging_parameters: dict[str, torch.nn.Parameter] = {}
 
     def _get_shared_target_key(self, online_config) -> QuantKey | None:
