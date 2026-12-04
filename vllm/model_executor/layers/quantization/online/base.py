@@ -8,7 +8,6 @@ from typing import Any
 
 import torch
 
-import vllm.envs as envs
 from vllm.config.quantization import (
     _ONLINE_SHORTHANDS,
     QuantizationConfigArgs,
@@ -58,7 +57,6 @@ from vllm.model_executor.layers.quantization.online.loading import (
     auto_quantizes_on_load,
     block_dims_fit,
     checkpoint_method,
-    keeps_online_methods,
     quantizes_on_load_spec,
 )
 from vllm.model_executor.layers.quantization.online.lut_b import (
@@ -550,14 +548,6 @@ class OnlineQuantizationConfig(QuantizationConfig):
             )
             assert issubclass(quant_method_cls, (OnlineMoEMethodBase, OnlineLinearBase))
             default = getattr(quant_method_cls, "activation_quant_key", None)
-            if envs.VLLM_RELOAD_MODE == "direct" and not keeps_online_methods():
-                method = checkpoint_method(layer, quant_spec, default)
-                if method is None:
-                    raise NotImplementedError(
-                        f"{prefix}: online {quant_key_str} does not support "
-                        "VLLM_RELOAD_MODE=direct"
-                    )
-                return method
             if self._quantizes_on_load():
                 # direct reload quantizes on load through the checkpoint method;
                 # an unforeseen miss leaves this layer online: the model then

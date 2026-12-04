@@ -1,17 +1,17 @@
 # Weight Updates and Weight Transfer
 
-vLLM provides a pluggable weight update system for synchronizing model weights from a training process to the inference engine during reinforcement learning (RL) workflows. This covers **transport** (moving tensors from trainer to workers), **reloading** (writing weights into the running model in place or layerwise with online quantization), and **verification**.
+vLLM provides a pluggable weight update system for synchronizing model weights from a training process to the inference engine during reinforcement learning (RL) workflows. This covers **transport** (moving tensors from trainer to workers), **reloading** (writing weights into the running model in place), and **verification**.
 
 ## Quick Routing Guide
 
 | Topic | Document | Key Flags / Concepts |
 | --- | --- | --- |
 | **Trainer without importing vLLM (HTTP-only)** | [Trainer Without Importing vLLM](#trainer-without-importing-vllm-http-only) | `VLLM_SERVER_DEV_MODE=1`, [NCCL](engines/nccl.md#trainer-without-vllm-over-http) & [IPC](engines/ipc.md#trainer-without-vllm-over-http) wire contracts |
-| **In-place reload (default)** | [Direct Weight Reload](direct_reload.md) | `VLLM_RELOAD_MODE=auto`, Refused Configurations, online quantization |
-| **Layerwise reload & QeRL** | [Layerwise (Re)loading](layerwise.md) | `VLLM_RELOAD_MODE=layerwise`, online quantization, CUDA graph preservation |
+| **In-place reload** | [Direct Weight Reload](direct_reload.md) | `--weight-transfer-config`, Refused Configurations, `reload_weights` |
+| **Layerwise loading & QeRL** | [Layerwise Loading](layerwise.md) | Online-quantization cold start |
 | **Correctness verification** | [Weight Checker](weight_checker.md) | SHA-256 parameter digest verification across ranks |
 | **Custom transfer engines** | [Base Classes and Custom Engines](engines/base.md) | `WeightSource`, `VLLMWeightSyncClient`, `WeightTransferEngine` |
-| **Online quantization** | [Online Quantization](../../features/quantization/online.md) | Quantizing full-precision trainer weights during reload |
+| **Online quantization** | [Online Quantization](../../features/quantization/online.md) | Quantizing full-precision weights at load time |
 
 ## Architecture
 
@@ -38,9 +38,9 @@ engine drives on your behalf:
 3. **Weight Update** (`update_weights`): transfers updated weights. May be called one or more times (e.g. for chunked transfers).
 4. **Finish** (`finish_weight_update`): finalizes the update (e.g. runs post-processing for checkpoint-format weights). Called once after all weights have been transferred.
 
-Checkpoint-format backends reload in the mode set by the `VLLM_RELOAD_MODE`
-environment variable: by default [direct reload](direct_reload.md) where it
-applies, else [layerwise reload](layerwise.md).
+Checkpoint-format backends reload with [direct reload](direct_reload.md). An
+update of a configuration direct reload refuses raises before it touches the
+model.
 
 ## Available Backends
 

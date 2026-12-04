@@ -107,9 +107,9 @@ def initialize_model(
             keep_online_methods,
         )
 
-        # classes that load some weights around their loaders keep the
-        # online methods, which those loads fill (layerwise reload)
-        flagged = getattr(model_class, "reloads_online_quant_layerwise", False)
+        # e.g. classes that load some weights around their loaders, which
+        # only the online methods fill; their weight updates are refused
+        flagged = getattr(model_class, "keeps_online_quant_methods", False)
         with (
             keep_online_methods() if flagged else nullcontext(),
             set_current_vllm_config(vllm_config, check_compile=True, prefix=prefix),

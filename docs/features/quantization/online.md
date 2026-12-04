@@ -72,10 +72,11 @@ vllm serve Qwen/Qwen3.6-35B-A3B --quantization lut_b_moe
 
 Online-quantized models accept in-place weight updates (`reload_weights`, RL
 weight sync): the trainer sends BF16 weights under their checkpoint names.
-With `--weight-transfer-config`, each tensor is quantized as it is loaded and
-updates reload directly when the config lets every online layer do so
-(otherwise they reload layerwise; see the linked page for the rules and for
-models the check misses);
+With weight updates enabled (`--weight-transfer-config`, sleep mode, or fault
+tolerance with EPLB), each tensor is quantized as it is loaded and updates
+reload directly when the config lets every online layer do so (otherwise they
+are refused; see the linked page for the rules and for models the check
+misses);
 `fp8_per_tensor`, `fp8_per_block`, `fp8_per_channel` and `mxfp8` are supported
 on linear and MoE layers, and `mxfp4` (`--quantization-config.moe mxfp4`)
 and `nvfp4_per_token` on MoE layers. See

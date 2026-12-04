@@ -160,7 +160,7 @@ def reload_experts_from_disk(
         return
 
     from vllm.model_executor.model_loader import get_model_loader
-    from vllm.model_executor.model_loader.reload import (
+    from vllm.model_executor.model_loader.reload.layerwise import (
         finalize_layerwise_reload,
         initialize_layerwise_reload,
     )

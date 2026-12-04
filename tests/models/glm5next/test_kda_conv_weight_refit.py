@@ -16,11 +16,8 @@ from transformers import Glm5NextConfig, Glm5NextTextConfig
 
 from vllm.config import ModelConfig, VllmConfig, set_current_vllm_config
 from vllm.lora.layers import ColumnParallelLinearWithLoRA
-from vllm.model_executor.model_loader.reload.layerwise import (
-    finalize_layerwise_reload,
-    initialize_layerwise_reload,
-    record_metadata_for_reloading,
-)
+from vllm.model_executor.model_loader.reload import finish_reload, start_reload
+from vllm.model_executor.model_loader.utils import process_weights_after_loading
 from vllm.models.glm5next.common import kda
 from vllm.models.glm5next.common.model import Glm5NextModel
 from vllm.v1.attention.backends.gdn_attn import GDNAttentionMetadata
@@ -97,22 +94,24 @@ def test_model_refits_lora_wrapped_conv(dist_init, tmp_path):
     assert torch.equal(_kernel_view(attn.conv1d), torch.cat(weights).squeeze(1))
 
 
-def test_refit_updates_fused_conv_without_moving_it(conv1d):
-    """Refits through load_weights (RL weight sync) and through the layerwise
-    reload (`reload_weights`) both land at the original address."""
+def test_refit_updates_fused_conv_without_moving_it(conv1d, weight_updates):
+    """Refits through load_weights and through a direct reload both land at the
+    original address."""
     data_ptr = conv1d.weight.data_ptr()
+    model = nn.Sequential(conv1d)
+    model_config = SimpleNamespace(word_embeddings_untied_by_checkpoint=False)
+    device = conv1d.weight.device
     _load(conv1d, _checkpoint_weights(seed=0))
+    process_weights_after_loading(model, model_config, device)
 
     refit = _checkpoint_weights(seed=1)
     _load(conv1d, refit)
     assert torch.equal(_kernel_view(conv1d), torch.cat(refit).squeeze(1))
 
     reload = _checkpoint_weights(seed=2)
-    model = nn.Sequential(conv1d)
-    record_metadata_for_reloading(model)
-    initialize_layerwise_reload(model)
+    start_reload(model)
     _load(conv1d, reload)
-    finalize_layerwise_reload(model, model_config=None)
+    finish_reload(model, model_config, device)
     assert torch.equal(_kernel_view(conv1d), torch.cat(reload).squeeze(1))
     assert conv1d.weight.data_ptr() == data_ptr
 

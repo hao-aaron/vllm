@@ -110,23 +110,6 @@ class ConchLinearKernel(MPLinearKernel):
     #  `weight_scale` is: {input_dim = 0, output_dim = 1}
     #  `weight_zero_point` is: {input_dim = 1, output_dim = 0, packed_dim = 0}
     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
-        # The pads below are derived state a reload cannot refresh: it re-registers
-        # the pre-reload buffers, so a reloaded padded layer would serve stale
-        # weights. A second pass over a padded layer therefore raises. The marker is
-        # a plain attribute on purpose: the reload deletes registered tensors, and
-        # its metadata predates the pads, so the attribute is the only thing left.
-        N = self.config.partition_weight_shape[1]
-        pad_width = _conch_padded_width(N)
-        if pad_width and getattr(layer, "_conch_padded_once", False):
-            raise NotImplementedError(
-                f"conch W4A16 pads this layer's output width from N={N} to "
-                f"{N + pad_width} to satisfy its 64-column tile, and that "
-                "padded copy cannot be refreshed by a weight reload (the reload "
-                "re-registers the pre-reload buffers). Reload with "
-                "--linear-backend triton, or use a checkpoint whose output width "
-                "is a multiple of conch's tile."
-            )
-
         def transform_w_q(x):
             assert isinstance(x, BasevLLMParameter)
             permute_param_layout_(x, input_dim=0, output_dim=1, packed_dim=0)
@@ -188,8 +171,8 @@ class ConchLinearKernel(MPLinearKernel):
         # conch's B/scale loads are unmasked, so pad N up to the tile width.
         # Non-persistent, one tensor-or-None buffer per tensor (Module._apply
         # passes buffers through fn, so a tuple would break Module.to()): the pads
-        # stay out of state_dict() and keep a stable address for CUDA graph replay,
-        # which is also why a reload cannot refresh them (see the guard above).
+        # stay out of state_dict() and keep a stable address for CUDA graph replay
+        # (weight updates of padded layers are refused).
         N = self.config.partition_weight_shape[1]
         pad = _conch_padded_width(N)
         if pad == 0:
@@ -211,8 +194,6 @@ class ConchLinearKernel(MPLinearKernel):
                 pad_cols(w_zp) if w_zp is not None else None,
                 persistent=False,
             )
-        # Survives the reload path's tensor deletion; guards the second pass.
-        layer._conch_padded_once = pad != 0
 
     def apply_weights(
         self,

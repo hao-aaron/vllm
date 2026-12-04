@@ -1362,8 +1362,7 @@ def test_m2n_transfer_with_per_parameter_source_meshes():
 
 
 @pytest.fixture(autouse=True)
-def _direct_reload_mode(monkeypatch):
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
+def _reset_update_flag(monkeypatch):
     monkeypatch.setattr(lifecycle, "_weight_update_active", False)
 
 

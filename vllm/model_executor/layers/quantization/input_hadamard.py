@@ -19,7 +19,7 @@ from vllm.model_executor.layers.linear import (
     LinearMethodBase,
     register_weight_loader_v2_supported_method,
 )
-from vllm.model_executor.utils import set_weight_attrs
+from vllm.model_executor.utils import retire_parameter, set_weight_attrs
 
 logger = init_logger(__name__)
 
@@ -67,7 +67,7 @@ class InputHadamardLinearMethod(LinearMethodBase):
     quantization. Otherwise the weight arrives already rotated: with
     `stored_rotation` the checkpoint also stores an int8 `input_rotation`
     tensor holding the unnormalized (+-1) Sylvester matrix, which is checked
-    and then dropped; without, the weight loaders rotate it.
+    and then retired; without, the weight loaders rotate it.
 
     The activation rotation runs in PyTorch unless the wrapped method takes it
     over through `InputHadamardFusable`.
@@ -154,7 +154,7 @@ class InputHadamardLinearMethod(LinearMethodBase):
                         "The checkpoint did not provide the input_rotation of an "
                         "online-rotated layer."
                     )
-                del layer.input_rotation
+                retire_parameter(layer, "input_rotation")  # reloads load it again
         self.quant_method.process_weights_after_loading(layer)
         layer.input_hadamard_fused = isinstance(
             self.quant_method, InputHadamardFusable

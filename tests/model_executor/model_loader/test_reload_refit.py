@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Refit equals fresh for direct weight reload (`VLLM_RELOAD_MODE=direct`).
+"""Refit equals fresh for direct weight reload.
 
 An engine that cold-started on checkpoint A, with CUDA graphs captured,
 reloads B and then A through the worker's weight-update session, in
 device-tensor chunks, optionally inside a level-2 sleep. After each reload,
 on every rank:
 - every tensor and scalar reachable from the model equals the reference
-  (B: a fresh engine started in layerwise mode, or in the default mode for
-  online quantization; A: its own cold start);
+  (B: a fresh engine started on B; A: its own cold start);
 - no tensor moved; cold-start storages are kept alive, so a free and
   reallocation shows as a move;
 - no allocator block appeared or disappeared, and the peak stays bounded;
@@ -57,7 +56,7 @@ from vllm.v1.engine.async_llm import AsyncLLM
 BATCH_SIZE = 16  # tensors per `load_weights` call, as one transfer chunk
 MAX_DEPTH = 8  # attribute hops from a registered module
 # compared by address only: runtime state (KV/Mamba caches, EPLB statistics),
-# and what differs between engines by construction (direct-mode bookkeeping,
+# and what differs between engines by construction (direct reload bookkeeping,
 # compile state and paths, a memo filled by cold-start backend selection)
 NOT_COMPARED = (
     ".kv_cache",
@@ -183,9 +182,9 @@ def _active_blocks() -> set[tuple[int, int]]:
 
 
 def _stream_reload(worker, folder: str) -> dict:
-    """Reload `folder` through the worker's weight-update session; return the
-    mode seen inside it, the allocator blocks it added or freed, and whether
-    its peak stayed within a chunk plus twice the largest transformed
+    """Reload `folder` through the worker's weight-update session; return
+    whether it reloaded directly, the allocator blocks it added or freed, and
+    whether its peak stayed within a chunk plus twice the largest transformed
     parameter (embeddings aren't), plus a few full-precision copies of the
     largest such tensor when layers quantize on load."""
     weights = safetensors_weights_iterator(_safetensors(folder), use_tqdm_on_load=False)
@@ -204,7 +203,7 @@ def _stream_reload(worker, folder: str) -> dict:
     torch.accelerator.reset_peak_memory_stats()
 
     worker.start_weight_update()
-    mode = "direct" if direct_reload_active(model) else "layerwise"
+    direct = direct_reload_active(model)
     with set_current_vllm_config(worker.vllm_config):
         while batch := [
             (n, t.to(worker.device)) for n, t in itertools.islice(weights, BATCH_SIZE)
@@ -229,7 +228,7 @@ def _stream_reload(worker, folder: str) -> dict:
     torch.accelerator.synchronize()
     after = _active_blocks()
     return {
-        "mode": mode,
+        "direct": direct,
         "new_blocks": sorted(after - before),
         "freed_blocks": sorted(before - after),
         "peak_bounded": peak
@@ -357,8 +356,7 @@ ENGINE_KWARGS = dict(
 
 
 @asynccontextmanager
-async def _engine(model: str, case: "RefitCase", mode: str, monkeypatch):
-    monkeypatch.setenv("VLLM_RELOAD_MODE", mode)
+async def _engine(model: str, case: "RefitCase"):
     engine = AsyncLLM.from_engine_args(
         AsyncEngineArgs(
             model=model,
@@ -501,6 +499,17 @@ REFIT_CASES = [
         engine=dict(quantization="fp8_per_tensor"),
     ),
     RefitCase(
+        "qwen3-lora",
+        "bf16-online-fp8",
+        "Qwen/Qwen3-0.6B",
+        engine=dict(
+            enable_lora=True,
+            enable_lora_embedding_modules=True,
+            quantization="fp8_per_tensor",
+        ),
+        marks=NIGHTLY,
+    ),
+    RefitCase(
         "deepseek-v3",
         "bf16-online-fp8-block",
         DEEPSEEK_V3,
@@ -592,9 +601,7 @@ async def test_refit_equals_fresh(
     folder_a, folder_b, unchanged = checkpoints(case)
 
     if case.reference_key not in references:
-        # layerwise would build the online methods, not the checkpoint ones
-        fresh_mode = "auto" if "online" in case.quant else "layerwise"
-        async with _engine(folder_b, case, fresh_mode, monkeypatch) as fresh:
+        async with _engine(folder_b, case) as fresh:
             # generate first: lazily cached attributes are then set everywhere
             fresh_tokens = await _generate(fresh, case)
             fresh_digests, _, _ = zip(*await _rpc(fresh, _inspect))
@@ -602,8 +609,7 @@ async def test_refit_equals_fresh(
     fresh_b, fresh_b_tokens = references[case.reference_key]
 
     result: dict[str, object] = {"unchanged_in_b": unchanged}
-    # the default mode: direct with weight updates
-    async with _engine(folder_a, case, "auto", monkeypatch) as engine:
+    async with _engine(folder_a, case) as engine:
         cold_a_tokens = await _generate(engine, case)
         cold_a, ptrs, walked = zip(*await _rpc(engine, _inspect, True))
         result["walk_found_off_registry"] = list(walked)
@@ -641,7 +647,7 @@ async def test_refit_equals_fresh(
         result[f"reload_{name}_differs"] = per_rank
     # one assert, so a failure reports everything
     ranks = case.num_gpus
-    reload = dict(mode="direct", new_blocks=[], freed_blocks=[], peak_bounded=True)
+    reload = dict(direct=True, new_blocks=[], freed_blocks=[], peak_bounded=True)
     sleep = {"_slept": True, "_woke": True} if case.sleep else {}
     assert result == {
         "unchanged_in_b": [],

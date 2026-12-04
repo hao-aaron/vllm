@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Direct weight reload (`VLLM_RELOAD_MODE=direct`, or `auto` where it applies).
+"""Direct weight reload, the only way checkpoint-format weight updates reload.
 
-Cold start records each tensor's checkpoint layout before post-load processing
-(PWAL). `begin` views re-laid-out tensors back to that layout on their
-storage and undoes the renames PWAL made, the loaders write the checkpoint in
-place, and `finish` reruns PWAL, which must keep addresses (captured CUDA
-graphs) and refill derived tensors.
+With weight updates enabled (`direct_reload_enabled`), cold start records
+each tensor's checkpoint layout before post-load processing (PWAL). `begin`
+views re-laid-out tensors back to that layout on their storage and undoes the
+renames PWAL made, the loaders write the checkpoint in place, and `finish`
+reruns PWAL, which must keep addresses (captured CUDA graphs) and refill
+derived tensors.
 Between `begin` and a successful `finish` the model must not run; there is
 no rollback, the next full update repairs it.
 
@@ -28,7 +29,6 @@ from fnmatch import fnmatchcase
 
 import torch
 
-import vllm.envs as envs
 from vllm.config import ModelConfig, VllmConfig, get_current_vllm_config_or_none
 from vllm.logger import init_logger
 from vllm.model_executor.layers.quantization.base_config import QuantizeMethodBase
@@ -37,18 +37,22 @@ from vllm.model_executor.utils import (
     storage_view,
 )
 
+from .types import WeightReloadValidator
+
 logger = init_logger(__name__)
 
 __all__ = [
     "begin_direct_reload",
+    "check_reload_refusal",
     "direct_reload_active",
     "direct_reload_enabled",
     "direct_reload_refusal",
     "finish_direct_reload",
     "loadable_tensors",
     "mark_loaded",
+    "quantizes_on_load_enabled",
     "record_checkpoint_layout",
-    "reloads_directly",
+    "reload_refusal",
     "track_loaded_params",
 ]
 
@@ -92,31 +96,49 @@ def direct_reload_refusal(config: VllmConfig) -> str | None:
     return None
 
 
-def direct_reload_enabled() -> bool:
-    """Whether a model loaded now records its checkpoint layout to reload directly."""
-    if envs.VLLM_RELOAD_MODE == "layerwise":
+def direct_reload_enabled(config: VllmConfig | None = None) -> bool:
+    """Whether a model loaded under `config` (default: the current one) records
+    its checkpoint layout: with `weight_transfer_config`, sleep mode (level 2
+    wakes by `reload_weights`), or fault tolerance with EPLB (scale-down
+    reloads from disk)."""
+    if config is None and (config := get_current_vllm_config_or_none()) is None:
         return False
-    if envs.VLLM_RELOAD_MODE == "auto":
-        config = get_current_vllm_config_or_none()
-        if config is None or config.weight_transfer_config is None:
-            return False
-        if reason := direct_reload_refusal(config):
-            _log_layerwise(reason)
-            return False
-    return True
-
-
-def _log_layerwise(reason: str) -> None:
-    logger.info_once(
-        "Direct reload does not support %s: weight updates reload layerwise.",
-        reason,
-        scope="process",
+    model, parallel = config.model_config, config.parallel_config
+    return (
+        config.weight_transfer_config is not None
+        or (model is not None and model.enable_sleep_mode)
+        or (parallel.enable_fault_tolerance and parallel.enable_eplb)
     )
 
 
-def reloads_directly(model: torch.nn.Module) -> bool:
-    """Whether `model`'s updates reload directly: its cold start recorded a layout."""
-    return hasattr(model, "_ckpt_param_names")
+def quantizes_on_load_enabled(config: VllmConfig) -> bool:
+    """Whether online layers of `config`'s model may take checkpoint methods
+    that quantize on load, so that its weight updates reload directly."""
+    return direct_reload_enabled(config) and direct_reload_refusal(config) is None
+
+
+_NOT_RECORDED = (
+    "weight updates need weight_transfer_config (e.g. --weight-transfer-config "
+    '\'{"backend": "ipc"}\'), sleep mode or fault tolerance with EPLB at '
+    "startup, which records the checkpoint layout direct reload uses"
+)
+
+
+def reload_refusal(model: torch.nn.Module) -> str | None:
+    """Why checkpoint-format weight updates of `model` are refused, if they are."""
+    if hasattr(model, "_ckpt_param_names"):
+        return None
+    if reason := model.__dict__.get("_reload_refusal"):
+        return f"direct reload does not support {reason}"
+    if direct_reload_enabled():
+        return "its loader recorded no checkpoint layout at startup"
+    return _NOT_RECORDED
+
+
+def check_reload_refusal(model: torch.nn.Module) -> None:
+    """Raise, leaving `model` untouched, if its weight updates are refused."""
+    if reason := reload_refusal(model):
+        raise RuntimeError(f"weight update refused: {reason}")
 
 
 def direct_reload_active(model: torch.nn.Module) -> bool:
@@ -214,8 +236,29 @@ def _check_update_complete(model: torch.nn.Module, model_config: ModelConfig) ->
         )
 
 
+# Components a rerun of post-load processing leaves wrong, by class name (some
+# import platform-only kernels).
+_RUN_ONCE = {
+    "MuseSparkMegaMoEExperts": "its MegaMoE transform runs once",
+    "DeepseekV4AiterMegaMoEExperts": "its MegaMoE transform runs once",
+    "Step5MegaMoEExperts": "its MegaMoE transform runs once",
+    "Qwen4ExpPLEDiskOffloadEmbedding": "it serves rows from the startup files",
+}
+# Quant schemes, kernels and MoE experts whose post-load processing replaces the
+# checkpoint parameters (a new Parameter, or `.data` set to kernel buffers).
+_REPLACES_PARAMS = {
+    "CompressedTensorsW6A8Mxfp6",
+    "Rdna3W4A8MxFp4LinearKernel",
+    "FlashInferMoeEpExperts",
+}
+
+
 def _module_refusal(model: torch.nn.Module) -> str | None:
     """Why the model's modules cannot reload directly, if they cannot."""
+    from vllm.model_executor.kernels.linear.mixed_precision.conch import (
+        ConchLinearKernel,
+        _conch_padded_width,
+    )
     from vllm.model_executor.layers.quantization.humming import (
         HummingLinearMethod,
         HummingMoEMethod,
@@ -243,6 +286,35 @@ def _module_refusal(model: torch.nn.Module) -> str | None:
             # its post-load processing runs once per quant method (a guard on
             # the method, not the module): a reload would keep checkpoint bytes
             return f"humming ({name})"
+        if cls := next(
+            (c.__name__ for c in type(module).__mro__ if c.__name__ in _RUN_ONCE),
+            None,
+        ):
+            return f"{cls} ({name}): {_RUN_ONCE[cls]}"
+        # the scheme sits on the layer (compressed-tensors, Quark) or the method (INC)
+        scheme = getattr(module, "scheme", None) or getattr(method, "scheme", None)
+        kernel = getattr(scheme or method, "kernel", None) or getattr(
+            scheme, "ocp_mx_linear", None
+        )
+        parts = (scheme, kernel, getattr(method, "experts_cls", None))
+        if cls := next(
+            (
+                c.__name__
+                for p in parts
+                for c in (p if isinstance(p, type) else type(p)).__mro__
+                if c.__name__ in _REPLACES_PARAMS
+            ),
+            None,
+        ):
+            return f"{cls} ({name}): post-load processing replaces its parameters"
+        if isinstance(kernel, ConchLinearKernel) and _conch_padded_width(
+            kernel.config.partition_weight_shape[1]
+        ):
+            # post-load processing registers new padded copies on every pass
+            return f"padded conch W4A16 ({name})"
+        if type(getattr(module, "mono", None)).__name__ == "MonoDecodeLayer":
+            # DeepSeek-V4/V4.1 AMD --monokernel: unvalidated on a rerun
+            return f"--monokernel decode ({name})"
     return None
 
 
@@ -262,21 +334,29 @@ def bypassed_loaders(model: torch.nn.Module, preserved=()) -> list[str]:
     ]
 
 
-_LAYERWISE_HINT = "; start the engine with VLLM_RELOAD_MODE=layerwise"
-
-
 def _bypass_message(bypassed: list[str]) -> str:
     return (
         f"{bypassed[:3]} were not loaded through the weight loaders that "
-        "quantize them online, so they hold no quantized values" + _LAYERWISE_HINT
+        "quantize them online, so they hold no quantized values; the model must "
+        "load them through those loaders, or start without weight updates "
+        "(no weight_transfer_config, sleep mode or fault tolerance with EPLB)"
     )
 
 
-def check_reloadable(model: torch.nn.Module) -> None:
-    """Raise if cold start found the model can reload neither directly nor
-    layerwise (it still started, as without direct reload)."""
-    if reason := model.__dict__.get("_unreloadable"):
-        raise RuntimeError(f"weight update: {reason}")
+def _reload_refusal(model: torch.nn.Module) -> str | None:
+    """Why direct reload cannot update `model`, if it cannot."""
+    from vllm.model_executor.layers.quantization.online.loading import (
+        keeps_online_methods,
+    )
+
+    if is_weights_pre_processed():
+        return "pre-processed weights"  # already in runtime layout
+    if keeps_online_methods():
+        return "the weight cache"  # its daemon never reloads
+    config = get_current_vllm_config_or_none()
+    if config is not None and (reason := direct_reload_refusal(config)):
+        return reason
+    return _module_refusal(model)
 
 
 def record_checkpoint_layout(model: torch.nn.Module) -> None:
@@ -285,35 +365,24 @@ def record_checkpoint_layout(model: torch.nn.Module) -> None:
     no other model recorded first), and which parameter names hold checkpoint
     tensors.
     Runs once; reloads reuse the cold-start record."""
-    if hasattr(model, "_ckpt_param_names"):
+    if hasattr(model, "_ckpt_param_names") or "_reload_refusal" in model.__dict__:
         return
-    from vllm.model_executor.layers.quantization.online.loading import (
-        keeps_online_methods,
-    )
-
-    reason: str | None
     loaded = model.__dict__.get("_loaded_params", set())
-    if is_weights_pre_processed():
-        reason = "pre-processed weights"  # already in runtime layout
-    elif keeps_online_methods():
-        reason = "the weight cache"  # its daemon never reloads
-    elif loaded != set() and (bypassed := bypassed_loaders(model)):  # not dummy
-        # it would serve those values: known wrong, unlike a model that merely
-        # cannot reload (it starts, its first update fails)
+    if loaded != set() and (bypassed := bypassed_loaders(model)):  # not dummy
+        # it would serve those values: known wrong, unlike a refused model
+        # (it starts, its first update fails)
         raise RuntimeError(f"direct reload: {_bypass_message(bypassed)}")
-    elif (reason := _module_refusal(model)) and envs.VLLM_RELOAD_MODE == "direct":
-        raise RuntimeError(f"direct reload: {reason} is not supported")
-    if reason and any(getattr(m, "quantizes_on_load", False) for m in model.modules()):
-        # layerwise reload cannot run these loaders (they quantize on meta)
-        model._unreloadable = (
-            f"direct reload does not support {reason}, and layerwise reload "
-            "cannot run the loaders that quantize other layers" + _LAYERWISE_HINT
+    if reason := _reload_refusal(model):
+        model._reload_refusal = reason
+        config = get_current_vllm_config_or_none()
+        log = logger.info_once
+        if config is not None and config.weight_transfer_config is not None:
+            log = logger.warning_once  # updates were asked for
+        log(
+            "Weight updates will be refused: direct reload does not support %s.",
+            reason,
+            scope="process",
         )
-    if unreloadable := model.__dict__.get("_unreloadable"):
-        logger.warning("%s", unreloadable)  # it serves, but cannot update
-        return
-    if reason:
-        _log_layerwise(reason)
         return
     # what cold start loaded, every update must load again; after a dummy
     # start (nothing loaded) the first update sets it
@@ -419,8 +488,10 @@ def begin_direct_reload(model: torch.nn.Module) -> None:
     Everything that can refuse the reload is checked first and raises with
     the model untouched. Once this returns, the model holds checkpoint-layout
     bytes until a finish succeeds."""
-    if not hasattr(model, "_ckpt_param_names"):
-        raise RuntimeError("direct reload: no checkpoint layout was recorded")
+    check_reload_refusal(model)
+    for module in model.modules():
+        if isinstance(module, WeightReloadValidator):
+            module.validate_weight_reload()
     _check_params_kept(model)
     views = _checkpoint_views(model)
 

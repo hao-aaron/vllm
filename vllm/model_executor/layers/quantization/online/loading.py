@@ -215,8 +215,9 @@ _keep_online_methods: ContextVar[bool] = ContextVar(
 
 @contextmanager
 def keep_online_methods() -> Iterator[None]:
-    """Build with the online methods (layerwise reload): for model classes
-    that load around their weight loaders, and the weight cache's layout."""
+    """Build with the online methods (weight updates refused): for model
+    classes that load around their weight loaders, and the weight cache's
+    layout."""
     token = _keep_online_methods.set(True)
     try:
         yield
@@ -229,25 +230,23 @@ def keeps_online_methods() -> bool:
 
 
 def auto_quantizes_on_load(config_cls: type) -> bool:
-    """Under `VLLM_RELOAD_MODE=auto`, whether nothing model-wide keeps the model
-    being built (quantized by a `config_cls` config) off the checkpoint methods."""
-    import vllm.envs as envs
+    """Whether nothing model-wide keeps the model being built (quantized by a
+    `config_cls` config) off the checkpoint methods that quantize on load."""
     from vllm.config import get_current_vllm_config_or_none
     from vllm.model_executor.model_loader.reload.direct import (
-        direct_reload_enabled,
+        quantizes_on_load_enabled,
     )
 
     config = get_current_vllm_config_or_none()
     return not (
-        envs.VLLM_RELOAD_MODE != "auto"
-        or keeps_online_methods()
+        keeps_online_methods()
         or config is None
         # requantizes a checkpoint (a model's copy of the config is fine)
         or not isinstance(config.quant_config, config_cls)
         # vision towers' widths are not checked
         or config.model_config.is_multimodal_model
         or config.parallel_config.enable_eplb  # its expert reload is layerwise
-        or not direct_reload_enabled()
+        or not quantizes_on_load_enabled(config)
     )
 
 

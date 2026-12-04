@@ -25,11 +25,8 @@ from vllm.model_executor.layers.quantization.online.mxfp4 import (
     Mxfp4OnlineLinearMethod,
 )
 from vllm.model_executor.layers.quantization.utils.quant_utils import kMxfp4Dynamic
-from vllm.model_executor.model_loader.reload.layerwise import (
-    finalize_layerwise_reload,
-    initialize_layerwise_reload,
-    record_metadata_for_reloading,
-)
+from vllm.model_executor.model_loader.reload import finish_reload, start_reload
+from vllm.model_executor.model_loader.utils import process_weights_after_loading
 from vllm.model_executor.model_loader.weight_utils import default_weight_loader
 from vllm.model_executor.utils import replace_parameter, set_weight_attrs
 from vllm.platforms import current_platform
@@ -111,14 +108,14 @@ def test_rotates_weight_once_and_input_on_apply():
     layer.weight.data.copy_(w)
 
     method.process_weights_after_loading(layer)
-    method.process_weights_after_loading(layer)  # e.g. after layerwise loading
+    method.process_weights_after_loading(layer)  # a second pass is a no-op
 
     h = hadamard_matrix(32, w.device)
     torch.testing.assert_close(layer.processed_weight, block_hadamard_rotate(w, h))
     torch.testing.assert_close(method.apply(layer, x), x @ w.T, rtol=1e-4, atol=1e-4)
 
 
-def test_checkpoint_rotation_is_checked_and_dropped():
+def test_checkpoint_rotation_is_checked_and_retired():
     layer, method = _make_layer(rotate_weight=False)
     set_random_seed(0)
     w = torch.randn(16, 128)
@@ -130,7 +127,7 @@ def test_checkpoint_rotation_is_checked_and_dropped():
 
     method.process_weights_after_loading(layer)
 
-    assert not hasattr(layer, "input_rotation")
+    assert layer.input_rotation.retired  # kept for the next update to load
     torch.testing.assert_close(method.apply(layer, x), x @ w.T, rtol=1e-4, atol=1e-4)
 
 
@@ -145,10 +142,10 @@ def test_rejects_non_sylvester_and_missing_rotation():
 
 
 @pytest.mark.parametrize("rotate_weight", [True, False])
-def test_layerwise_reload(rotate_weight: bool, default_vllm_config):
-    """Reloading reruns the weight rotation, or the input_rotation check and
-    drop, on the new weights, and keeps the processed tensors in place."""
-    default_vllm_config.model_config = ModelConfig()
+def test_reload(rotate_weight: bool, weight_updates):
+    """Reloading reruns the weight rotation, or the input_rotation check, on
+    the new weights, and keeps the processed tensors in place."""
+    model_config = weight_updates.model_config = ModelConfig()
     layer = torch.nn.Module()
     layer.weight_loader = default_weight_loader
     method = InputHadamardLinearMethod(_DenseOnlineMethod(), 32, rotate_weight)
@@ -157,7 +154,6 @@ def test_layerwise_reload(rotate_weight: bool, default_vllm_config):
     )
     layer.quant_method = method
     model = torch.nn.Sequential(layer)
-    record_metadata_for_reloading(model)
     h = hadamard_matrix(32, torch.device("cpu"))
     signs = (h * 32**0.5).round().to(torch.int8)
 
@@ -170,17 +166,21 @@ def test_layerwise_reload(rotate_weight: bool, default_vllm_config):
 
     set_random_seed(0)
     load(torch.randn(16, 128))
-    method.process_weights_after_loading(layer)
+    process_weights_after_loading(model, model_config, torch.device("cpu"))
     weight = layer.weight
     w = torch.randn(16, 128)
     x = torch.randn(4, 128)
 
-    initialize_layerwise_reload(model)
+    start_reload(model)
     load(w)
-    finalize_layerwise_reload(model, default_vllm_config.model_config)
+    finish_reload(model, model_config, torch.device("cpu"))
 
     assert layer.weight is weight
-    assert not hasattr(layer, "input_rotation")
+    assert (
+        not hasattr(layer, "input_rotation")
+        if rotate_weight
+        else (layer.input_rotation.retired)
+    )
     torch.testing.assert_close(layer.weight, block_hadamard_rotate(w, h))
     torch.testing.assert_close(method.apply(layer, x), x @ w.T, rtol=1e-4, atol=1e-4)
 

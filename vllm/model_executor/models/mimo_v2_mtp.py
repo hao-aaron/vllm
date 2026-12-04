@@ -222,7 +222,7 @@ class MiMoV2MultiTokenPredictor(nn.Module):
 
 class MiMoV2MTP(nn.Module):
     # its fused `qkv_proj` loads with `default_weight_loader`
-    reloads_online_quant_layerwise = True
+    keeps_online_quant_methods = True
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
         super().__init__()

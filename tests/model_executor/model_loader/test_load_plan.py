@@ -52,8 +52,7 @@ U8, E8M0, E4M3 = torch.uint8, torch.float8_e8m0fnu, torch.float8_e4m3fn
 
 
 @pytest.fixture(autouse=True)
-def _direct_mode(monkeypatch):
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
+def _updates(monkeypatch, weight_updates):
     # several tests start a reload they never finish; restore the flag after each
     monkeypatch.setattr(lifecycle, "_weight_update_active", False)
 
@@ -335,7 +334,7 @@ def _toy_model():
 def test_planned_update_is_checked_for_completeness():
     """Names the plan copies count as loaded; one left out fails at finish."""
     model = _toy_model()
-    track_loaded_params(model)  # as a direct-mode cold start does
+    track_loaded_params(model)  # as a cold start with weight updates does
     model.load_weights(_checkpoint(_TOY_SHAPES, seed=0).items())
     process_weights_after_loading(model, _MODEL_CONFIG, _CPU)
     start_reload(model)
@@ -898,11 +897,11 @@ def test_load_planned_retries_a_failed_batch_pair_by_pair(monkeypatch):
         load_planned(model, plan, new.items())
 
 
-def test_layerwise_mode_is_refused(monkeypatch):
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "layerwise")
+def test_refused_weight_updates_are_refused(weight_updates):
+    weight_updates.weight_transfer_config = None  # cold start records nothing
     make, shapes = _single(None)
     model = _cold_start(make, _checkpoint(shapes, 0))
-    with pytest.raises(RuntimeError, match="reloads layerwise"):
+    with pytest.raises(RuntimeError, match="weight update refused"):
         plan_loads(model, _metadata(shapes))
 
 

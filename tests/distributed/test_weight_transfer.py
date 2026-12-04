@@ -318,7 +318,6 @@ class TestNCCLEngineParsing:
         import vllm.distributed.weight_transfer.nccl_engine as nccl_engine_mod
         import vllm.model_executor.model_loader.reload as reload_mod
 
-        monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
         monkeypatch.setattr(
             nccl_engine_mod, "worker_init_process_group", lambda info, pc: MagicMock()
         )
@@ -379,7 +378,7 @@ class TestNCCLEngineParsing:
         assert [c[0] for c in calls] == ["start", "plan", "start"]
         assert engine._plan is None
 
-    @pytest.mark.parametrize("refusal", ["layerwise", "eplb"])
+    @pytest.mark.parametrize("refusal", ["unrecorded", "eplb"])
     def test_use_load_plan_refusal_at_init_leaves_the_model(self, monkeypatch, refusal):
         """A configuration no plan supports is refused at init, after the
         group forms (then destroyed) and before any `start_reload` changes the
@@ -389,15 +388,12 @@ class TestNCCLEngineParsing:
             record_checkpoint_layout,
         )
 
-        monkeypatch.setenv(
-            "VLLM_RELOAD_MODE", "layerwise" if refusal == "layerwise" else "direct"
-        )
         group = MagicMock()
         monkeypatch.setattr(
             nccl_engine_mod, "worker_init_process_group", lambda info, pc: group
         )
         model = _module_with(("w", torch.arange(6.0).view(2, 3)))
-        if refusal == "eplb":  # a layerwise cold start records no layout
+        if refusal == "eplb":  # else cold start recorded no layout
             record_checkpoint_layout(model)
         model.w.data = model.w.data.t()  # post-load processing re-laid it out
         if refusal == "eplb":
@@ -409,7 +405,7 @@ class TestNCCLEngineParsing:
             torch.device("cpu"),
             model,
         )
-        match = "reloads layerwise" if refusal == "layerwise" else "EPLB"
+        match = "weight update refused" if refusal == "unrecorded" else "EPLB"
         with pytest.raises(RuntimeError, match=match):
             engine.init_transfer_engine(
                 NCCLWeightTransferInitInfo(
@@ -423,8 +419,7 @@ class TestNCCLEngineParsing:
             )
         group.destroy.assert_called_once()
         assert engine.model_update_group is None
-        assert model.w.device.type == "cpu"  # not moved to meta (layerwise)
-        assert model.w.shape == (3, 2)  # not viewed back (direct)
+        assert model.w.shape == (3, 2)  # not viewed back
         assert not hasattr(model, "_direct_reload_begun")
 
     @pytest.mark.parametrize("draft", [False, True])
@@ -1513,7 +1508,7 @@ def _sparse_disk_model(weights):
         return loaded
 
     model.load_weights = load_weights
-    track_loaded_params(model)  # as a direct-mode cold start does
+    track_loaded_params(model)  # as a cold start with weight updates does
     model.load_weights(weights.items())
     process_weights_after_loading(model, _SPARSE_DISK_MODEL_CONFIG, torch.device("cpu"))
     return model
@@ -1599,12 +1594,11 @@ class _SparseDiskServer:
 
 
 @pytest.fixture
-def _sparse_disk(tmp_path, monkeypatch):
+def _sparse_disk(tmp_path, monkeypatch, weight_updates):
     """A checkpoint, a patch directory and one server whose trainer published
     and sent both versions."""
     from vllm.model_executor.model_loader.reload import lifecycle
 
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
     monkeypatch.setattr(lifecycle, "_weight_update_active", False)
     monkeypatch.setattr(sparse_disk_engine, "_APPLY_CHUNK", 3)  # chunks cut names
     checkpoint, patch_dir = tmp_path / "checkpoint", tmp_path / "patches"

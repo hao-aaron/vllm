@@ -41,6 +41,8 @@ def config_refusal(vllm_config: VllmConfig) -> str | None:
         (pc.tensor_parallel_size == 4, f"TP {pc.tensor_parallel_size} != 4"),
         (pc.data_parallel_size == 1, "DP > 1"),
         (pc.pipeline_parallel_size == 1, "PP > 1"),
+        # the runner packs the draft weights once; a weight update would not reach it
+        (vllm_config.weight_transfer_config is None, "weight transfer"),
         (spec is not None and spec.method == "dspark", "no DSpark draft"),
         (
             spec is not None and spec.num_speculative_tokens == layout.QPR,

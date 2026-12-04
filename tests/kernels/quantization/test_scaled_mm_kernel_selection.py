@@ -291,8 +291,8 @@ def test_aiter_int8_per_tensor_weight_selection_and_loading(
 )
 @pytest.mark.parametrize(
     "scheme_kind",
-    ["fbgemm_fp8", "modelopt_pc_pt", "online_reload"],
-    ids=["fbgemm", "modelopt", "online_reload"],
+    ["fbgemm_fp8", "modelopt_pc_pt"],
+    ids=["fbgemm", "modelopt"],
 )
 @pytest.mark.parametrize(
     "target_kernel_name",
@@ -309,23 +309,17 @@ def test_fbgemm_and_modelopt_fp8_select_aiter_ptpc_kernels_and_canonicalize_scal
     default_vllm_config,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """FBGEMMFp8, ModelOpt PcPt, and Online fp8_per_channel direct reload must
-    emit kFp8StaticChannelSym so all three AITER PTPC kernels select cleanly,
-    canonicalize 1-D (N,) and 2-D scales, preserve 3-D activation shapes, and
-    keep addresses across direct reloads.
-    """
+    """FBGEMMFp8 and ModelOpt PcPt emit kFp8StaticChannelSym so all three AITER
+    PTPC kernels select, canonicalize 1-D and 2-D scales, keep 3-D activation
+    shapes, and keep addresses across direct reloads."""
     from tests.single_rank_group import SingleRankGroup, override_parallel_groups
     from vllm._aiter_ops import rocm_aiter_ops
     from vllm.config import ModelConfig
-    from vllm.config.quantization import QuantizationConfigArgs
     from vllm.model_executor.kernels.linear.scaled_mm import aiter as aiter_mod
     from vllm.model_executor.layers.fusion.quant_activation import get_input_quant_key
     from vllm.model_executor.layers.linear import ReplicatedLinear
     from vllm.model_executor.layers.quantization import fbgemm_fp8 as fbgemm_mod
     from vllm.model_executor.layers.quantization import modelopt as modelopt_mod
-    from vllm.model_executor.layers.quantization.online.base import (
-        OnlineQuantizationConfig,
-    )
     from vllm.model_executor.layers.quantization.utils.quant_utils import (
         kFp8DynamicTokenSym,
         kFp8StaticChannelSym,
@@ -370,18 +364,12 @@ def test_fbgemm_and_modelopt_fp8_select_aiter_ptpc_kernels_and_canonicalize_scal
             quant_config = fbgemm_mod.FBGEMMFp8Config(
                 ignore_list=[], input_scale_ub=1200.0
             )
-        elif scheme_kind == "modelopt_pc_pt":
+        else:
             quant_config = modelopt_mod.ModelOptFp8Config(
                 quant_method="FP8_PER_CHANNEL_PER_TOKEN",
                 is_checkpoint_fp8_serialized=True,
                 kv_cache_quant_method=None,
                 exclude_modules=[],
-            )
-        else:
-            assert scheme_kind == "online_reload"
-            monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
-            quant_config = OnlineQuantizationConfig(
-                QuantizationConfigArgs(linear="fp8_per_channel")
             )
 
         def _build_and_load(seed: int):
@@ -412,29 +400,18 @@ def test_fbgemm_and_modelopt_fp8_select_aiter_ptpc_kernels_and_canonicalize_scal
                 selected = method.kernel
                 assert get_input_quant_key(layer) == kFp8DynamicTokenSym
                 scale_shape = (n_out,)
-                if scheme_kind == "online_reload":
-                    assert getattr(layer, "quantizes_on_load", False) is True
             assert type(selected) is target_kernel
 
             record_checkpoint_layout(layer)
             torch.manual_seed(seed)
-            if scheme_kind == "online_reload":
-                w_bf16 = torch.randn(
-                    n_out, k_in, dtype=torch.bfloat16, device=device
-                ) * 0.5 + (seed * 0.25)
-                layer.weight.weight_loader(layer.weight, w_bf16)
-                assert layer.weight_scale.shape == (n_out,)
-                w_ckpt = layer.weight.detach().clone()
-                ws_ckpt = layer.weight_scale.detach().clone()
-            else:
-                w_ckpt = (torch.randn(n_out, k_in, device=device) * 0.5).to(
-                    torch.float8_e4m3fn
-                )
-                ws_ckpt = torch.linspace(
-                    0.1, 1.0, n_out, dtype=torch.float32, device=device
-                ).reshape(scale_shape) + (seed * 0.25)
-                layer.weight.weight_loader(layer.weight, w_ckpt)
-                layer.weight_scale.weight_loader(layer.weight_scale, ws_ckpt)
+            w_ckpt = (torch.randn(n_out, k_in, device=device) * 0.5).to(
+                torch.float8_e4m3fn
+            )
+            ws_ckpt = torch.linspace(
+                0.1, 1.0, n_out, dtype=torch.float32, device=device
+            ).reshape(scale_shape) + (seed * 0.25)
+            layer.weight.weight_loader(layer.weight, w_ckpt)
+            layer.weight_scale.weight_loader(layer.weight_scale, ws_ckpt)
             process_weights_after_loading(
                 layer, default_vllm_config.model_config, device
             )
@@ -481,24 +458,15 @@ def test_fbgemm_and_modelopt_fp8_select_aiter_ptpc_kernels_and_canonicalize_scal
 
         begin_direct_reload(layer)
         torch.manual_seed(1)
-        if scheme_kind == "online_reload":
-            w_bf16_new = (
-                torch.randn(n_out, k_in, dtype=torch.bfloat16, device=device) * 0.5
-                + 0.25
+        w_new = (torch.randn(n_out, k_in, device=device) * 0.5).to(torch.float8_e4m3fn)
+        ws_new = (
+            torch.linspace(0.1, 1.0, n_out, dtype=torch.float32, device=device).reshape(
+                ws_cold.shape
             )
-            layer.weight.weight_loader(layer.weight, w_bf16_new)
-        else:
-            w_new = (torch.randn(n_out, k_in, device=device) * 0.5).to(
-                torch.float8_e4m3fn
-            )
-            ws_new = (
-                torch.linspace(
-                    0.1, 1.0, n_out, dtype=torch.float32, device=device
-                ).reshape(ws_cold.shape)
-                + 0.25
-            )
-            layer.weight.weight_loader(layer.weight, w_new)
-            layer.weight_scale.weight_loader(layer.weight_scale, ws_new)
+            + 0.25
+        )
+        layer.weight.weight_loader(layer.weight, w_new)
+        layer.weight_scale.weight_loader(layer.weight_scale, ws_new)
         finish_direct_reload(layer, default_vllm_config.model_config, device)
 
         fresh_layer, _, _ = _build_and_load(seed=1)

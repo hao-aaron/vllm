@@ -294,6 +294,16 @@ def default_vllm_config():
         yield config
 
 
+@pytest.fixture
+def weight_updates(default_vllm_config):
+    """`default_vllm_config` with runtime weight updates enabled, so cold starts
+    record the checkpoint layout direct reload needs."""
+    from vllm.config import WeightTransferConfig
+
+    default_vllm_config.weight_transfer_config = WeightTransferConfig(backend="ipc")
+    return default_vllm_config
+
+
 @pytest.fixture()
 def should_do_global_cleanup_after_test(request) -> bool:
     """Allow subdirectories to skip global cleanup by overriding this fixture.

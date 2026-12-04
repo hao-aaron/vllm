@@ -1359,7 +1359,7 @@ class MuseSparkModel(LlamaModel):
 
 class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
     # its QKVO gate loads around its weight loader unless online (meta) weights
-    reloads_online_quant_layerwise = True
+    keeps_online_quant_methods = True
     model_cls = MuseSparkModel
     decoder_layer_cls = MuseSparkDecoderLayer
     supported_quantization_configs: tuple[type[QuantizationConfig], ...] = (

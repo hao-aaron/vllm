@@ -100,10 +100,9 @@ def test_no_retie_without_checkpoint_override():
 
 @pytest.mark.cpu_test
 @pytest.mark.usefixtures("dist_init")
-def test_direct_reload_keeps_cold_start_tying(monkeypatch):
+def test_direct_reload_keeps_cold_start_tying(weight_updates):
     """A direct reload does not re-tie: once lm_head is the input embeddings,
     every later update's lm_head would be dropped."""
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
     model_config = make_model_config(untied_by_checkpoint=True)
     device = torch.device("cpu")
     model = UntiedModel()
@@ -125,10 +124,9 @@ def test_direct_reload_keeps_cold_start_tying(monkeypatch):
 
 @pytest.mark.cpu_test
 @pytest.mark.usefixtures("dist_init")
-def test_direct_reload_of_retied_head_under_lora(monkeypatch):
+def test_direct_reload_of_retied_head_under_lora(weight_updates):
     """A re-tied lm_head is delivered through the embeddings even after LoRA
     renames them `embed_tokens.base_layer.weight`."""
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
     model_config = make_model_config(untied_by_checkpoint=True)
     device = torch.device("cpu")
     model = UntiedModel()

@@ -1432,7 +1432,7 @@ class K2HorizonForCausalLM(
     nn.Module, SupportsPP, SupportsLoRA, SupportsEagle, SupportsEagle3, MixtureOfExperts
 ):
     # `v_experts` load with `default_weight_loader`, not their weight loaders
-    reloads_online_quant_layerwise = True
+    keeps_online_quant_methods = True
     packed_modules_mapping = {
         "qkv_proj": [
             "q_proj",

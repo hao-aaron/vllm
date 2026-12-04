@@ -17,6 +17,7 @@ from vllm.model_executor.model_loader.base_loader import (
 from vllm.model_executor.model_loader.weight_utils import finalize_model_weights
 from vllm.model_executor.utils import weights_already_processed
 
+from .direct import check_reload_refusal
 from .lifecycle import finish_reload, start_reload
 from .types import WeightReloadValidator
 
@@ -83,6 +84,13 @@ def reload_weights(
             "to avoid weight reloading errors"
         )
 
+    model_loader = _get_reload_loader(model, vllm_config.load_config)
+    if (
+        is_checkpoint_format
+        and type(model_loader).reload_model is BaseModelLoader.reload_model
+    ):
+        check_reload_refusal(model)  # before `model_config` is rewritten
+
     model_config = vllm_config.model_config
     if weights_path is not None:
         # The revision and any object-storage `model_weights` source
@@ -92,7 +100,6 @@ def reload_weights(
         model_config.model_weights = ""
         model_config.revision = None
 
-    model_loader = _get_reload_loader(model, vllm_config.load_config)
     model_loader.reload_model(
         vllm_config, model_config, model, is_checkpoint_format=is_checkpoint_format
     )

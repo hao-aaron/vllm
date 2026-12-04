@@ -518,18 +518,6 @@ class GptOssModel(nn.Module, EagleModelMixin):
             self.norm = RMSNorm(self.config.hidden_size, eps=1e-5)
         else:
             self.norm = PPMissingLayer()
-        # The checkpoint expert methods direct reload uses do not fit gpt-oss
-        # yet (e.g. MXFP4 serves wrong outputs).
-        # Redundant once `reloads_online_quant_layerwise` keeps gpt-oss online.
-        if any(
-            isinstance(m, GptOssRoutedExperts)
-            and getattr(m, "quantizes_on_load", False)
-            for m in self.modules()
-        ):
-            raise NotImplementedError(
-                "gpt-oss does not support online expert quantization with "
-                "VLLM_RELOAD_MODE=direct"
-            )
         # measured: other schemes serve wrong outputs (perplexity 23 for
         # fp8_per_channel, 29 for mxfp4, 145 for nvfp4, vs 2.6 in BF16)
         validated = (Fp8PerTensorOnlineMoEMethod, Fp8PerBlockOnlineMoEMethod)
@@ -1366,7 +1354,7 @@ class GptOssForCausalLM(
 ):
     is_3d_moe_weight: typing.ClassVar[bool] = True
     # the checkpoint expert methods do not fit its experts
-    reloads_online_quant_layerwise: typing.ClassVar[bool] = True
+    keeps_online_quant_methods: typing.ClassVar[bool] = True
     packed_modules_mapping = {"qkv_proj": ["q_proj", "k_proj", "v_proj"]}
 
     hf_to_vllm_mapper = WeightsMapper(

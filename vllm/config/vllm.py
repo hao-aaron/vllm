@@ -606,11 +606,13 @@ class VllmConfig:
             model_config.quantization in ONLINE_QUANT_SHORTHAND_NAMES
             or model_config.quantization_config is not None  # composed online
         ):
-            # direct reload swaps online quant methods for checkpoint methods
-            transfer = self.weight_transfer_config
+            from vllm.model_executor.model_loader.reload.direct import (
+                quantizes_on_load_enabled,
+            )
+
+            # weight updates swap online quant methods for checkpoint methods
             factors["reload"] = {
-                "mode": envs.VLLM_RELOAD_MODE,
-                "transfer": None if transfer is None else transfer.backend,
+                "quantizes_on_load": quantizes_on_load_enabled(self),
                 # the weight cache keeps the online methods
                 "load_format": self.load_config.load_format,
             }
@@ -1350,32 +1352,25 @@ class VllmConfig:
             )
 
     def _verify_direct_reload_compat(self) -> None:
-        """Reject configurations that direct weight reload cannot support."""
-        transfer = self.weight_transfer_config
-        needs_direct = transfer is not None and transfer.backend == "sharded_rdt"
-        mode = envs.VLLM_RELOAD_MODE
-        if needs_direct and mode == "layerwise":
-            raise ValueError(
-                "The sharded_rdt weight-transfer backend requires direct reload "
-                "(VLLM_RELOAD_MODE=auto or direct)."
+        """Warn about the removed reload mode, and reject sharded_rdt
+        configurations direct reload refuses (it plans at its first update)."""
+        if envs.is_set("VLLM_RELOAD_MODE"):
+            logger.warning_once(
+                "VLLM_RELOAD_MODE is deprecated and ignored, and will be removed "
+                "in the next release: weight updates always reload directly."
             )
-        # imported only when needed: it loads the model loaders
-        if mode != "direct" and not needs_direct:
+        transfer = self.weight_transfer_config
+        if transfer is None or transfer.backend != "sharded_rdt":
             return
+        # imported only when needed: it loads the model loaders
         from vllm.model_executor.model_loader.reload.direct import (
             direct_reload_refusal,
         )
 
-        reason = direct_reload_refusal(self)
-        if reason and needs_direct:
+        if reason := direct_reload_refusal(self):
             raise ValueError(
                 "The sharded_rdt weight-transfer backend requires direct "
                 f"reload, which does not support {reason}."
-            )
-        if reason:
-            raise ValueError(
-                f"Direct reload does not support {reason}. Use "
-                "VLLM_RELOAD_MODE=auto or layerwise."
             )
 
     def _verify_kv_transfer_compat(self) -> None:

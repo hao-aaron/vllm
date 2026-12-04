@@ -44,8 +44,7 @@ BF16 = torch.bfloat16
 
 
 @pytest.fixture(autouse=True)
-def _direct_mode(monkeypatch):
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
+def _direct_mode(monkeypatch, weight_updates):
     monkeypatch.setattr(lifecycle, "_weight_update_active", False)
     monkeypatch.setattr(engine_mod, "check_ray_rdt_version", lambda: None)
     patch_for_cpu(monkeypatch)
@@ -427,7 +426,7 @@ def test_pipeline_stages_pull_side_by_side(monkeypatch):
         assert units == sorted(units)
 
 
-def test_init_and_receive_refusals(monkeypatch):
+def test_init_and_receive_refusals(monkeypatch, weight_updates):
     fleet = _toy_fleet(monkeypatch)
     with pytest.raises(RuntimeError, match="start_weight_update"):
         fleet.engine.receive_weights(ShardedRDTWeightTransferUpdateInfo(sync_idx=0))
@@ -436,8 +435,8 @@ def test_init_and_receive_refusals(monkeypatch):
     )
     with pytest.raises(ValueError, match="2 names, 1 dtypes"):
         fleet.engine.init_transfer_engine(bad)
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "layerwise")
-    with pytest.raises(RuntimeError, match="sharded_rdt.*requires direct reload"):
+    weight_updates.weight_transfer_config = None  # cold start records nothing
+    with pytest.raises(RuntimeError, match="cannot plan.*weight update refused"):
         _toy_fleet(monkeypatch)
 
 

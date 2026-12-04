@@ -13,11 +13,7 @@ from vllm.distributed import parallel_state
 from vllm.model_executor.layers.quantization.utils.mxfp8_utils import (
     dequant_mxfp8_to_bf16,
 )
-from vllm.model_executor.model_loader.reload import (
-    finish_reload,
-    record_metadata_for_reloading,
-    start_reload,
-)
+from vllm.model_executor.model_loader.reload import finish_reload, start_reload
 from vllm.models.deepseek_v41.amd import engram as rocm_engram_ops
 from vllm.models.deepseek_v41.amd.engram import RocmEngram
 from vllm.models.deepseek_v41.common import engram as engram_ops
@@ -779,14 +775,17 @@ def test_engram_meta_initialization_does_not_allocate_host_tables(
 @pytest.mark.parametrize("cpu_offload", [False, True])
 @pytest.mark.skip_global_cleanup
 @override_parallel_groups(SingleRankGroup())
-def test_engram_layerwise_reload_preserves_storage(
-    default_vllm_config, monkeypatch, cpu_offload
-):
+def test_engram_direct_reload_preserves_storage(weight_updates, cpu_offload):
     """Reload FP8 values and E8M0 scale bytes without replacing host/UVA storage."""
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "layerwise")
-    with torch.device("cuda"):
+    from vllm.model_executor.model_loader.utils import process_weights_after_loading
+
+    model_config = SimpleNamespace(
+        word_embeddings_untied_by_checkpoint=False, quantization=None
+    )
+    device = torch.device("cuda")
+    with device:
         table = ParallelEngramEmbedding(36, 64, (17, 19), cpu_offload=cpu_offload)
-        record_metadata_for_reloading(table)
+    process_weights_after_loading(table, model_config, device)
     originals = {
         name: (param, param.data_ptr(), param.weight_loader)
         for name, param in table.named_parameters()
@@ -800,13 +799,11 @@ def test_engram_layerwise_reload_preserves_storage(
         )
         scales = torch.full((36, 2), 127 + value, dtype=torch.uint8)
         start_reload(table)
-        for param in table.parameters():
-            assert param.is_meta == (not cpu_offload)
         table.weight.weight_loader(table.weight, weight)
         table.weight_scale_inv.weight_loader(
             table.weight_scale_inv, scales.view(torch.float8_e8m0fnu)
         )
-        finish_reload(table, model_config=None, device=torch.device("cuda"))
+        finish_reload(table, model_config, device)
 
         for name, expected in (("weight", weight), ("weight_scale_inv", scales)):
             param = getattr(table, name)

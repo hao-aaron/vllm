@@ -6,7 +6,6 @@ cold start, where completeness checks must run."""
 
 from types import SimpleNamespace
 
-import pytest
 import torch
 
 from vllm.model_executor.model_loader.reload import (
@@ -51,11 +50,8 @@ def _checkpoint(scale: float = 1.0) -> dict[str, torch.Tensor]:
     }
 
 
-@pytest.mark.parametrize("mode", ["direct", "layerwise"], ids=["direct", "layerwise"])
-def test_active_only_between_start_and_finish(monkeypatch, mode):
-    monkeypatch.setenv("VLLM_RELOAD_MODE", mode)
+def test_active_only_between_start_and_finish(weight_updates):
     model = _TinyModel()
-    record_metadata_for_reloading(model)  # as the loader does at cold start
     model.load_weights(_checkpoint().items())
     process_weights_after_loading(model, _MODEL_CONFIG, _DEVICE)
     assert model.observed == [False, False]  # cold start keeps its checks
@@ -85,11 +81,8 @@ class _Outer(torch.nn.Module):
         )
 
 
-@pytest.mark.parametrize("mode", ["direct", "layerwise"], ids=["direct", "layerwise"])
-def test_nested_module_sees_the_update(monkeypatch, mode):
-    monkeypatch.setenv("VLLM_RELOAD_MODE", mode)
+def test_nested_module_sees_the_update(weight_updates):
     model = _Outer()
-    record_metadata_for_reloading(model)
     model.load_weights(
         (f"language_model.{name}", w) for name, w in _checkpoint().items()
     )
@@ -133,10 +126,8 @@ class _CPUOffloadedEngram(torch.nn.Module):
         )
 
 
-@pytest.mark.parametrize("mode", ["layerwise", "direct"])
-def test_cpu_offloaded_table_keeps_storage_and_loader_across_updates(monkeypatch, mode):
+def test_cpu_offloaded_table_keeps_storage_and_loader_across_updates(weight_updates):
     """A -> B -> A updates load host weights once and still finalize every layer."""
-    monkeypatch.setenv("VLLM_RELOAD_MODE", mode)
     table = _CPUOffloadedEngram()
     linear = torch.nn.Linear(4, 4, bias=False)
     model = torch.nn.Sequential(table, linear)
@@ -153,9 +144,6 @@ def test_cpu_offloaded_table_keeps_storage_and_loader_across_updates(monkeypatch
 
     for update, value in enumerate((1, 2, 1), start=1):
         start_reload(model)
-        if mode == "layerwise":
-            assert linear.weight.is_meta
-            assert linear.weight.weight_loader.__name__ == "online_process_loader"
 
         expected = {}
         for name, param in table.named_parameters():

@@ -16,12 +16,10 @@ import torch
 from torch.nn.parameter import UninitializedParameter
 
 import vllm.model_executor.model_loader.reload.layerwise as reload_layerwise
-import vllm.model_executor.model_loader.reload.meta as reload_meta
-from vllm.config import CacheConfig, ModelConfig
+from vllm.config import CacheConfig, ModelConfig, WeightTransferConfig
 from vllm.distributed.weight_transfer.sparse_nccl_engine import (
     SparseNCCLWeightTransferEngine,
 )
-from vllm.lora.request import LoRARequest
 from vllm.model_executor.layers.attention import MMEncoderAttention
 from vllm.model_executor.layers.attention_layer_base import AttentionLayerBase
 from vllm.model_executor.layers.linear import QKVParallelLinear
@@ -31,6 +29,7 @@ from vllm.model_executor.model_loader.checkpoint_weight_patch import (
     load_checkpoint_weight_patches,
 )
 from vllm.model_executor.model_loader.reload.layerwise import (
+    finalize_layerwise_processing,
     finalize_layerwise_reload,
     initialize_layerwise_reload,
     initialize_online_processing,
@@ -51,7 +50,6 @@ from vllm.model_executor.model_loader.weight_utils import (
     default_weight_loader,
     finalize_model_weights,
     load_attention_sink,
-    safetensors_weights_iterator,
 )
 from vllm.platforms import current_platform
 from vllm.transformers_utils.repo_utils import hf_api
@@ -87,7 +85,7 @@ def test_preserve_placement_remapping_until_checkpoint_iteration_finishes():
 def test_attention_sink_model_loading_shards_once(
     monkeypatch, tp_rank, module_name, class_name, sink_name
 ):
-    """Model loading must pass global sinks to the loader on cold load and reload."""
+    """Model loading must pass global sinks, unsharded, to the parameter's loader."""
     module = import_module(f"vllm.model_executor.models.{module_name}")
     from vllm.model_executor.model_loader import weight_utils
     from vllm.model_executor.models.utils import WeightsMapper
@@ -116,12 +114,6 @@ def test_attention_sink_model_loading_shards_once(
     checkpoint = torch.arange(8, dtype=torch.float32)
     assert model.load_weights([(name, checkpoint)]) == {name}
     assert torch.equal(sink, checkpoint.chunk(2)[tp_rank])
-    record_metadata_for_reloading(model)
-    initialize_layerwise_reload(model)
-    model.load_weights([(name, checkpoint + 10)])
-    finalize_layerwise_reload(model, SimpleNamespace(dtype=torch.float32))
-    assert torch.equal(sink, (checkpoint + 10).chunk(2)[tp_rank])
-    assert getattr(model.model.mtp, sink_name).data_ptr() == sink.data_ptr()
 
 
 @pytest.mark.parametrize("tp_rank", [0, 1])
@@ -229,63 +221,6 @@ def test_gpt_oss_attention_sink_skips_missing_parameter(monkeypatch):
     assert model.load_weights(sinks) == set()
 
 
-@pytest.mark.parametrize("tp_rank", [0, 1])
-@pytest.mark.parametrize("padding", [0, 4])
-def test_attention_sink_layerwise_reload(monkeypatch, tp_rank, padding):
-    """Reload must update the sink's kernel storage and restore its padding."""
-    monkeypatch.setattr(
-        "vllm.model_executor.model_loader.weight_utils.get_tensor_model_parallel_rank",
-        lambda: tp_rank,
-    )
-    monkeypatch.setattr(
-        "vllm.model_executor.model_loader.weight_utils."
-        "get_tensor_model_parallel_world_size",
-        lambda: 2,
-    )
-
-    class SinkModel(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.sink = torch.nn.Parameter(
-                torch.empty(4 + padding), requires_grad=False
-            )
-            self.sink.weight_loader = load_attention_sink
-            self.proj = torch.nn.Parameter(torch.zeros(16), requires_grad=False)
-            self.proj.weight_loader = default_weight_loader
-
-        def load_weights(self, weights):
-            params = dict(self.named_parameters())
-            for name, weight in weights:
-                param = params[name]
-                param.weight_loader(param, weight)
-
-    model = SinkModel()
-    checkpoint_sink = torch.arange(8, dtype=torch.float32)
-    model.load_weights([("sink", checkpoint_sink), ("proj", torch.ones(16))])
-    kernel_sink = model.sink
-    expected = torch.cat(
-        (
-            checkpoint_sink[4 * tp_rank : 4 * (tp_rank + 1)],
-            torch.full((padding,), -torch.inf),
-        )
-    )
-    assert torch.equal(kernel_sink, expected)
-    record_metadata_for_reloading(model)
-
-    for offset in (10, 20):
-        kernel_sink.data.fill_(0)
-        initialize_layerwise_reload(model)
-        assert model.sink.is_meta
-        model.load_weights(
-            [("sink", checkpoint_sink + offset), ("proj", torch.full((16,), offset))]
-        )
-        finalize_layerwise_reload(model, SimpleNamespace(dtype=torch.float32))
-        expected[:4] = checkpoint_sink[4 * tp_rank : 4 * (tp_rank + 1)] + offset
-        assert torch.equal(kernel_sink, expected)
-        assert model.sink.data_ptr() == kernel_sink.data_ptr()
-        assert torch.equal(model.proj, torch.full((16,), offset))
-
-
 def _fp8_reload_unsupported() -> bool:
     """Whether the FP8 reload/online-quantize tests should be skipped.
 
@@ -313,31 +248,6 @@ class _AliasedBufferLayer(torch.nn.Module):
         )
 
 
-class _ParentAliasedChildBufferLayer(torch.nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.scale = torch.nn.Parameter(torch.ones(1))
-        self.conv1d = torch.nn.Linear(3, 2, bias=False)
-        self.conv1d.weight.data.copy_(
-            torch.arange(6, dtype=torch.float32).reshape(2, 3)
-        )
-        self.register_buffer(
-            "conv_weights", self.conv1d.weight.detach().view(-1), persistent=False
-        )
-
-
-class _ChildAliasOnlyBufferLayer(torch.nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.conv1d = torch.nn.Linear(3, 2, bias=False)
-        self.conv1d.weight.data.copy_(
-            torch.arange(6, dtype=torch.float32).reshape(2, 3)
-        )
-        self.register_buffer(
-            "conv_weights", self.conv1d.weight.detach().view(-1), persistent=False
-        )
-
-
 class _AliasedBufferWithUninitializedChildLayer(_AliasedBufferLayer):
     def __init__(self):
         super().__init__()
@@ -345,13 +255,6 @@ class _AliasedBufferWithUninitializedChildLayer(_AliasedBufferLayer):
         self.child.register_parameter(
             "lazy_weight", UninitializedParameter(requires_grad=False)
         )
-
-
-class _NonPersistentBufferLayer(torch.nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.weight = torch.nn.Parameter(torch.ones(2, 2))
-        self.register_buffer("scale", torch.tensor(0.25), persistent=False)
 
 
 class _ReloadableMMEncoderAttention(MMEncoderAttention):
@@ -405,28 +308,6 @@ def test_move_metatensors():
     "layer_cls",
     [_ReloadableMMEncoderAttention, _ReloadableAttentionLayer],
 )
-def test_attention_reload_defers_post_load(default_vllm_config, layer_cls):
-    default_vllm_config.model_config = ModelConfig()
-    layer = layer_cls()
-    model = torch.nn.Sequential(layer)
-    loaded_weight = torch.full_like(layer.weight, 7.0)
-
-    record_metadata_for_reloading(model)
-    initialize_layerwise_reload(model)
-    layer.weight.weight_loader(layer.weight, loaded_weight)
-
-    assert not layer.post_load_called
-
-    finalize_layerwise_reload(model, default_vllm_config.model_config)
-
-    assert layer.post_load_called
-    assert torch.equal(layer.weight, loaded_weight)
-
-
-@pytest.mark.parametrize(
-    "layer_cls",
-    [_ReloadableMMEncoderAttention, _ReloadableAttentionLayer],
-)
 def test_attention_first_load_processes_weights(default_vllm_config, layer_cls):
     default_vllm_config.model_config = ModelConfig()
     layer = layer_cls()
@@ -436,7 +317,8 @@ def test_attention_first_load_processes_weights(default_vllm_config, layer_cls):
     initialize_online_processing(layer)
     layer.weight.weight_loader(layer.weight, loaded_weight)
 
-    finalize_layerwise_reload(model, default_vllm_config.model_config)
+    finalize_layerwise_processing(model, default_vllm_config.model_config)
+    finalize_model_weights(model)
 
     assert layer.post_load_called
     assert torch.equal(layer.weight, loaded_weight)
@@ -733,122 +615,6 @@ def test_model_cleanup(dist_init, default_vllm_config):
     assert len(mock_info_dict) == 0
 
 
-@pytest.mark.parametrize("is_gated", [False, True])
-@pytest.mark.parametrize("has_bias", [False, True])
-@pytest.mark.parametrize("tp_rank", [0, 1])
-@pytest.mark.parametrize("padded", [False, True])
-def test_padded_moe_reload_releases_each_layer(
-    monkeypatch, is_gated, has_bias, tp_rank, padded
-):
-    """Checkpoint-sized copies finish each layer without global finalization."""
-    from vllm.model_executor.layers.fused_moe.routed_experts import RoutedExperts
-    from vllm.model_executor.layers.fused_moe.unquantized_fused_moe_method import (
-        UnquantizedFusedMoEMethod,
-    )
-
-    # Fresh allocations hold garbage; padding must not inherit it.
-    empty_strided = torch.empty_strided
-    monkeypatch.setattr(
-        torch,
-        "empty_strided",
-        lambda *a, **k: empty_strided(*a, **k).fill_(float("nan")),
-    )
-    hidden, intermediate, experts = 4, 3, 2
-    stored_hidden, stored_intermediate = (8, 8) if padded else (hidden, intermediate)
-    config = SimpleNamespace(
-        hidden_dim_unpadded=hidden,
-        intermediate_size_per_partition_unpadded=intermediate,
-        is_act_and_mul=is_gated,
-        has_bias=has_bias,
-        tp_rank=tp_rank,
-        tp_shard_with_padding=False,
-        num_experts=experts,
-        moe_parallel_config=SimpleNamespace(tp_size=2),
-    )
-    model = torch.nn.ModuleList()
-    processed: list[torch.nn.Module] = []
-    for _ in range(2):
-        method = object.__new__(UnquantizedFusedMoEMethod)
-        torch.nn.Module.__init__(method)
-        method.moe = config
-        # The regression concerns streaming reload, not kernel conversion.
-        monkeypatch.setattr(method, "process_weights_after_loading", processed.append)
-        layer = object.__new__(RoutedExperts)
-        torch.nn.Module.__init__(layer)
-        layer.moe_config = config
-        layer.quant_config = None
-        layer.quant_method = method
-        layer.expert_map_manager = SimpleNamespace(
-            map_global_to_local=lambda i: i, num_fused_shared_experts=0
-        )
-        layer._loaded_expert_biases = set()
-        layer.shared_expert_online_loader = None
-        method.create_weights(
-            layer,
-            experts,
-            stored_hidden,
-            stored_intermediate,
-            torch.float32,
-            weight_loader=layer.weight_loader,
-        )
-        model.append(layer)
-
-    record_metadata_for_reloading(model)
-    original_params = [dict(layer.named_parameters()) for layer in model]
-    shards = ["w1", "w3", "w2"] if is_gated else ["w1", "w2"]
-    for cycle in range(2):
-        initialize_layerwise_reload(model)
-        for layer_index, layer in enumerate(model):
-            info = reload_layerwise.get_layerwise_info(layer)
-            inputs = []
-            expected = {
-                name: torch.full_like(p, float("nan"))
-                for name, p in original_params[layer_index].items()
-            }
-            params = dict(layer.named_parameters())
-            calls = [
-                (e, s, b)
-                for e in range(experts)
-                for s in shards
-                for b in ([False, True] if has_bias else [False])
-            ]
-            for call_index, (expert, shard, bias) in enumerate(calls):
-                name = ("w2" if shard == "w2" else "w13") + (
-                    "_bias" if bias else "_weight"
-                )
-                shape = (
-                    ((hidden,) if bias else (hidden, 2 * intermediate))
-                    if shard == "w2"
-                    else ((2 * intermediate,) if bias else (2 * intermediate, hidden))
-                )
-                weight = torch.arange(
-                    torch.Size(shape).numel(), dtype=torch.float32
-                ).reshape(shape)
-                weight = weight + 100 * (1 + call_index + cycle)
-                inputs.append(ref(weight))
-                # Direct checkpoint loading is the reference for deferred reload.
-                layer.weight_loader(expected[name], weight, name, shard, expert)
-                param = params[name]
-                param.weight_loader(param, weight, name, shard, expert)
-                del weight
-                if call_index != len(calls) - 1:
-                    assert info.can_load(), (
-                        "Layer processed before its final checkpoint shard"
-                    )
-
-            assert not info.can_load(), (
-                "Padding must not defer the layer until finalization"
-            )
-            assert not info.loaded_weights
-            assert len(processed) == cycle * len(model) + layer_index + 1
-            assert all(source() is None for source in inputs)
-            for name, original in original_params[layer_index].items():
-                assert getattr(layer, name) is original
-                mask = torch.isfinite(expected[name])
-                assert torch.equal(original[mask], expected[name][mask])
-                assert torch.count_nonzero(original[~mask]) == 0
-
-
 def test_get_numel_loaded():
     param = torch.empty(10, device="meta")
     loaded_weight = torch.empty(10)
@@ -905,69 +671,6 @@ def test_layerwise_loading_warning_only_checks_new_layers(monkeypatch):
 
     assert get_info_size.call_count == 2
     warning_once.assert_called_once()
-
-
-class _ComposedLoaderLayer(torch.nn.Module):
-    """Mimics a Mamba2 mixer's equal-numel direct params (A, D, dt_bias).
-
-    `A` uses `composed_weight_loader` (an extra in-place transform copy),
-    matching `MambaMixer2` where `A` is loaded as `-exp(A_log)`.
-    """
-
-    def __init__(self):
-        super().__init__()
-        self.A = torch.nn.Parameter(torch.empty(4, dtype=torch.float32))
-        self.D = torch.nn.Parameter(torch.ones(4))
-        self.dt_bias = torch.nn.Parameter(torch.ones(4))
-        self.A.weight_loader = composed_weight_loader(
-            default_weight_loader, lambda x: -torch.exp(x.float())
-        )
-        self.D.weight_loader = default_weight_loader
-        self.dt_bias.weight_loader = default_weight_loader
-
-
-def test_layerwise_reload_composed_loader_does_not_drop_params(monkeypatch):
-    # Regression test: a composed_weight_loader param (A) used to double-count
-    # its elements, finalizing the layer before the trailing param (D) was
-    # loaded and leaving it as uninitialized materialized memory.
-    layer = _ComposedLoaderLayer()
-    model = torch.nn.Sequential(layer)
-
-    def materialize_with_sentinel(meta_tensor):
-        tensor = torch.empty_strided(
-            size=tuple(meta_tensor.size()),
-            stride=tuple(meta_tensor.stride()),
-            dtype=meta_tensor.dtype,
-            requires_grad=False,
-        )
-        tensor.fill_(float("nan"))
-        tensor.__class__ = meta_tensor.__class__
-        tensor.__dict__ = meta_tensor.__dict__.copy()
-        return tensor
-
-    monkeypatch.setattr(
-        reload_meta, "materialize_meta_tensor", materialize_with_sentinel
-    )
-
-    loaded = {
-        "A": torch.full((4,), 0.5),
-        "dt_bias": torch.full((4,), 3.0),
-        "D": torch.full((4,), 7.0),
-    }
-
-    record_metadata_for_reloading(model)
-    initialize_layerwise_reload(model)
-    # Mimic real load_weights: resolve params once, then load in checkpoint
-    # order with D last (the param that was dropped).
-    params = dict(layer.named_parameters())
-    for name in ("A", "dt_bias", "D"):
-        param = params[name]
-        param.weight_loader(param, loaded[name])
-    finalize_layerwise_reload(model, model_config=None)
-
-    assert torch.equal(layer.A, -torch.exp(loaded["A"]))
-    assert torch.equal(layer.dt_bias, loaded["dt_bias"])
-    assert torch.equal(layer.D, loaded["D"])
 
 
 class _RecordingQuantMethod(QuantizeMethodBase):
@@ -1086,184 +789,12 @@ def test_kda_online_loading_releases_sources_and_zeros_padding(
     assert torch.equal(padding, torch.zeros_like(padding))
 
 
-def test_layerwise_reload_skips_non_persistent_parameter_alias_buffers(monkeypatch):
-    layer = _AliasedBufferLayer()
-    model = torch.nn.Sequential(layer)
-    loaded_weight = torch.full_like(layer.weight, 7.0)
-
-    def materialize_with_sentinel(meta_tensor):
-        tensor = torch.empty_strided(
-            size=tuple(meta_tensor.size()),
-            stride=tuple(meta_tensor.stride()),
-            dtype=meta_tensor.dtype,
-            requires_grad=False,
-        )
-        tensor.fill_(-123.0)
-        tensor.__class__ = meta_tensor.__class__
-        tensor.__dict__ = meta_tensor.__dict__.copy()
-        return tensor
-
-    monkeypatch.setattr(
-        reload_meta, "materialize_meta_tensor", materialize_with_sentinel
-    )
-
-    record_metadata_for_reloading(model)
-    initialize_layerwise_reload(model)
-    layer.weight.weight_loader(layer.weight, loaded_weight)
-    finalize_layerwise_reload(model, model_config=None)
-
-    assert torch.equal(layer.weight, loaded_weight)
-    assert layer.weight_view.untyped_storage().data_ptr() == (
-        layer.weight.untyped_storage().data_ptr()
-    )
-    assert "weight_view" in layer._non_persistent_buffers_set
-    assert "0.weight_view" not in model.state_dict()
-
-
 def test_capture_layer_to_meta_skips_uninitialized_parameter_storage_ptrs():
     layer = _AliasedBufferWithUninitializedChildLayer()
 
     _, buffers = capture_layer_to_meta(layer)
 
     assert "weight_view" not in buffers
-
-
-def test_layerwise_reload_skips_child_parameter_alias_buffers(monkeypatch):
-    layer = _ParentAliasedChildBufferLayer()
-    model = torch.nn.Sequential(layer)
-    loaded_conv = torch.full_like(layer.conv1d.weight, 7.0)
-    loaded_scale = torch.full_like(layer.scale, 3.0)
-
-    def materialize_with_sentinel(meta_tensor):
-        tensor = torch.empty_strided(
-            size=tuple(meta_tensor.size()),
-            stride=tuple(meta_tensor.stride()),
-            dtype=meta_tensor.dtype,
-            requires_grad=False,
-        )
-        tensor.fill_(-123.0)
-        tensor.__class__ = meta_tensor.__class__
-        tensor.__dict__ = meta_tensor.__dict__.copy()
-        return tensor
-
-    monkeypatch.setattr(
-        reload_meta, "materialize_meta_tensor", materialize_with_sentinel
-    )
-
-    record_metadata_for_reloading(model)
-    initialize_layerwise_reload(model)
-    layer.conv1d.weight.weight_loader(layer.conv1d.weight, loaded_conv)
-    layer.scale.weight_loader(layer.scale, loaded_scale)
-    finalize_layerwise_reload(model, model_config=None)
-
-    assert torch.equal(layer.conv1d.weight, loaded_conv)
-    assert torch.equal(layer.conv_weights, loaded_conv.view(-1))
-    assert layer.conv_weights.untyped_storage().data_ptr() == (
-        layer.conv1d.weight.untyped_storage().data_ptr()
-    )
-    assert "conv_weights" in layer._non_persistent_buffers_set
-    assert "0.conv_weights" not in model.state_dict()
-
-
-def test_layerwise_reload_restores_alias_buffer_on_zero_size_layer(monkeypatch):
-    layer = _ChildAliasOnlyBufferLayer()
-    model = torch.nn.Sequential(layer)
-    loaded_conv = torch.full_like(layer.conv1d.weight, 7.0)
-
-    def materialize_with_sentinel(meta_tensor):
-        tensor = torch.empty_strided(
-            size=tuple(meta_tensor.size()),
-            stride=tuple(meta_tensor.stride()),
-            dtype=meta_tensor.dtype,
-            requires_grad=False,
-        )
-        tensor.fill_(-123.0)
-        tensor.__class__ = meta_tensor.__class__
-        tensor.__dict__ = meta_tensor.__dict__.copy()
-        return tensor
-
-    monkeypatch.setattr(
-        reload_meta, "materialize_meta_tensor", materialize_with_sentinel
-    )
-
-    record_metadata_for_reloading(model)
-    initialize_layerwise_reload(model)
-    layer.conv1d.weight.weight_loader(layer.conv1d.weight, loaded_conv)
-    finalize_layerwise_reload(model, model_config=None)
-
-    assert torch.equal(layer.conv_weights, loaded_conv.view(-1))
-    assert layer.conv_weights.untyped_storage().data_ptr() == (
-        layer.conv1d.weight.untyped_storage().data_ptr()
-    )
-    assert "conv_weights" in layer._non_persistent_buffers_set
-    assert "0.conv_weights" not in model.state_dict()
-
-
-def test_layerwise_reload_preserves_unloaded_non_persistent_buffers(monkeypatch):
-    layer = _NonPersistentBufferLayer()
-    model = torch.nn.Sequential(layer)
-    loaded_weight = torch.full_like(layer.weight, 7.0)
-    original_scale = layer.scale.clone()
-
-    def materialize_with_sentinel(meta_tensor):
-        tensor = torch.empty_strided(
-            size=tuple(meta_tensor.size()),
-            stride=tuple(meta_tensor.stride()),
-            dtype=meta_tensor.dtype,
-            requires_grad=False,
-        )
-        tensor.fill_(-123.0)
-        tensor.__class__ = meta_tensor.__class__
-        tensor.__dict__ = meta_tensor.__dict__.copy()
-        return tensor
-
-    monkeypatch.setattr(
-        reload_meta, "materialize_meta_tensor", materialize_with_sentinel
-    )
-
-    record_metadata_for_reloading(model)
-    initialize_layerwise_reload(model)
-    layer.weight.weight_loader(layer.weight, loaded_weight)
-    finalize_layerwise_reload(model, model_config=None)
-
-    assert torch.equal(layer.weight, loaded_weight)
-    assert torch.equal(layer.scale, original_scale)
-    assert "scale" in layer._non_persistent_buffers_set
-    assert "0.scale" not in model.state_dict()
-
-
-def test_layerwise_reload_updates_loaded_non_persistent_buffers(monkeypatch):
-    layer = _NonPersistentBufferLayer()
-    model = torch.nn.Sequential(layer)
-    loaded_weight = torch.full_like(layer.weight, 7.0)
-    loaded_scale = torch.full_like(layer.scale, 0.5)
-
-    def materialize_with_sentinel(meta_tensor):
-        tensor = torch.empty_strided(
-            size=tuple(meta_tensor.size()),
-            stride=tuple(meta_tensor.stride()),
-            dtype=meta_tensor.dtype,
-            requires_grad=False,
-        )
-        tensor.fill_(-123.0)
-        tensor.__class__ = meta_tensor.__class__
-        tensor.__dict__ = meta_tensor.__dict__.copy()
-        return tensor
-
-    monkeypatch.setattr(
-        reload_meta, "materialize_meta_tensor", materialize_with_sentinel
-    )
-
-    record_metadata_for_reloading(model)
-    initialize_layerwise_reload(model)
-    layer.weight.weight_loader(layer.weight, loaded_weight)
-    layer.scale.weight_loader(layer.scale, loaded_scale)
-    finalize_layerwise_reload(model, model_config=None)
-
-    assert torch.equal(layer.weight, loaded_weight)
-    assert torch.equal(layer.scale, loaded_scale)
-    assert "scale" in layer._non_persistent_buffers_set
-    assert "0.scale" not in model.state_dict()
 
 
 @pytest.fixture
@@ -1283,14 +814,8 @@ def hpc_rope_norm(monkeypatch, default_vllm_config):
 
 
 def test_hpc_rope_norm_kernel_sees_refit_norm_weights(monkeypatch, hpc_rope_norm):
-    """The fused HPC kernel is handed the live QK-norm weights after a refit.
-
-    Drives the production `_forward_impl` with a recording `hpc` stub. The
-    Q/K norm weights it receives must be the model's own float32 parameters,
-    so a layerwise reload that rewrites them in place (same storage) is what
-    the kernel sees. Previously the kernel read separate mirrors that no
-    reload path refreshed.
-    """
+    """The fused HPC kernel reads the model's own QK-norm parameters, so a
+    refit that rewrites them in place is what it sees."""
     from vllm.model_executor.layers.layernorm import RMSNorm
 
     head_dim, num_heads, num_kv_heads, block_size = 128, 8, 1, 4
@@ -1308,7 +833,6 @@ def test_hpc_rope_norm_kernel_sees_refit_norm_weights(monkeypatch, hpc_rope_norm
         kv_cache_dtype="auto",
         layer_name="hpc_test_layer",
     )
-    model = torch.nn.Sequential(layer)
     rnorm = layer.hpc_rope_norm
 
     calls: list[dict] = []
@@ -1356,11 +880,8 @@ def test_hpc_rope_norm_kernel_sees_refit_norm_weights(monkeypatch, hpc_rope_norm
     assert torch.equal(k, loaded(0.25).float())
     q_ptr, k_ptr = q.data_ptr(), k.data_ptr()
 
-    record_metadata_for_reloading(model)
-    initialize_layerwise_reload(model)
-    layer.q_norm.weight.weight_loader(layer.q_norm.weight, loaded(2.0))
-    layer.k_norm.weight.weight_loader(layer.k_norm.weight, loaded(3.0))
-    finalize_layerwise_reload(model, model_config=None)
+    default_weight_loader(layer.q_norm.weight, loaded(2.0))  # in place
+    default_weight_loader(layer.k_norm.weight, loaded(3.0))
 
     q, k = kernel_norm_weights()
     assert q.dtype == k.dtype == torch.float32
@@ -1466,6 +987,7 @@ def test_reload_weights(
         max_num_seqs=1,
         # Reloading without a pause that empties the KV cache needs headroom.
         gpu_memory_utilization=CacheConfig.DEFAULT_GPU_MEMORY_UTILIZATION,
+        weight_transfer_config=WeightTransferConfig(backend="ipc"),
     ) as llm:
         # Reloading must update tensors in place: captured graphs keep pointers.
         ptrs = llm.collective_rpc(_device_tensor_ptrs)
@@ -1494,7 +1016,6 @@ def test_direct_reload_keeps_lm_head_untied(vllm_runner, monkeypatch, tmp_path):
     or every later update's lm_head is dropped."""
     from safetensors.torch import load_file, save_file
 
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
     monkeypatch.setenv("VLLM_ALLOW_INSECURE_SERIALIZATION", "1")
     src = Path(hf_api().snapshot_download("Qwen/Qwen3-0.6B"))
     weights = load_file(src / "model.safetensors")
@@ -1520,86 +1041,12 @@ def test_direct_reload_keeps_lm_head_untied(vllm_runner, monkeypatch, tmp_path):
         max_model_len=16,
         max_num_seqs=1,
         gpu_memory_utilization=CacheConfig.DEFAULT_GPU_MEMORY_UTILIZATION,
+        weight_transfer_config=WeightTransferConfig(backend="ipc"),
     ) as llm:
         assert llm.collective_rpc(_lm_head_state) == [(False, True)]
         for path in (tied, untied):
             llm.collective_rpc("reload_weights", kwargs={"weights_path": path})
         assert llm.collective_rpc(_lm_head_state) == [(False, True)]
-
-
-def _reload_with_lora_expert_names(worker, base_layer_names: bool = True) -> None:
-    """Reload the checkpoint under PEFT (`base_layer`) or plain expert names."""
-
-    def lora_name(name: str) -> str:
-        parts = name.split(".")
-        if (
-            base_layer_names
-            and "experts" in parts[:-2]
-            and parts[parts.index("experts") + 1].isdigit()
-        ):
-            parts.insert(parts.index("experts") + 3, "base_layer")
-        return ".".join(parts)
-
-    path = Path(hf_api().snapshot_download(worker.vllm_config.model_config.model))
-    files = sorted(str(f) for f in path.glob("*.safetensors"))
-    weights = safetensors_weights_iterator(files, use_tqdm_on_load=False)
-    worker.reload_weights(
-        weights_iterator=((lora_name(name), weight) for name, weight in weights)
-    )
-
-
-@pytest.mark.skipif(
-    not current_platform.is_cuda(), reason="LoRA on quantized MoE requires CUDA"
-)
-@pytest.mark.parametrize("base_layer_names", [True, False])
-@pytest.mark.parametrize("reload_mode", ["layerwise", "direct"])
-def test_reload_weights_with_lora_moe(
-    vllm_runner, monkeypatch, reload_mode, base_layer_names
-):
-    monkeypatch.setenv("VLLM_RELOAD_MODE", reload_mode)
-    monkeypatch.setenv("VLLM_ALLOW_INSECURE_SERIALIZATION", "1")
-    monkeypatch.setenv("VLLM_BATCH_INVARIANT", "1")
-    monkeypatch.setenv("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
-    lora_path = hf_api().snapshot_download(repo_id="vllm/qwen3-moe-text2sql-spider")
-    prompts = [
-        (
-            "<|im_start|>user\nCount the rows of table candidate.<|im_end|>\n"
-            "<|im_start|>assistant\n<think>\n\n</think>\n\n"
-            "SELECT count(*) FROM candidate"
-        )
-    ]
-
-    def prompt_logprobs(llm, lora_id):
-        lora_request = LoRARequest("sql", lora_id, lora_path) if lora_id else None
-        output = llm.generate_greedy_logprobs(
-            prompts,
-            max_tokens=1,
-            num_logprobs=None,
-            num_prompt_logprobs=0,
-            lora_request=lora_request,
-        )[0]
-        return [next(iter(token.values())).logprob for token in output[3][1:]]
-
-    with vllm_runner(
-        model_name="RedHatAI/Qwen3-30B-A3B-quantized.w4a16",
-        enable_lora=True,
-        max_lora_rank=8,
-        max_loras=1,
-        enforce_eager=True,
-        enable_prefix_caching=False,
-        max_model_len=64,
-        max_num_seqs=1,
-        # Reloading without a pause that empties the KV cache needs headroom.
-        gpu_memory_utilization=CacheConfig.DEFAULT_GPU_MEMORY_UTILIZATION,
-    ) as llm:
-        before = [prompt_logprobs(llm, 0), prompt_logprobs(llm, 1)]
-        assert before[0] != before[1]
-        llm.collective_rpc(
-            _reload_with_lora_expert_names,
-            kwargs={"base_layer_names": base_layer_names},
-        )
-        after = [prompt_logprobs(llm, 0), prompt_logprobs(llm, 2)]
-    assert after == before
 
 
 def test_kv_scale_reload(vllm_runner):
@@ -1616,6 +1063,7 @@ def test_kv_scale_reload(vllm_runner):
         enable_prefix_caching=False,
         max_model_len=16,
         max_num_seqs=1,
+        weight_transfer_config=WeightTransferConfig(backend="ipc"),
     ) as llm:
         llm.collective_rpc(
             "update_config",
@@ -1630,73 +1078,24 @@ def test_kv_scale_reload(vllm_runner):
     assert reloaded_perp < 10
 
 
-@pytest.mark.parametrize(
-    "tp_size", [pytest.param(1), pytest.param(2, marks=[pytest.mark.slow_test])]
-)
-@pytest.mark.parametrize(
-    "base_model,mul_model,add_model,quantization",
-    [
-        pytest.param(
-            "Qwen/Qwen3-0.6B",
-            "inference-optimization/Qwen3-0.6B-debug-multiply",
-            "inference-optimization/Qwen3-0.6B-debug-add",
-            "fp8_per_tensor",
-        ),
-        pytest.param(
-            "inference-optimization/DeepSeek-V3-debug-empty",
-            "inference-optimization/DeepSeek-V3-debug-multiply",
-            "inference-optimization/DeepSeek-V3-debug-add",
-            "fp8_per_tensor",
-            marks=[pytest.mark.slow_test],
-        ),
-        pytest.param(
-            "Qwen/Qwen3-0.6B",
-            "inference-optimization/Qwen3-0.6B-debug-multiply",
-            "inference-optimization/Qwen3-0.6B-debug-add",
-            "mxfp8",
-            marks=[pytest.mark.slow_test],
-        ),
-        pytest.param(
-            "inference-optimization/DeepSeek-V3-debug-empty",
-            "inference-optimization/DeepSeek-V3-debug-multiply",
-            "inference-optimization/DeepSeek-V3-debug-add",
-            "mxfp8",
-            marks=[
-                pytest.mark.slow_test,
-                pytest.mark.xfail(reason="mxfp4 & mla is not supported yet"),
-            ],
-        ),
-    ],
-)
-def test_online_quantize_reload(
-    base_model, mul_model, add_model, quantization, tp_size, vllm_runner
-):
-    if current_platform.device_count() < tp_size:
-        pytest.skip(reason="Not enough GPU devices")
-
-    if quantization == "fp8_per_tensor" and _fp8_reload_unsupported():
+def test_online_quantize_reload_refused(vllm_runner):
+    """Online-quantized weights cannot be reloaded directly: the update is
+    refused with the reason found at cold start."""
+    if _fp8_reload_unsupported():
         pytest.skip(reason="Requires FP8 support")
 
-    with vllm_runner(
-        model_name=base_model,
-        quantization=quantization,
-        tensor_parallel_size=tp_size,
-        enable_expert_parallel=(tp_size > 1 and "DeepSeek" in base_model),
-        enable_prefix_caching=False,
-        max_model_len=16,
-        max_num_seqs=1,
-        # Reloading without a pause that empties the KV cache needs headroom.
-        gpu_memory_utilization=CacheConfig.DEFAULT_GPU_MEMORY_UTILIZATION,
-    ) as llm:
-        llm.collective_rpc("reload_weights", kwargs={"weights_path": mul_model})
-        mul_perp = llm.generate_prompt_perplexity(["3 4 = 12"], mask=["3 4 ="])[0]
-        add_perp = llm.generate_prompt_perplexity(["3 4 = 7"], mask=["3 4 ="])[0]
-        assert mul_perp < add_perp
-
-        llm.collective_rpc("reload_weights", kwargs={"weights_path": add_model})
-        mul_perp = llm.generate_prompt_perplexity(["3 4 = 12"], mask=["3 4 ="])[0]
-        add_perp = llm.generate_prompt_perplexity(["3 4 = 7"], mask=["3 4 ="])[0]
-        assert add_perp < mul_perp
+    with (
+        vllm_runner(
+            model_name="Qwen/Qwen3-0.6B",
+            quantization="fp8_per_tensor",
+            enable_prefix_caching=False,
+            max_model_len=16,
+            max_num_seqs=1,
+            weight_transfer_config=WeightTransferConfig(backend="ipc"),
+        ) as llm,
+        pytest.raises(Exception, match="weight update refused.*online"),
+    ):
+        llm.collective_rpc("reload_weights")
 
 
 class _TwoLayerModel(torch.nn.Module):
@@ -1832,24 +1231,6 @@ def _loaded_model() -> _TwoLayerModel:
 
 
 class TestModelHookOnSplitLoad:
-    def test_layerwise_reload(self):
-        model = _loaded_model()
-        record_metadata_for_reloading(model)
-        config = SimpleNamespace(dtype=torch.float32)
-
-        initialize_layerwise_reload(model)
-        model.load_weights([("a.weight", _full(3.0))])
-        model.load_weights([("b.weight", _full(4.0))])
-        assert model.hook_saw == []
-        finalize_layerwise_reload(model, config)
-        assert model.hook_saw == [(3.0, 4.0)]
-
-        # Partial update: the untouched layer is restored before the hook runs.
-        initialize_layerwise_reload(model)
-        model.load_weights([("a.weight", _full(5.0))])
-        finalize_layerwise_reload(model, config)
-        assert model.hook_saw == [(3.0, 4.0), (5.0, 4.0)]
-
     def test_sparse_update(self):
         model = _loaded_model()
         engine = object.__new__(SparseNCCLWeightTransferEngine)

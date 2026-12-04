@@ -5,7 +5,6 @@ from typing import Any
 
 import torch
 
-import vllm.envs as envs
 from vllm.config.quantization import QuantSpec
 from vllm.model_executor.layers.fused_moe import (
     RoutedExperts,
@@ -22,7 +21,6 @@ from vllm.model_executor.layers.quantization.online.int8 import (
 from vllm.model_executor.layers.quantization.online.loading import (
     auto_quantizes_on_load,
     checkpoint_method,
-    keeps_online_methods,
 )
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
     kInt8StaticChannelSym,
@@ -66,8 +64,7 @@ class ExpertsInt8Config(QuantizationConfig):
         if isinstance(layer, LinearBase):
             return UnquantizedLinearMethod()
         elif isinstance(layer, RoutedExperts):
-            direct = envs.VLLM_RELOAD_MODE == "direct" and not keeps_online_methods()
-            if direct or auto_quantizes_on_load(ExpertsInt8Config):
+            if auto_quantizes_on_load(ExpertsInt8Config):
                 # quantizes on load, for direct reload
                 spec = QuantSpec(weight=kInt8StaticChannelSym)
                 method = checkpoint_method(layer, spec, None)

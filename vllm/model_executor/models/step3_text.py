@@ -515,7 +515,7 @@ class Step3TextModel(nn.Module):
 
 class Step3TextForCausalLM(nn.Module, SupportsPP):
     # `qkv_proj` loads with `narrow().copy_`, not its weight loader
-    reloads_online_quant_layerwise = True
+    keeps_online_quant_methods = True
 
     def __init__(
         self,
