@@ -72,8 +72,10 @@ vllm serve Qwen/Qwen3-30B-A3B --quantization fp8_per_block \
 | `--quantization` | Linear layers | MoE layers |
 | - | - | - |
 | `fp8_per_tensor`, `fp8_per_block`, `fp8_per_channel`, `mxfp8` | Supported | Supported |
-| `mxfp4` (`--quantization-config.moe mxfp4`) | Supported | Supported |
-| `nvfp4_per_token` | Stay BF16 | Supported |
+| `mxfp4` | Supported | Supported |
+| `mxfp4_hadamard32`, `nvfp4_weight_only` | Supported | Stay BF16 |
+| `nvfp4_per_token`, `int8_per_channel_weight_only`, `experts_int8` | Stay BF16 | Supported |
+| `fp8_per_channel_static` with `activation: null` (`linear` spec) | Supported | - |
 
 `fp8_per_tensor` quantizes each shard of a merged layer (QKV, gate/up) as it
 arrives, then requantizes the layer to one scale, so its values differ slightly
@@ -85,7 +87,10 @@ With NVFP4, the w1 and w3 (gate and up) weights of an expert share one global
 scale, so both must arrive in the same update (between one
 `start_weight_update` and `finish_weight_update`), in either order. The first
 of the two is the only tensor direct reload holds: it waits until the second
-arrives, and an update that delivers only one of them fails at finish.
+arrives, and an update that delivers only one of them fails at finish. The
+shards of a fused `nvfp4_weight_only` linear layer (QKV, gate/up) likewise
+share one global scale; direct reload holds each until the layer's last shard
+arrives.
 
 ## Refused Configurations
 
@@ -95,7 +100,8 @@ arrives, and an update that delivers only one of them fails at finish.
 - Pre-processed weights (weight cache).
 - Online quantization, unless the config lets every online layer quantize on
   load: schemes from the table above for `--quantization` or the
-  `linear`/`moe` specs, no `targets`, activation override or `hadamard_size`,
+  `linear`/`moe` specs, no `targets`, activation override (except those
+  Quark OCP_MX supports on dense MXFP4) or other `hadamard_size`,
   a text-only model, and for `fp8_per_block` MLP and attention widths that
   split into whole 128 blocks per TP shard (a draft is checked against its
   target's widths). Also refused: EPLB, online quantization composed with a

@@ -344,7 +344,8 @@ def test_online_shared_expert_loads_bf16_weights_into_mxfp4_slot(
         layer = runner.routed_experts
         assert isinstance(layer.quant_method, QuarkOCP_MX_MoEMethod)
         # direct reload reruns this loader; a load plan cannot
-        assert layer.shared_expert_online_loader.quantizes_on_arrival
+        loader = layer.shared_expert_online_loader
+        assert loader is not None and loader.quantizes_on_arrival
 
         routed_gate, _ = mxfp4_quantize(
             torch.randn(intermediate_size, hidden_size, dtype=torch.bfloat16)
