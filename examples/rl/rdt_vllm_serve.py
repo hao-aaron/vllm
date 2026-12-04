@@ -74,12 +74,7 @@ def launch_vllm_serve(
         cmd.append("--enable-expert-parallel")
     if extra_args:
         cmd += extra_args
-    env = dict(
-        os.environ,
-        VLLM_SERVER_DEV_MODE="1",
-        # sharded RDT writes through the load plan, which needs direct reload
-        VLLM_RELOAD_MODE="direct",
-    )
+    env = dict(os.environ, VLLM_SERVER_DEV_MODE="1")
     # Pin the child to THIS Ray cluster. vLLM's ray DP backend reaches Ray
     # through a bare ``ray.init()``, which STARTS a cluster rather than
     # attaching, so wherever we started Ray ourselves (a bare CI runner) the

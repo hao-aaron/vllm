@@ -70,15 +70,10 @@ vllm serve Qwen/Qwen3.6-35B-A3B --quantization lut_b_moe
 
 ## RL Weight Updates with Direct Reload
 
-Online-quantized models accept in-place weight updates (`reload_weights`, RL
-weight sync): the trainer sends BF16 weights under their checkpoint names.
-With the `VLLM_RELOAD_MODE` environment variable set to `direct`, each tensor
-is quantized as it is loaded;
-`fp8_per_tensor`, `fp8_per_block`, `fp8_per_channel` and `mxfp8` are supported
-on linear and MoE layers, and `mxfp4` (`--quantization-config.moe mxfp4`)
-and `nvfp4_per_token` on MoE layers. See
-[Direct Weight Reload](../../training/weight_updates/direct_reload.md#online-quantization)
-for the refused schemes and the NVFP4 delivery rule.
+Weight updates (`reload_weights`, RL weight sync) of online-quantized models
+are refused for now: each update raises `weight update refused: <reason>`
+before it touches the model. See
+[Direct Weight Reload](../../training/weight_updates/direct_reload.md#refused-configurations).
 
 ## Advanced Configuration
 

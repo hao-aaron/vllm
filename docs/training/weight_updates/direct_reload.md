@@ -1,14 +1,36 @@
 # Direct Weight Reload
 
-Direct reload updates a running model's weights in place, and is the default
-(`VLLM_RELOAD_MODE=auto`) with runtime weight updates (`--weight-transfer-config`):
-their weight-transfer updates and disk `reload_weights` calls reload directly,
-and each must load every weight. Anything listed under
-[Refused Configurations](#refused-configurations) reloads layerwise instead
-(see [Layerwise (Re)loading](layerwise.md)) with a log saying why.
-`VLLM_RELOAD_MODE=direct` enables direct reload also without
-`--weight-transfer-config` (disk `reload_weights`) and raises an error for
-those refusals; `VLLM_RELOAD_MODE=layerwise` turns it off.
+Direct reload updates a running model's weights in place. Every
+checkpoint-format weight update reloads directly: the checkpoint-format
+[weight transfer](README.md) backends and `reload_weights` from disk or from a
+weights iterator. Each update must load every weight.
+
+Weight updates need `weight_transfer_config` or sleep mode
+(`enable_sleep_mode`, whose level 2 wakes by `reload_weights`) at startup,
+because cold start records the checkpoint layout direct reload uses only then:
+
+```bash
+vllm serve Qwen/Qwen3-0.6B --weight-transfer-config '{"backend": "ipc"}'
+```
+
+```python
+from vllm import LLM
+
+llm = LLM("Qwen/Qwen3-0.6B", weight_transfer_config={"backend": "ipc"})
+llm.collective_rpc(
+    "reload_weights",
+    kwargs={"weights_path": "inference-optimization/Qwen3-0.6B-debug-multiply"},
+)
+```
+
+`reload_weights` also accepts a `weights_iterator` of `(name, tensor)` pairs.
+Without `weight_transfer_config` or sleep mode, or for a configuration listed under
+[Refused Configurations](#refused-configurations), an update raises
+`weight update refused: <reason>` before it touches the model. Startup logs a
+warning when a model's updates will be refused; the model still serves.
+Kernel-format `reload_weights(is_checkpoint_format=False)` is not affected.
+
+`VLLM_RELOAD_MODE` is deprecated and ignored, and will be removed in the next release.
 
 ## How It Works
 
@@ -23,48 +45,28 @@ those refusals; `VLLM_RELOAD_MODE=layerwise` turns it off.
 No layer is buffered and no tensor changes address, so captured CUDA graphs
 stay valid. Each update must send every weight.
 
-The [sharded RDT](engines/sharded_rdt.md) backend requires direct
-reload: it writes each worker's slices straight into the tensors the load plan
-names. With `VLLM_RELOAD_MODE=layerwise`, or a configuration direct reload
-refuses, the server refuses to start.
+The [sharded RDT](engines/sharded_rdt.md) backend writes each worker's slices
+straight into the tensors the load plan names. With a refused configuration it
+refuses to start, instead of at the first update.
 
 ## Online Quantization
 
-With `VLLM_RELOAD_MODE=direct`, the
-[online quantization](../../features/quantization/online.md) schemes below quantize
-each high-precision tensor as it is loaded, into the layout of the matching
-pre-quantized checkpoint; the trainer keeps sending BF16 weights under their
-checkpoint names.
-
-```bash
-VLLM_RELOAD_MODE=direct vllm serve Qwen/Qwen3-30B-A3B --quantization fp8_per_block
-```
-
-| `--quantization` | Linear layers | MoE layers |
-| - | - | - |
-| `fp8_per_tensor`, `fp8_per_block`, `fp8_per_channel`, `mxfp8` | Supported | Supported |
-| `mxfp4` (`--quantization-config.moe mxfp4`) | Refused | Supported |
-| `nvfp4_per_token` | Stay BF16 | Supported |
-
-With NVFP4, the w1 and w3 (gate and up) weights of an expert share one global
-scale, so both must arrive in the same update (between one
-`start_weight_update` and `finish_weight_update`), in either order. The first
-of the two is the only tensor direct reload holds: it waits until the second
-arrives, and an update that delivers only one of them fails at finish.
+Weight updates of [online-quantized](../../features/quantization/online.md)
+models are refused for now. Cold start with online quantization is unaffected.
 
 ## Refused Configurations
 
-- Weight offloading, `torchao` quantization, and `draft_lm_head_quantization`.
-- LoRA, in `auto` mode only.
-- Online quantization. With `VLLM_RELOAD_MODE=direct` the schemes in the table
-  above reload directly, except `mxfp4` and `mxfp4_hadamard32` linear layers,
-  `int8_per_channel_weight_only`, `lut_b_moe`, a quantized lm_head, activation
-  overrides, `hadamard_size`, re-quantization of checkpoint-quantized layers,
-  gpt-oss models, and `fp8_per_block` linear layers whose tensor-parallel
-  shards are not multiples of 128.
-- Layers using Humming kernels.
-- Pre-processed weights (weight cache), with a log even under
-  `VLLM_RELOAD_MODE=direct`.
+- Weight offloading (CPU, UVA or prefetch).
+- `torchao` quantization.
+- `draft_lm_head_quantization`.
+- LoRA.
+- Pre-processed weights (weight cache).
+- Online quantization, all schemes.
+- Humming quant methods.
+- MegaMoE experts of Muse Spark, DeepSeek-V4 (AITER) and Step-5.
+- Qwen4Exp PLE disk offload.
+- DeepSeek-V4/V4.1 AMD `--monokernel` decode layers.
+- conch W4A16 layers whose output width is padded to its tile (ROCm).
 
 The NCCL weight transfer load plan (`use_load_plan`) and the `sharded_rdt`
-weight transfer backend require direct reload and refuse online quantization.
+weight transfer backend also refuse EPLB.

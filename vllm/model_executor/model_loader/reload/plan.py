@@ -5,7 +5,7 @@ in live memory those bytes go.
 
 `plan_loads` traces the model's `load_weights` once (`bake.py`) on
 the real tensors, between `start_reload` and `finish_reload` so that it
-sees the layout direct mode actually restored (the NCCL engine does it at its
+sees the layout direct reload actually restored (the NCCL engine does it at its
 first target update), and reduces each traced `copy_` to a box of the
 checkpoint tensor and a strided region of the target's storage
 (`geometry.py`). A name is

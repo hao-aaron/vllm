@@ -34,11 +34,6 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
     kNvfp4DynamicToken,
 )
 from vllm.model_executor.model_loader.dummy_loader import DummyModelLoader
-from vllm.model_executor.model_loader.reload import (
-    finalize_layerwise_reload,
-    initialize_layerwise_reload,
-    record_metadata_for_reloading,
-)
 from vllm.model_executor.model_loader.weight_utils import finalize_model_weights
 from vllm.platforms import current_platform
 from vllm.utils.deep_gemm import _import_deep_gemm, is_deep_gemm_supported
@@ -393,18 +388,6 @@ def test_deep_gemm_mega_moe_reload_overwrites_kernel_layout_in_place(weight_form
     _assert_mega_moe_layout(experts, _expected_mega_moe_layout(ckpt, 2, 2))
 
 
-@requires_sm90_mega_moe_on_sm90
-def test_deep_gemm_mega_moe_layerwise_reload():
-    """Layerwise reload first loads each real shard into a meta parameter."""
-    experts = _make_mega_moe_experts(2, 2)
-    _load_mega_moe_checkpoint_shuffled(experts, 2, seed=0)
-    record_metadata_for_reloading(experts)
-    initialize_layerwise_reload(experts)
-    ckpt = _load_mega_moe_checkpoint_shuffled(experts, 2, seed=1)
-    finalize_layerwise_reload(experts, model_config=None)
-    _assert_mega_moe_layout(experts, _expected_mega_moe_layout(ckpt, 2, 2))
-
-
 @pytest.mark.skipif(not has_sm90_mega_moe, reason="SM90 repacks MXFP4 scales per row")
 def test_deep_gemm_mega_moe_sm90_rejects_scale_rows_beyond_kernel_range():
     """A scale row wider than the SM90 kernel range fails the load, naming the
@@ -466,7 +449,7 @@ class _MegaMoEModel(torch.nn.Module):
     ],
 )
 def test_deep_gemm_mega_moe_load_plan_is_direct_and_matches_cold_start(
-    monkeypatch, weight_format
+    weight_updates, weight_format
 ):
     """Every routed-expert name is direct in a load plan, and updates through
     the plan or through `load_weights` in another order end where a cold
@@ -480,7 +463,6 @@ def test_deep_gemm_mega_moe_load_plan_is_direct_and_matches_cold_start(
     )
     from vllm.model_executor.model_loader.utils import process_weights_after_loading
 
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
     model_config = SimpleNamespace(
         word_embeddings_untied_by_checkpoint=False, quantization=None
     )
@@ -526,41 +508,6 @@ def test_deep_gemm_mega_moe_load_plan_is_direct_and_matches_cold_start(
     model.load_weights(weights[i] for i in order.tolist())
     finish_reload(model, model_config, device)
     assert_matches_cold_start(model, seed=2)
-
-
-@requires_sm90_mega_moe_on_sm90
-@pytest.mark.parametrize("weight_format", [MEGA_MOE_MXFP4, MEGA_MOE_NVFP4])
-def test_deep_gemm_mega_moe_layerwise_reload_waits_for_the_last_tensor(
-    weight_format,
-):
-    """Layerwise reload does not process the layer before its last checkpoint
-    tensor arrives; an over-count of the byte-copied block scales drops loads."""
-    from vllm.model_executor.model_loader.reload import layerwise
-
-    model = torch.nn.Module()
-    model.experts = _make_mega_moe_experts(4, 3, weight_format)
-    _load_mega_moe_checkpoint_shuffled(model.experts, 3, seed=0)
-    layerwise.record_metadata_for_reloading(model)
-    layerwise.initialize_layerwise_reload(model)
-    # Processing resets the layer's info, after which it cannot load.
-    info = layerwise.get_layerwise_info(model.experts)
-    ckpt, shards = _mega_moe_checkpoint(model.experts, 3, seed=1)
-    # Block scales last: an over-count of them would process the layer early.
-    shards.sort(key=lambda shard: shard[0].endswith("weight_scale"))
-    for name, loaded_weight, shard_id, expert_id in shards:
-        assert info.can_load(), "processed before its last tensor"
-        param = getattr(model.experts, name)
-        param.weight_loader(
-            param,
-            loaded_weight,
-            f"experts.{name}",
-            shard_id=shard_id,
-            expert_id=expert_id,
-        )
-    layerwise.finalize_layerwise_reload(model, SimpleNamespace(quantization=None))
-    _assert_mega_moe_layout(model.experts, _expected_mega_moe_layout(ckpt, 4, 3))
-    if weight_format.routed.has_global_scale:
-        assert model.experts.l2_activation_scale == ckpt["w2_input_scale"].max().item()
 
 
 def test_deep_gemm_mega_moe_nvfp4_l2_scale_covers_every_expert():

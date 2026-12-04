@@ -88,8 +88,7 @@ def make_runner(
             runner_cls=MuseMoERunner,
             runner_args={"post_expert_norm": norm},
         )
-        # Record the BF16 layout before loading quantizes it, same as the model
-        # loader does: layerwise reload (RL weight sync) restores the layer from it.
+        # Record the BF16 layout before loading quantizes it, as the model loader does.
         record_metadata_for_reloading(runner)
     if ckpt is None:
         return router, runner, vllm_config

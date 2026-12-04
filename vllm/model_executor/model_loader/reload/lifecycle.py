@@ -48,8 +48,8 @@ def finish_reload(
 
 def _warn_deprecated(name: str, replacement: str) -> None:
     logger.warning_once(
-        "%s is deprecated and will be removed in v0.37: weight updates reload "
-        "directly. Use %s instead.",
+        "%s is deprecated and will be removed in the next release: weight "
+        "updates reload directly. Use %s instead.",
         name,
         replacement,
     )

@@ -12,9 +12,9 @@ These endpoints have no authentication, and `--api-key` does not protect them. K
 
 | What you want to do | Document | Key Flags / APIs |
 | --- | --- | --- |
-| Synchronize updated trainer weights into a running vLLM engine (IPC, NCCL, M2N, Sharded RDT, ModelExpress) | [Weight Updates](weight_updates/README.md) | `--weight-transfer-config`, `VLLM_RELOAD_MODE` |
+| Synchronize updated trainer weights into a running vLLM engine (IPC, NCCL, M2N, Sharded RDT, ModelExpress) | [Weight Updates](weight_updates/README.md) | `--weight-transfer-config` |
 | Sync weights over HTTP without installing or importing vLLM in the trainer process | [Trainer Without Importing vLLM (HTTP-Only)](weight_updates/README.md#trainer-without-importing-vllm-http-only) | `VLLM_SERVER_DEV_MODE=1`, `/init_weight_transfer_engine`, `/update_weights` |
-| Understand in-place weight reload vs. layerwise reload & online quantization (QeRL) | [Direct Weight Reload](weight_updates/direct_reload.md) / [Layerwise (Re)loading](weight_updates/layerwise.md) | `VLLM_RELOAD_MODE=auto\|direct\|layerwise` |
+| Understand in-place weight reload, refused configurations, and online-quantization loading (QeRL) | [Direct Weight Reload](weight_updates/direct_reload.md) / [Layerwise Loading](weight_updates/layerwise.md) | `--weight-transfer-config`, `reload_weights` |
 | Verify that a weight update landed identically on every rank | [Weight Checker](weight_updates/weight_checker.md) | SHA-256 parameter digest check |
 | Export rollout artifacts to the trainer (MoE routing, sampling masks, teacher top-K logprobs) | [Rollout Artifacts](rollout_artifacts/README.md) | `--enable-return-routed-experts`, `prompt_logprob_token_ids` |
 | Overlap rollout generation and training (async RL / one-off pipelining) | [Async Reinforcement Learning](async_rl.md) | `pause_generation`, `resume_generation`, `weight_version` |
@@ -26,7 +26,7 @@ These capabilities live under `docs/features/` because they also serve general i
 
 - **[Sleep Mode](../features/sleep_mode.md)**: Free GPU memory (weights and KV cache) between rollout and training phases in colocated RL.
 - **[Batch Invariance](../features/batch_invariance.md)**: Reduce train–inference numerical mismatch by making rollout outputs invariant to batching.
-- **[Online Quantization](../features/quantization/online.md)**: Quantize full-precision trainer weights on the fly during [direct](weight_updates/direct_reload.md#online-quantization) or [layerwise](weight_updates/layerwise.md#layerwise-loading-with-online-quantization) reload.
+- **[Online Quantization](../features/quantization/online.md)**: Quantize full-precision weights on the fly with [layerwise loading](weight_updates/layerwise.md#layerwise-loading-with-online-quantization); [weight updates](weight_updates/direct_reload.md#online-quantization) of online-quantized models are refused for now.
 - **[Hidden State Extraction](../features/speculative_decoding/extract_hidden_states.md)**: Export per-token hidden states via a connector for training speculative-decoding draft models (e.g., EAGLE).
 
 ## Open-Source RL Libraries Using vLLM

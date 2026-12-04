@@ -151,43 +151,19 @@ def test_deep_sleep_keeps_preserved_parameters(monkeypatch, gpu_memory_cleared):
 
 @create_new_process_for_each_test()
 def test_deep_sleep_lora(gpu_memory_cleared):
-    """Level-2 sleep/wake/reload with enable_lora=True.
-
-    LoRA wrapping moves parameters under base_layer and adds LoRA
-    stacked tensors that are plain attributes, not restored by the
-    reload machinery — reload must forward checkpoint weights through
-    the wrappers and reset the LoRA state afterwards.
-    """
-    model = "vllm/tiny-random-LlamaForCausalLM"
+    """Reloading a LoRA model after level-2 sleep is refused (direct reload
+    does not support LoRA yet)."""
     llm = LLM(
-        model,
+        "vllm/tiny-random-LlamaForCausalLM",
         enable_sleep_mode=True,
         enable_lora=True,
         max_lora_rank=8,
         enforce_eager=True,
     )
-    prompt = "How are you?"
-    sampling_params = SamplingParams(temperature=0, max_tokens=10)
-    output = llm.generate(prompt, sampling_params)
-
-    # Level-2 sleep discards parameters and the KV cache
     llm.sleep(level=2)
-
-    # Reload weights from checkpoint
     llm.wake_up(tags=["weights"])
-    llm.collective_rpc("reload_weights")
-    llm.wake_up(tags=["kv_cache"])
-    output2 = llm.generate(prompt, sampling_params)
-    assert output[0].outputs[0].text == output2[0].outputs[0].text
-
-    # Multiple cycles should not accumulate corruption
-    for _ in range(3):
-        llm.sleep(level=2)
-        llm.wake_up(tags=["weights"])
+    with pytest.raises(Exception, match="weight update refused.*LoRA"):
         llm.collective_rpc("reload_weights")
-        llm.wake_up(tags=["kv_cache"])
-    output3 = llm.generate(prompt, sampling_params)
-    assert output[0].outputs[0].text == output3[0].outputs[0].text
 
 
 def _lora_logits_mapping_correct(model) -> bool:
@@ -206,13 +182,8 @@ def _lora_logits_mapping_correct(model) -> bool:
 
 @multi_gpu_test(num_gpus=2)
 def test_deep_sleep_lora_tp2(monkeypatch):
-    """Level-2 sleep/wake/reload with enable_lora=True and TP=2.
-
-    With TP > 1 the LoRA logits processor carries
-    `sharded_to_full_mapping_gpu`, a permanent index mapping used to
-    reorder gathered logits. Level-2 sleep must preserve it, like the rest
-    of the LoRA state.
-    """
+    """Level-2 sleep preserves the TP>1 LoRA logits processor's
+    `sharded_to_full_mapping_gpu`, a permanent index mapping."""
     # Needed for apply_model to reach the multiproc TP workers below.
     monkeypatch.setenv("VLLM_ALLOW_INSECURE_SERIALIZATION", "1")
 
@@ -231,18 +202,9 @@ def test_deep_sleep_lora_tp2(monkeypatch):
     # path (e.g. if lm_head wrapping conditions change).
     assert all(llm.apply_model(_lora_logits_mapping_correct))
 
-    prompt = "How are you?"
-    sampling_params = SamplingParams(temperature=0, max_tokens=10)
-    output = llm.generate(prompt, sampling_params)
-
     llm.sleep(level=2)
     llm.wake_up(tags=["weights"])
-    # Check before reload_weights, which also resets the mapping.
     assert all(llm.apply_model(_lora_logits_mapping_correct))
-    llm.collective_rpc("reload_weights")
-    llm.wake_up(tags=["kv_cache"])
-    output2 = llm.generate(prompt, sampling_params)
-    assert output[0].outputs[0].text == output2[0].outputs[0].text
 
 
 def _cudagraph_bytes(worker) -> int:
@@ -406,7 +368,7 @@ def test_deep_sleep_async(gpu_memory_cleared):
 
 
 def _load_weights(worker) -> None:
-    # Not reload_weights(): its layerwise finalize re-derives the KV scales.
+    # Not reload_weights(): its post-load processing re-derives the KV scales.
     model = worker.model_runner.get_model()
     loader = get_model_loader(worker.load_config)
     model.load_weights(loader.get_all_weights(worker.model_config, model))

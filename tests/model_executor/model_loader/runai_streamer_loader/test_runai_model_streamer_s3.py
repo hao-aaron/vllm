@@ -92,6 +92,7 @@ def test_runai_reload_weights_path_from_mocked_s3(tmp_path: Path, monkeypatch):
         model="s3://my-mock-bucket/gpt2/",
         load_format=load_format,
         tensor_parallel_size=1,
+        weight_transfer_config={"backend": "ipc"},
     ).create_engine_config()
     assert vllm_config.model_config.model_weights == "s3://my-mock-bucket/gpt2/"
 

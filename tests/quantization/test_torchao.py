@@ -90,10 +90,8 @@ def test_opt_125m_awq_int4wo_model_loading_with_params(vllm_runner):
     on_gfx950() and not TORCHAO_VERSION_0_18_AVAILABLE,
     reason="requires torchao>=0.18.0 on gfx950",
 )
-def test_online_quant_config_dict_json(vllm_runner, enable_pickle):
-    """Testing online quantization and reload_weights, with config dict
-    serialized to json string
-    """
+def test_online_quant_config_dict_json(vllm_runner):
+    """Online quantization with the config dict serialized to a json string."""
     torch._dynamo.reset()
     model_name = "facebook/opt-125m"
 
@@ -120,10 +118,7 @@ def test_online_quant_config_dict_json(vllm_runner, enable_pickle):
     ) as llm:
         output = llm.generate_greedy(["The capital of France is"], max_tokens=4)
 
-        llm.collective_rpc("reload_weights")
-
-        reload_output = llm.generate_greedy(["The capital of France is"], max_tokens=4)
-        assert output[0][0] == reload_output[0][0]
+        assert output
 
 
 @pytest.mark.skipif(not TORCHAO_AVAILABLE, reason="torchao is not available")
@@ -170,24 +165,23 @@ def test_online_quant_config_file(vllm_runner):
     on_gfx950() and not TORCHAO_VERSION_0_18_AVAILABLE,
     reason="requires torchao>=0.18.0 on gfx950",
 )
-def test_reload_weights():
+def test_reload_weights_refused():
+    """Direct reload does not support torchao: a reload is refused."""
     import json
 
     from torchao.core.config import config_to_dict
     from torchao.quantization import Float8DynamicActivationFloat8WeightConfig, PerRow
 
-    from vllm import LLM, SamplingParams
+    from vllm import LLM
 
     torchao_quant_config = Float8DynamicActivationFloat8WeightConfig(
         granularity=PerRow()
     )
-
     hf_overrides = {
         "quantization_config_dict_json": json.dumps(
             config_to_dict(torchao_quant_config)
         )
     }
-
     llm = LLM(
         model="Qwen/Qwen3-0.6B",
         dtype="bfloat16",
@@ -195,32 +189,10 @@ def test_reload_weights():
         enforce_eager=True,
         quantization="torchao",
         hf_overrides=hf_overrides,
+        weight_transfer_config={"backend": "ipc"},
     )
-    # Update load format from `dummy` to `auto`
-    llm.collective_rpc(
-        "update_config", args=({"load_config": {"load_format": "auto"}},)
-    )
-    # Now reload real weights inplace
-    llm.collective_rpc("reload_weights")
-    prompts = [
-        "Hello, my name is",
-        "The president of the United States is",
-        "The capital of France is",
-        "The future of AI is",
-    ]
-    # Create a sampling params object.
-    sampling_params = SamplingParams(temperature=0, top_p=0.95)
-    outputs = llm.generate(prompts, sampling_params)
-    # make sure it runs
-    for output in outputs:
-        generated_text = output.outputs[0].text
-        assert generated_text
-        # can also uncomment locally to make sure the generated
-        # output makes sense
-        # prompt = output.prompt
-        # print(f"Prompt:    {prompt!r}")
-        # print(f"Output:    {generated_text!r}")
-        # print("-" * 60)
+    with pytest.raises(Exception, match="weight update refused.*torchao"):
+        llm.collective_rpc("reload_weights")
 
 
 @pytest.mark.skipif(not TORCHAO_AVAILABLE, reason="torchao is not available")

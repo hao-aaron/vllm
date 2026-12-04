@@ -587,25 +587,14 @@ def test_rdna_hybrid_w4a16_process_weights_asymmetric_repack(group_size, dist_in
 
 
 @pytest.mark.skipif(not on_gfx1151(), reason="The carrier is gfx1151 only")
-@pytest.mark.parametrize("reload_mode", ["layerwise", "direct"])
-def test_rdna_hybrid_w4a16_reload_rebuilds_scale_zp_carrier(
-    reload_mode, default_vllm_config, dist_init, monkeypatch
-):
+def test_rdna_hybrid_w4a16_reload_rebuilds_scale_zp_carrier(weight_updates, dist_init):
     """A weight reload rebuilds the carrier from the new scales and zero-points
     in its original storage, which captured graphs point at."""
     from vllm.config.model import ModelConfig
     from vllm.model_executor.layers.quantization.base_config import (
         QuantizeMethodBase,
     )
-    from vllm.model_executor.model_loader.reload import (
-        finalize_layerwise_reload,
-        initialize_layerwise_reload,
-        record_metadata_for_reloading,
-    )
-    from vllm.model_executor.model_loader.reload.direct import (
-        begin_direct_reload,
-        finish_direct_reload,
-    )
+    from vllm.model_executor.model_loader.reload import finish_reload, start_reload
     from vllm.model_executor.model_loader.utils import process_weights_after_loading
     from vllm.model_executor.model_loader.weight_utils import default_weight_loader
 
@@ -622,7 +611,6 @@ def test_rdna_hybrid_w4a16_reload_rebuilds_scale_zp_carrier(
         def process_weights_after_loading(self, layer):
             self.kernel.process_weights_after_loading(layer)
 
-    monkeypatch.setenv("VLLM_RELOAD_MODE", reload_mode)
     model_config = ModelConfig()
     set_random_seed(0)
     K, N, G = 256, 128, 128
@@ -633,23 +621,15 @@ def test_rdna_hybrid_w4a16_reload_rebuilds_scale_zp_carrier(
         param.weight_loader = default_weight_loader
     layer.quant_method = KernelMethod(kernel)
 
-    with torch.device(device):
-        record_metadata_for_reloading(layer)
     process_weights_after_loading(layer, model_config, torch.device(device))
     carrier = layer._hybrid_w_scale_zp_carrier
     old_carrier = carrier.clone()
 
-    if reload_mode == "direct":
-        begin_direct_reload(layer)
-    else:
-        initialize_layerwise_reload(layer)
+    start_reload(layer)
     for name, value in new_ckpt.items():
         param = getattr(layer, name)
         param.weight_loader(param, value)
-    if reload_mode == "direct":
-        finish_direct_reload(layer, model_config, torch.device(device))
-    else:
-        finalize_layerwise_reload(layer, model_config)
+    finish_reload(layer, model_config, torch.device(device))
 
     assert layer._hybrid_w_scale_zp_carrier.data_ptr() == carrier.data_ptr()
     expected = pack_scale_zp_carrier(layer.weight_scale, layer.weight_zero_point)

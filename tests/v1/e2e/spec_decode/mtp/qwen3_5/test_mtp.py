@@ -447,13 +447,12 @@ def test_mtp_draft_lm_head_quantization(
 @pytest.mark.skipif(
     not current_platform.is_cuda(), reason="nvfp4 needs a CUDA W4A16 kernel"
 )
-def test_mtp_draft_lm_head_quantization_survives_sleep_and_reload(
+def test_mtp_draft_lm_head_quantization_survives_sleep(
     sampling_config: SamplingParams,
     vllm_runner,
 ):
-    """The quantized draft head is derived from the target head: it must come
-    back intact after a level 1 sleep and be re-derived after a target weight
-    reload, so outputs and acceptance match the run before."""
+    """The quantized draft head, derived from the target head, comes back
+    intact after a level 1 sleep: outputs and acceptance match the run before."""
     prompts = get_test_prompts(mm_enabled=False)
     with vllm_runner(
         "Qwen/Qwen3.5-0.8B-Base",
@@ -486,15 +485,5 @@ def test_mtp_draft_lm_head_quantization_survives_sleep_and_reload(
             outputs,
             required_matches=int(0.8 * len(ref_outputs)) + 1,
             context="after level 1 sleep",
-        )
-        assert al == pytest.approx(ref_al, rel=0.03)
-
-        llm.collective_rpc("reload_weights")
-        outputs, al = run()
-        assert_request_outputs_match(
-            ref_outputs,
-            outputs,
-            required_matches=int(0.8 * len(ref_outputs)) + 1,
-            context="after weight reload",
         )
         assert al == pytest.approx(ref_al, rel=0.03)

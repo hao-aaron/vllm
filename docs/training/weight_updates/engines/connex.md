@@ -31,7 +31,7 @@ remains the simplest choice.
    fails (source died or left) is retried from another source; reads are
    idempotent byte ranges.
 3. The worker loads the received tensors with `model.load_weights` inside the
-   layerwise reload lifecycle (`start_weight_update` / `finish_weight_update`),
+   [direct reload](../direct_reload.md) lifecycle (`start_weight_update` / `finish_weight_update`),
    then registers itself as a holder of the version so later pullers can read
    from it.
 

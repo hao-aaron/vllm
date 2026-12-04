@@ -2372,7 +2372,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
         int(os.getenv("VLLM_WEIGHT_OFFLOADING_DISABLE_UVA", "0"))
     ),
     # Deprecated and ignored: weight updates always reload directly.
-    # This environment variable will be removed in v0.37.0.
+    # Removed one release after its deprecation.
     "VLLM_RELOAD_MODE": lambda: os.getenv("VLLM_RELOAD_MODE"),
     # Max descriptors per CPU-KV-offload batch-memcpy call. 0 = platform default
     # (ROCm chunks at 8192, since hipMemcpyBatchAsync faults above that on

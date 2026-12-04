@@ -203,9 +203,6 @@ async def run_vllm_snapshot_child(control: ControlArgs, args: Any) -> None:
     from vllm.entrypoints.launchers.launcher import setup_server
 
     args.enable_sleep_mode = True
-    # the restore's `reload_weights` needs the checkpoint layout it records
-    if getattr(args, "weight_transfer_config", None) is None:
-        args.weight_transfer_config = {"backend": "ipc"}
 
     async with build_async_engine_client(args) as engine:
         oracle = await run_engine_canary(engine)

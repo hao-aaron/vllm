@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Direct weight reload (`VLLM_RELOAD_MODE=direct`) on a toy model whose
+"""Direct weight reload on a toy model whose
 post-load processing has the hazards found on real models:
 
 (a) a parent derives a separate tensor from a child's weight (MLA W_UK/W_UV
@@ -22,6 +22,7 @@ addresses.
 from types import SimpleNamespace
 
 import pytest
+import regex as re
 import torch
 
 from vllm.config import VllmConfig
@@ -31,13 +32,17 @@ from vllm.model_executor.layers.quantization.online.fp8 import (
     Fp8PerTensorOnlineLinearMethod,
 )
 from vllm.model_executor.layers.quantization.online.loading import quantize_on_load
-from vllm.model_executor.model_loader.reload import direct, finish_reload, start_reload
+from vllm.model_executor.model_loader.reload import (
+    direct,
+    finalize_layerwise_reload,
+    finish_reload,
+    initialize_layerwise_reload,
+    start_reload,
+)
 from vllm.model_executor.model_loader.reload.direct import (
     begin_direct_reload,
-    direct_reload_enabled,
     finish_direct_reload,
     record_checkpoint_layout,
-    reloads_directly,
     track_loaded_params,
 )
 from vllm.model_executor.model_loader.utils import process_weights_after_loading
@@ -279,9 +284,7 @@ def _runs(model: _ToyModel) -> dict[str, int]:
     }
 
 
-@pytest.fixture(autouse=True)
-def _direct_mode(monkeypatch):
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
+pytestmark = pytest.mark.usefixtures("weight_updates")
 
 
 class TestReloadEqualsColdStart:
@@ -391,57 +394,6 @@ class TestRefusals:
             begin_direct_reload(model)
         _assert_same(_state(model), before, addresses=True)
 
-    @pytest.mark.parametrize("wrapped", [False, True])
-    def test_online_quantization_refused(self, monkeypatch, wrapped):
-        # finish clears the guard that keeps online quantization from
-        # quantizing its converted bytes again
-        from vllm.model_executor.layers.quantization.input_hadamard import (
-            InputHadamardLinearMethod,
-        )
-
-        online = object.__new__(Fp8PerTensorOnlineLinearMethod)
-        if wrapped:
-            wrapper = object.__new__(InputHadamardLinearMethod)
-            wrapper.quant_method = online
-            online = wrapper
-        init = _ToyModel.__init__
-
-        def with_online_layer(self):
-            init(self)
-            self.proj.quant_method = online
-
-        monkeypatch.setattr(_ToyModel, "__init__", with_online_layer)
-        with pytest.raises(RuntimeError, match="online quantization"):
-            _cold_start(_checkpoint())
-
-    def test_online_shared_experts_refused(self, monkeypatch):
-        # post-load processing deletes the staging parameters a reload loads
-        init = _ToyModel.__init__
-
-        def with_online_shared_experts(self):
-            init(self)
-            self.proj.shared_expert_online_loader = object()
-
-        monkeypatch.setattr(_ToyModel, "__init__", with_online_shared_experts)
-        with pytest.raises(RuntimeError, match="online quantization"):
-            _cold_start(_checkpoint())
-
-    @pytest.mark.parametrize("method_cls", ["HummingLinearMethod", "HummingMoEMethod"])
-    def test_humming_refused(self, monkeypatch, method_cls):
-        # its post-load processing runs only once per quant method
-        from vllm.model_executor.layers.quantization import humming as humming_mod
-
-        humming = object.__new__(getattr(humming_mod, method_cls))
-        init = _ToyModel.__init__
-
-        def with_humming_layer(self):
-            init(self)
-            self.proj.quant_method = humming
-
-        monkeypatch.setattr(_ToyModel, "__init__", with_humming_layer)
-        with pytest.raises(RuntimeError, match="humming"):
-            _cold_start(_checkpoint())
-
     def test_replaced_param_refused(self):
         # a new Parameter under a checkpoint name has no checkpoint layout:
         # the loader would write checkpoint bytes into its runtime layout
@@ -468,12 +420,18 @@ def test_retry_after_aborted_update_matches_cold_start():
     _assert_same(_state(model), _state(_cold_start(_checkpoint(1.01))))
 
 
-def test_start_and_finish_reload_run_direct_reload():
+@pytest.mark.parametrize("alias", [False, True], ids=["lifecycle", "deprecated-alias"])
+def test_start_and_finish_reload_run_direct_reload(alias):
     model = _cold_start(_checkpoint())
     before = _state(model)
-    start_reload(model)
-    model.load_weights(_checkpoint().items())
-    finish_reload(model, _MODEL_CONFIG, _DEVICE)
+    if alias:  # the deprecated layerwise names forward to direct reload
+        initialize_layerwise_reload(model)
+        model.load_weights(_checkpoint().items())
+        finalize_layerwise_reload(model, _MODEL_CONFIG)
+    else:
+        start_reload(model)
+        model.load_weights(_checkpoint().items())
+        finish_reload(model, _MODEL_CONFIG, _DEVICE)
     _assert_same(_state(model), before, addresses=True)
 
 
@@ -672,7 +630,7 @@ def _config(**overrides) -> SimpleNamespace:
     )
     fields = dict(
         offload_config=offload,
-        model_config=SimpleNamespace(quantization=None),
+        model_config=SimpleNamespace(quantization=None, enable_sleep_mode=False),
         quant_config=None,
         lora_config=None,
         speculative_config=None,
@@ -681,132 +639,155 @@ def _config(**overrides) -> SimpleNamespace:
     return SimpleNamespace(**(fields | overrides))
 
 
+_IPC = SimpleNamespace(backend="ipc")
+_SHARDED_RDT = SimpleNamespace(backend="sharded_rdt")
+_UVA_OFFLOAD = SimpleNamespace(
+    offload_backend="uva",
+    prefetch=SimpleNamespace(offload_group_size=0),
+    uva=SimpleNamespace(cpu_offload_gb=0),
+)
+
+
 @pytest.mark.parametrize(
-    "mode,overrides,match",
+    "overrides,match",
     [
-        ("direct", {}, None),
-        ("direct", {"lora_config": object()}, None),
+        ({"offload_config": _UVA_OFFLOAD}, "does not support weight offloading"),
         (
-            "direct",
             {
-                "offload_config": SimpleNamespace(
-                    offload_backend="uva",
-                    prefetch=SimpleNamespace(offload_group_size=0),
-                    uva=SimpleNamespace(cpu_offload_gb=0),
+                "model_config": SimpleNamespace(
+                    quantization="torchao", enable_sleep_mode=False
                 )
             },
-            "weight offloading",
-        ),
-        (
-            "direct",
-            {
-                "offload_config": SimpleNamespace(
-                    offload_backend="auto",
-                    prefetch=SimpleNamespace(offload_group_size=2),
-                    uva=SimpleNamespace(cpu_offload_gb=0),
-                )
-            },
-            "weight offloading",
-        ),
-        (
-            "direct",
-            {
-                "offload_config": SimpleNamespace(
-                    offload_backend="auto",
-                    prefetch=SimpleNamespace(offload_group_size=0),
-                    uva=SimpleNamespace(cpu_offload_gb=1),
-                )
-            },
-            "weight offloading",
-        ),
-        (
-            "direct",
-            {"model_config": SimpleNamespace(quantization="torchao")},
             "torchao",
         ),
         (
-            "direct",
             {"speculative_config": SimpleNamespace(draft_lm_head_quantization="fp8")},
             "draft_lm_head_quantization",
         ),
+        ({"lora_config": object()}, "does not support LoRA"),
+        ({"weight_transfer_config": None}, "need weight_transfer_config"),
+    ],
+    ids=["offload", "torchao", "draft-lm-head-quant", "lora", "no-weight-transfer"],
+)
+def test_refused_config_update_leaves_model_untouched(monkeypatch, overrides, match):
+    config = _config(**({"weight_transfer_config": _IPC} | overrides))
+    monkeypatch.setattr(direct, "get_current_vllm_config_or_none", lambda: config)
+    model = _cold_start(_checkpoint())
+    before = _state(model)
+    with pytest.raises(RuntimeError, match=f"weight update refused: .*{match}"):
+        start_reload(model)
+    _assert_same(_state(model), before, addresses=True)
+
+
+def test_sleep_mode_records_without_weight_transfer(monkeypatch):
+    # level 2 sleep wakes by `reload_weights` (e.g. `vllm snapshot` restore)
+    config = _config(
+        model_config=SimpleNamespace(quantization=None, enable_sleep_mode=True)
+    )
+    monkeypatch.setattr(direct, "get_current_vllm_config_or_none", lambda: config)
+    model = _cold_start(_checkpoint())
+    before = _state(model)
+    start_reload(model)
+    model.load_weights(_checkpoint().items())
+    finish_reload(model, _MODEL_CONFIG, _DEVICE)
+    _assert_same(_state(model), before, addresses=True)
+
+
+class Step5MegaMoEExperts(torch.nn.Module):
+    """Named like a component whose post-load processing runs once."""
+
+
+class MonoDecodeLayer:
+    """Named like the DeepSeek-V4 AMD `--monokernel` decode layer."""
+
+
+def _online(wrapped: bool) -> QuantizeMethodBase:
+    from vllm.model_executor.layers.quantization.input_hadamard import (
+        InputHadamardLinearMethod,
+    )
+
+    online = object.__new__(Fp8PerTensorOnlineLinearMethod)
+    if not wrapped:
+        return online
+    wrapper = object.__new__(InputHadamardLinearMethod)
+    wrapper.quant_method = online
+    return wrapper
+
+
+def _padded_conch(model):
+    from vllm.model_executor.kernels.linear.mixed_precision.conch import (
+        ConchLinearKernel,
+    )
+
+    kernel = object.__new__(ConchLinearKernel)
+    kernel.config = SimpleNamespace(partition_weight_shape=(128, 96))
+    model.proj.scheme = SimpleNamespace(kernel=kernel)
+
+
+def _humming(model):
+    from vllm.model_executor.layers.quantization.humming import HummingLinearMethod
+
+    model.proj.quant_method = object.__new__(HummingLinearMethod)
+
+
+@pytest.mark.parametrize(
+    "mutate,reason",
+    [
+        (lambda m: setattr(m.proj, "quant_method", _online(False)), "online"),
+        (lambda m: setattr(m.proj, "quant_method", _online(True)), "online"),
         (
-            "direct",
-            {"weight_transfer_config": SimpleNamespace(backend="sharded_rdt")},
-            None,
+            lambda m: setattr(m.proj, "shared_expert_online_loader", object()),
+            "online quantization",
         ),
+        (_humming, "humming (proj)"),
         (
-            "layerwise",
-            {"weight_transfer_config": SimpleNamespace(backend="sharded_rdt")},
-            "sharded_rdt",
+            lambda m: m.add_module("experts", Step5MegaMoEExperts()),
+            "Step5MegaMoEExperts (experts)",
         ),
+        (lambda m: setattr(m.attn, "mono", MonoDecodeLayer()), "--monokernel"),
+        (_padded_conch, "padded conch W4A16 (proj)"),
+    ],
+    ids=[
+        "online",
+        "online-wrapped",
+        "online-shared-experts",
+        "humming",
+        "run-once",
+        "monokernel",
+        "padded-conch",
+    ],
+)
+def test_refused_module_update_leaves_model_untouched(mutate, reason):
+    # cold start up to the record: the stand-ins cannot run post-load processing
+    with _DEVICE:
+        model = _ToyModel()
+    mutate(model)
+    model.load_weights(_checkpoint().items())
+    record_checkpoint_layout(model)
+    before = _state(model)
+    match = "weight update refused: direct reload does not support " + re.escape(reason)
+    with pytest.raises(RuntimeError, match=match):
+        start_reload(model)
+    _assert_same(_state(model), before, addresses=True)
+
+
+@pytest.mark.parametrize(
+    "overrides,match",
+    [
+        ({"weight_transfer_config": _SHARDED_RDT}, None),
+        # other backends start and refuse at their first update
+        ({"weight_transfer_config": _IPC, "lora_config": object()}, None),
         (
-            "auto",
-            {
-                "weight_transfer_config": SimpleNamespace(backend="sharded_rdt"),
-                "lora_config": object(),
-            },
+            {"weight_transfer_config": _SHARDED_RDT, "lora_config": object()},
             "sharded_rdt.*LoRA",
         ),
     ],
-    ids=[
-        "defaults",
-        "lora",
-        "offload-backend",
-        "offload-prefetch",
-        "offload-uva",
-        "torchao",
-        "draft-lm-head-quant",
-        "sharded-rdt",
-        "layerwise-sharded-rdt",
-        "auto-lora-sharded-rdt",
-    ],
+    ids=["sharded-rdt", "ipc-lora", "sharded-rdt-lora"],
 )
-def test_verify_direct_reload_compat(monkeypatch, mode, overrides, match):
-    monkeypatch.setenv("VLLM_RELOAD_MODE", mode)
+def test_verify_direct_reload_compat(overrides, match):
     config = _config(**overrides)
     if match is None:
         VllmConfig._verify_direct_reload_compat(config)
     else:
         with pytest.raises(ValueError, match=match):
             VllmConfig._verify_direct_reload_compat(config)
-
-
-_IPC = SimpleNamespace(backend="ipc")
-
-
-@pytest.mark.parametrize(
-    "overrides,expected",
-    [
-        ({"weight_transfer_config": _IPC}, True),
-        ({}, False),
-        ({"weight_transfer_config": _IPC, "lora_config": object()}, False),
-    ],
-    ids=["updates", "no-updates", "lora"],
-)
-def test_direct_reload_enabled(monkeypatch, overrides, expected):
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "auto")
-    config = _config(**overrides)
-    monkeypatch.setattr(direct, "get_current_vllm_config_or_none", lambda: config)
-    assert direct_reload_enabled() is expected
-
-
-def test_auto_refused_model_reloads_layerwise(monkeypatch):
-    from vllm.model_executor.model_loader.reload import lifecycle
-
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "auto")
-    config = _config(weight_transfer_config=_IPC)
-    monkeypatch.setattr(direct, "get_current_vllm_config_or_none", lambda: config)
-    target = _ToyModel()
-    target.proj.shared_expert_online_loader = object()  # refused in direct mode
-    record_checkpoint_layout(target)
-    calls = []
-    monkeypatch.setattr(
-        lifecycle, "initialize_layerwise_reload", lambda m: calls.append("init")
-    )
-    monkeypatch.setattr(
-        lifecycle, "finalize_layerwise_reload", lambda m, c: calls.append("finalize")
-    )
-    start_reload(target)
-    finish_reload(target, _MODEL_CONFIG, _DEVICE)
-    assert calls == ["init", "finalize"]
-    assert reloads_directly(_cold_start(_checkpoint()))

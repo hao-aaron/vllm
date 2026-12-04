@@ -402,31 +402,29 @@ RELOAD_CASES = [
 def test_direct_reload_keeps_kernel_tensor_addresses(
     build: Callable,
     backend: str,
-    default_vllm_config,
+    weight_updates,
     dist_init,
-    monkeypatch,
 ) -> None:
     """Post-load processing reruns on every reload (and rebuilds MoE experts
     objects); every tensor the kernel reads keeps the cold-start address and
     holds what a cold start on the new weights computes."""
-    monkeypatch.setenv("VLLM_RELOAD_MODE", "direct")
-    default_vllm_config.model_config = ModelConfig()
-    default_vllm_config.kernel_config.moe_backend = backend
-    default_vllm_config.kernel_config.linear_backend = backend
-    layer, method, names = _cold_start(build, default_vllm_config, seed=0)
+    weight_updates.model_config = ModelConfig()
+    weight_updates.kernel_config.moe_backend = backend
+    weight_updates.kernel_config.linear_backend = backend
+    layer, method, names = _cold_start(build, weight_updates, seed=0)
     # detached: a parameter rebound to new storage must not follow it
     cold = {n: t.detach() for n, t in _kernel_tensors(layer, method).items()}
 
     begin_direct_reload(layer)
     torch.manual_seed(1)
     _load(layer, names)
-    finish_direct_reload(layer, default_vllm_config.model_config, torch.device("cuda"))
+    finish_direct_reload(layer, weight_updates.model_config, torch.device("cuda"))
     reloaded = _kernel_tensors(layer, method)
     assert {n: t.data_ptr() for n, t in reloaded.items()} == {
         n: t.data_ptr() for n, t in cold.items()
     }
 
-    fresh = _kernel_tensors(*_cold_start(build, default_vllm_config, seed=1)[:2])
+    fresh = _kernel_tensors(*_cold_start(build, weight_updates, seed=1)[:2])
     # bytes: random FP8/E8M0 payloads include NaN encodings
     assert [n for n in reloaded if not _same_bytes(reloaded[n], fresh[n])] == []
 

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -523,8 +522,9 @@ def test_reload_weights_path_replaces_object_storage_source(monkeypatch):
     # silently re-streams the original checkpoint.
     loader = Mock()
     loader.get_all_weights.return_value = iter(())
-    loader.reload_model.side_effect = partial(BaseModelLoader.reload_model, loader)
+    type(loader).reload_model = BaseModelLoader.reload_model  # a generic loader
     monkeypatch.setattr(reload_inplace_module, "get_model_loader", lambda _: loader)
+    monkeypatch.setattr(reload_inplace_module, "check_reload_refusal", Mock())
     monkeypatch.setattr(reload_inplace_module, "start_reload", Mock())
     monkeypatch.setattr(reload_inplace_module, "finish_reload", Mock())
 
@@ -566,6 +566,7 @@ def test_reload_weights_uses_fresh_generic_loader(monkeypatch):
     model = nn.Module()
     bind_model_loader(model, DefaultModelLoader(load_config))
     fresh = Mock()
+    type(fresh).reload_model = Mock()  # Mock's own type has no reload_model
     monkeypatch.setattr(reload_inplace_module, "get_model_loader", lambda _: fresh)
 
     reload_inplace_module.reload_weights(

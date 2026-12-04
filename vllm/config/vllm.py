@@ -1341,7 +1341,7 @@ class VllmConfig:
         if envs.is_set("VLLM_RELOAD_MODE"):
             logger.warning_once(
                 "VLLM_RELOAD_MODE is deprecated and ignored, and will be removed "
-                "in v0.37: weight updates always reload directly."
+                "in the next release: weight updates always reload directly."
             )
         transfer = self.weight_transfer_config
         if transfer is None or transfer.backend != "sharded_rdt":

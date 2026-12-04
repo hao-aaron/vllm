@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Direct weight reload, the only way checkpoint-format weight updates reload.
 
-With runtime weight updates enabled (`weight_transfer_config`), cold start records each tensor's checkpoint layout before post-load processing
+With weight updates enabled (`weight_transfer_config` or sleep mode), cold
+start records each tensor's checkpoint layout before post-load processing
 (PWAL). `begin` views re-laid-out tensors back to that layout on their
 storage, the loaders write the checkpoint in place, and `finish` reruns PWAL,
 which must keep addresses (captured CUDA graphs) and refill derived tensors.
@@ -97,15 +98,20 @@ def direct_reload_refusal(config: VllmConfig) -> str | None:
 
 
 def direct_reload_enabled() -> bool:
-    """Whether a model loaded now records its checkpoint layout: only with
-    runtime weight updates (`weight_transfer_config`)."""
+    """Whether a model loaded now records its checkpoint layout: with
+    `weight_transfer_config`, or sleep mode (level 2 wakes by `reload_weights`)."""
     config = get_current_vllm_config_or_none()
-    return config is not None and config.weight_transfer_config is not None
+    if config is None:
+        return False
+    model_config = config.model_config
+    return config.weight_transfer_config is not None or (
+        model_config is not None and model_config.enable_sleep_mode
+    )
 
 
 _NOT_RECORDED = (
-    "weight updates need weight_transfer_config at startup (e.g. "
-    "--weight-transfer-config '{\"backend\": \"ipc\"}'), which records the "
+    "weight updates need weight_transfer_config (e.g. --weight-transfer-config "
+    '\'{"backend": "ipc"}\') or sleep mode at startup, which records the '
     "checkpoint layout direct reload uses"
 )
 
@@ -225,6 +231,10 @@ _RUN_ONCE = {
 
 def _module_refusal(model: torch.nn.Module) -> str | None:
     """Why the model's modules cannot reload directly, if they cannot."""
+    from vllm.model_executor.kernels.linear.mixed_precision.conch import (
+        ConchLinearKernel,
+        _conch_padded_width,
+    )
     from vllm.model_executor.layers.quantization.humming import (
         HummingLinearMethod,
         HummingMoEMethod,
@@ -256,6 +266,12 @@ def _module_refusal(model: torch.nn.Module) -> str | None:
             None,
         ):
             return f"{cls} ({name}): {_RUN_ONCE[cls]}"
+        kernel = getattr(getattr(module, "scheme", method), "kernel", None)
+        if isinstance(kernel, ConchLinearKernel) and _conch_padded_width(
+            kernel.config.partition_weight_shape[1]
+        ):
+            # post-load processing registers new padded copies on every pass
+            return f"padded conch W4A16 ({name})"
         if type(getattr(module, "mono", None)).__name__ == "MonoDecodeLayer":
             # DeepSeek-V4/V4.1 AMD --monokernel: unvalidated on a rerun
             return f"--monokernel decode ({name})"

@@ -264,7 +264,7 @@ class NCCLWeightTransferEngine(
         ):
             # The bake traces the real tensors `start_reload` just viewed back
             # to their checkpoint layout, so every offset and destination is
-            # the one direct mode applied. Keep it after `start_reload`.
+            # the one direct reload applied. Keep it after `start_reload`.
             try:
                 self._plan = plan_loads(self.model, self._plan_metadata)
             except Exception as e:
