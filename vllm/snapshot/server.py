@@ -90,7 +90,9 @@ def parse_control_args(argv: list[str]) -> tuple[ControlArgs, list[str]]:
 
 
 async def _release_reloadable_state(engine: Any) -> None:
-    """Discard model and KV state before the process image is captured."""
+    """Discard model and KV state before the image is captured, after checking
+    that `reload_weights` will not refuse."""
+    await engine.collective_rpc("check_reload_from_disk")
     await engine.sleep(level=2)
 
 

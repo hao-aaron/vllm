@@ -24,6 +24,7 @@ from .types import WeightReloadValidator
 logger = init_logger(__name__)
 
 __all__ = [
+    "check_reload_from_disk",
     "get_parameter_for_reload",
     "reload_weights",
     "reload_weights_from_iterator",
@@ -66,9 +67,7 @@ def reload_weights(
             processed into kernel format (repacking, renaming, etc.)
 
     """
-    for module in model.modules():
-        if isinstance(module, WeightReloadValidator):
-            module.validate_weight_reload()
+    _validate_weight_reload(model)
 
     # TODO(@kylesayrs): generalize to all runners and loaders
     if weights_iterator is not None:
@@ -85,10 +84,7 @@ def reload_weights(
         )
 
     model_loader = _get_reload_loader(model, vllm_config.load_config)
-    if (
-        is_checkpoint_format
-        and type(model_loader).reload_model is BaseModelLoader.reload_model
-    ):
+    if is_checkpoint_format and _checks_refusal(model_loader):
         check_reload_refusal(model)  # before `model_config` is rewritten
 
     model_config = vllm_config.model_config
@@ -103,6 +99,25 @@ def reload_weights(
     model_loader.reload_model(
         vllm_config, model_config, model, is_checkpoint_format=is_checkpoint_format
     )
+
+
+def check_reload_from_disk(vllm_config: VllmConfig, model: nn.Module) -> None:
+    """Raise, writing nothing, if a checkpoint-format `reload_weights` from
+    disk would refuse."""
+    _validate_weight_reload(model)
+    if _checks_refusal(_get_reload_loader(model, vllm_config.load_config)):
+        check_reload_refusal(model)
+
+
+def _validate_weight_reload(model: nn.Module) -> None:
+    for module in model.modules():
+        if isinstance(module, WeightReloadValidator):
+            module.validate_weight_reload()
+
+
+def _checks_refusal(loader: BaseModelLoader) -> bool:
+    """Loaders overriding `reload_model` restore weights themselves."""
+    return type(loader).reload_model is BaseModelLoader.reload_model
 
 
 def _get_reload_loader(model: nn.Module, load_config: LoadConfig) -> BaseModelLoader:

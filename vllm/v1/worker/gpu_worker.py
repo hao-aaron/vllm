@@ -84,6 +84,7 @@ from vllm.model_executor.model_loader.base_loader import (
     unbind_model_loader,
 )
 from vllm.model_executor.model_loader.reload.direct import reload_refusal
+from vllm.model_executor.model_loader.reload.inplace import check_reload_from_disk
 from vllm.model_executor.model_loader.weight_cache.utils import ExternalWeightCharges
 from vllm.model_executor.model_loader.weight_checksum import (
     compute_tensor_digests,
@@ -731,6 +732,11 @@ class Worker(WorkerBase):
             setattr(self.vllm_config, config_name, new_config)
             setattr(self.model_runner, config_name, new_config)
             setattr(self, config_name, new_config)
+
+    def check_reload_from_disk(self) -> None:
+        """Raise, writing nothing, if `reload_weights` from disk would refuse."""
+        with set_current_vllm_config(self.vllm_config):
+            check_reload_from_disk(self.vllm_config, self.model_runner.get_model())
 
     def reload_weights(
         self,
