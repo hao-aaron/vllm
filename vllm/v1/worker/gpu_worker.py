@@ -83,6 +83,7 @@ from vllm.model_executor.model_loader.base_loader import (
     get_bound_model_loader,
     unbind_model_loader,
 )
+from vllm.model_executor.model_loader.reload.direct import reload_refusal
 from vllm.model_executor.model_loader.weight_cache.utils import ExternalWeightCharges
 from vllm.model_executor.model_loader.weight_checksum import (
     compute_tensor_digests,
@@ -359,6 +360,12 @@ class Worker(WorkerBase):
                 "restores only the target. Unless the draft is updated "
                 "separately, set --sleep-preserve-parameter-names 'draft.*' "
                 "to keep them."
+            )
+        if reason := reload_refusal(model):
+            logger.warning_once(
+                "Level 2 sleep discards weights that checkpoint-format weight "
+                "updates cannot restore: %s",
+                reason,
             )
         return set(storage.values()) - preserved
 
@@ -1783,7 +1790,7 @@ class Worker(WorkerBase):
     def start_weight_update(self) -> None:
         """Start a new weight update session.
 
-        Delegates engine-specific preparation (e.g. layerwise reload setup) to
+        Delegates engine-specific preparation (e.g. `start_reload`) to
         the configured weight transfer engine. The worker only tracks that a
         session is active.
         """

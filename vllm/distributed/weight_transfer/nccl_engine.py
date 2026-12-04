@@ -169,7 +169,7 @@ class NCCLWeightTransferEngine(
     """Weight transfer engine using NCCL for communication between trainer and workers.
 
     Receives dense checkpoint-format weights broadcast from the trainer ranks
-    below `rank_offset` and loads them with the layerwise reload lifecycle.
+    below `rank_offset` and loads them with direct reload.
     """
 
     # Define backend-specific dataclass types

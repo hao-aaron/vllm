@@ -1336,34 +1336,25 @@ class VllmConfig:
             )
 
     def _verify_direct_reload_compat(self) -> None:
-        """Reject configurations that direct weight reload cannot support."""
-        transfer = self.weight_transfer_config
-        needs_direct = transfer is not None and transfer.backend == "sharded_rdt"
-        mode = envs.VLLM_RELOAD_MODE
-        if needs_direct and mode == "layerwise":
-            raise ValueError(
-                "The sharded_rdt weight-transfer backend requires direct reload "
-                "(VLLM_RELOAD_MODE=auto or direct)."
+        """Warn about the removed reload mode, and reject sharded_rdt
+        configurations direct reload refuses (it plans at its first update)."""
+        if envs.is_set("VLLM_RELOAD_MODE"):
+            logger.warning_once(
+                "VLLM_RELOAD_MODE is deprecated and ignored, and will be removed "
+                "in v0.37: weight updates always reload directly."
             )
-        # imported only when needed: it loads the model loaders
-        if mode != "direct" and not needs_direct:
+        transfer = self.weight_transfer_config
+        if transfer is None or transfer.backend != "sharded_rdt":
             return
+        # imported only when needed: it loads the model loaders
         from vllm.model_executor.model_loader.reload.direct import (
             direct_reload_refusal,
         )
 
-        reason = direct_reload_refusal(self)
-        if reason is None and mode == "auto" and self.lora_config is not None:
-            reason = "LoRA"  # `auto` reloads LoRA models layerwise
-        if reason and needs_direct:
+        if reason := direct_reload_refusal(self):
             raise ValueError(
                 "The sharded_rdt weight-transfer backend requires direct "
                 f"reload, which does not support {reason}."
-            )
-        if reason:
-            raise ValueError(
-                f"Direct reload does not support {reason}. Use "
-                "VLLM_RELOAD_MODE=auto or layerwise."
             )
 
     def _verify_kv_transfer_compat(self) -> None:

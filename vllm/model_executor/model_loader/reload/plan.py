@@ -33,7 +33,7 @@ from vllm.logger import init_logger
 from vllm.model_executor.utils import storage_view
 
 from .bake import Copy, Targets, Traced, trace_loads
-from .direct import direct_reload_active, mark_loaded, reloads_directly
+from .direct import check_reload_refusal, direct_reload_active, mark_loaded
 from .geometry import (
     Box,
     Fallback,
@@ -214,21 +214,16 @@ def _copy_all(batch: dict[tuple[str, int], tuple[torch.Tensor, torch.Tensor]]) -
 
 
 def check_plannable(model: torch.nn.Module) -> None:
-    """Refuse a configuration no load plan supports: a reload mode other than
-    direct, EPLB, and online quantization (its loaders quantize what they
-    load). Reads only configuration, so an engine can call it
-    before `start_reload` changes the model. Direct reload's own refusals
-    run in `begin_direct_reload`.
+    """Refuse a configuration no load plan supports: one whose weight updates
+    are refused, EPLB, and online quantization (its loaders quantize what
+    they load). Reads only configuration, so an engine can call it before
+    `start_reload` changes the model.
 
     Raises:
         RuntimeError: the configuration cannot be planned.
 
     """
-    if not reloads_directly(model):
-        raise RuntimeError(
-            "load plan: requires direct reload; this rank reloads layerwise "
-            "(see its startup log)"
-        )
+    check_reload_refusal(model)
     for name, module in model.named_modules():
         moe_config = getattr(module, "moe_config", None)
         parallel = getattr(moe_config, "moe_parallel_config", None)

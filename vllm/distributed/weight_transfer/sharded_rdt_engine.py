@@ -212,8 +212,7 @@ class ShardedRDTWeightTransferEngine(
     ]
 ):
     """Pull-based RDT/NIXL backend that moves only the boxes each worker's
-    load plan needs. Requires direct reload (`VLLM_RELOAD_MODE` auto or direct),
-    `distributed_executor_backend="ray"` and `nixl`.
+    load plan needs. Requires `distributed_executor_backend="ray"` and `nixl`.
 
     Every inference deployment must call `start_weight_update` before any
     calls `update_weights`: the first one plans and registers with the
