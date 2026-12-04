@@ -30,7 +30,6 @@ from vllm.utils.network_utils import get_ip
 from vllm.v1.fault_tolerance.utils import FaultToleranceRequest
 from vllm.v1.serial_utils import run_method
 from vllm.v1.worker.sentinel.eplb_redistribute import (
-    check_expert_reload,
     compute_dead_ep_ranks,
     mark_dead_expert_slots_inplace,
     redistribute_expert_placement,
@@ -269,7 +268,7 @@ class WorkerSentinel:
             p2l, num_logical, num_local_experts
         )
         if reassignments:
-            check_expert_reload(model_runner)
+            self.worker.check_reload_from_disk()
         # the commit derives l2p/lrc from p2l
         eplb_model_state._commit_eplb_maps(p2l.cpu())
 

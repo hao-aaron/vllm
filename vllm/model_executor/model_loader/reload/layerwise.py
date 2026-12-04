@@ -64,7 +64,7 @@ def get_layerwise_info(layer: torch.nn.Module) -> LayerReloadingInfo:
 
 
 def record_metadata_for_reloading(model: torch.nn.Module):
-    """Record layer metadata needed for later reloading.
+    """Record layer metadata at cold start.
 
     Stores parameter and buffer metadata as meta tensors, and the device to
     materialize each layer on.

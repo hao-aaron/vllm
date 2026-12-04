@@ -493,7 +493,7 @@ def test_auto_reload_quantizes_on_load(default_vllm_config, case):
     )
     if case not in ("no-updates", "fits-sleep"):
         default_vllm_config.weight_transfer_config = SimpleNamespace(backend="ipc")
-    if case == "fits-eplb":  # fault-tolerance scale-down reloads directly
+    if case == "fits-eplb":  # EPLB does not keep online methods
         default_vllm_config.parallel_config.enable_eplb = True
     if case == "offload":  # refused, so it keeps the online methods
         default_vllm_config.offload_config.uva.cpu_offload_gb = 1

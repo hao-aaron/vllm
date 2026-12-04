@@ -285,7 +285,7 @@ class SentinelBroadcastGroup:
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
 class TestPackedBroadcastDeferredConsumer:
     """Consumers that keep unpacked tensors and read them from a later pack's
-    callback, as layerwise reload does."""
+    callback."""
 
     def test_deferred_read_is_ordered_after_receive(self):
         numel = 4

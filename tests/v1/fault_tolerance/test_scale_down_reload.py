@@ -16,7 +16,7 @@ from vllm import LLM, SamplingParams
 # quantizes on load
 MODELS = {
     "fp8": ("Qwen/Qwen3-30B-A3B-FP8", None),
-    "online-fp8": ("Qwen/Qwen3-30B-A3B-Instruct-2507", "fp8_per_block"),
+    "online-fp8": ("Qwen/Qwen3-30B-A3B", "fp8_per_block"),
 }
 PROMPTS = ["The capital of France is", "def fibonacci(n):"]
 
@@ -71,7 +71,6 @@ def _lose_and_recover(worker) -> int:
     from vllm.config import set_current_vllm_config
     from vllm.distributed.parallel_state import get_ep_group
     from vllm.v1.worker.sentinel.eplb_redistribute import (
-        check_expert_reload,
         redistribute_expert_placement,
         reload_experts_from_disk,
     )
@@ -87,7 +86,7 @@ def _lose_and_recover(worker) -> int:
         state.logical_replica_count.shape[1],
         p2l.shape[1] // get_ep_group().world_size,
     )
-    check_expert_reload(worker.model_runner)
+    worker.check_reload_from_disk()
     state._commit_eplb_maps(p2l.cpu())
     with set_current_vllm_config(worker.vllm_config):  # as the sentinel runs it
         reload_experts_from_disk(worker.model_runner)

@@ -140,14 +140,6 @@ def redistribute_expert_placement(
     return reassignments
 
 
-def check_expert_reload(model_runner: GPUModelRunner) -> None:
-    """Raise if the scale-down reload is refused; run before committing the
-    placement, so a refusal keeps the old one."""
-    from vllm.model_executor.model_loader.reload.inplace import check_reload_from_disk
-
-    check_reload_from_disk(model_runner.vllm_config, model_runner.get_model())
-
-
 def reload_experts_from_disk(model_runner: GPUModelRunner) -> None:
     """Reload the model from disk; expert loaders write each expert into the
     slots of the committed EPLB placement."""

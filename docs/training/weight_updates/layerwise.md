@@ -74,5 +74,5 @@ For this reason, checkpoint weights should be loaded "in order", meaning that ea
 Users will see a warning like the one below if weights are loaded out-of-order.
 
 ```console
-WARNING [layerwise.py:230] Allocating 28.5 MB of device memory to buffers to load ["QKVParallelLinear", "MergedColumnParallelLinear"] layers. This extra memory usage can be avoided by ordering weights by their parent layer when loading.
+WARNING [layerwise.py] Allocating 28.5 MB of device memory to buffers to load ["QKVParallelLinear", "MergedColumnParallelLinear"] layers. This extra memory usage can be avoided by ordering weights by their parent layer when loading.
 ```

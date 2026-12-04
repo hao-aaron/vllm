@@ -471,15 +471,6 @@ except Exception as e:
 
 ## Fault tolerance and scale-down recovery
 
-Scale-down reloads the whole model from the original checkpoint, writing each
-expert into the slots of the recovered EPLB placement; weights updated since
-startup are lost. Models whose weight updates are refused (see
-[Direct Weight Reload](../training/weight_updates/direct_reload.md#refused-configurations))
-cannot recover this way; startup logs a warning for them. Every survivor
-rereads and reprocesses the whole checkpoint, so
-`--fault-tolerance-config.engine_recovery_timeout_sec` must cover a full
-reload of the model.
-
 Fault tolerance lets vLLM recover from certain distributed engine failures without
 restarting the entire deployment. An external orchestrator detects failures and
 coordinates recovery across the engines.
@@ -495,6 +486,14 @@ For scale-down recovery, also enable `--enable-eplb` and configure enough
 redundant expert slots with `--eplb-config.num_redundant_experts` to fit all
 logical experts on the surviving ranks. The original checkpoint must remain
 accessible to survivors so they can reload their weights.
+Scale-down reloads the whole model from the original checkpoint, writing each
+expert into the slots of the recovered EPLB placement; weights updated since
+startup are lost. Models whose weight updates are refused (see
+[Direct Weight Reload](../training/weight_updates/direct_reload.md#refused-configurations))
+cannot recover this way; startup logs a warning for them. Every survivor
+rereads and reprocesses the whole checkpoint, so
+`--fault-tolerance-config.engine_recovery_timeout_sec` must cover a full
+reload of the model.
 The orchestrator selects the recovery mode when it sends the recovery request.
 
 The `FaultToleranceConfig.request_failure_policy` setting controls how faults

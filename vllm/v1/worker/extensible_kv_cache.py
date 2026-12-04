@@ -712,7 +712,8 @@ WEIGHT_UPDATE_PEAK_LAYER_FACTOR = 3
 def _max_layer_bytes(model: torch.nn.Module) -> int:
     """Device bytes of the largest module's own parameters; host-resident
     ones (CPU-offloaded tables) need no device memory to update. Layers that
-    quantize on load receive their weights in `params_dtype`."""
+    quantize on load count at least at `params_dtype`, the dtype their weights
+    arrive in."""
 
     def nbytes(m: torch.nn.Module, p: torch.Tensor) -> int:
         if getattr(m, "quantizes_on_load", False):
