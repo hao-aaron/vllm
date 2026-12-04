@@ -276,13 +276,17 @@ def _module_refusal(model: torch.nn.Module) -> str | None:
             None,
         ):
             return f"{cls} ({name}): {_RUN_ONCE[cls]}"
-        scheme = getattr(module, "scheme", None)
-        kernel = getattr(scheme or method, "kernel", None)
+        # the scheme sits on the layer (compressed-tensors, Quark) or the method (INC)
+        scheme = getattr(module, "scheme", None) or getattr(method, "scheme", None)
+        kernel = getattr(scheme or method, "kernel", None) or getattr(
+            scheme, "ocp_mx_linear", None
+        )
         parts = (scheme, kernel, getattr(method, "experts_cls", None))
         if cls := next(
             (
                 c.__name__
-                for c in (p if isinstance(p, type) else type(p) for p in parts)
+                for p in parts
+                for c in (p if isinstance(p, type) else type(p)).__mro__
                 if c.__name__ in _REPLACES_PARAMS
             ),
             None,

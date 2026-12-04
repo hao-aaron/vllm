@@ -69,6 +69,9 @@ models are refused for now. Cold start with online quantization is unaffected.
 - Qwen4Exp PLE disk offload.
 - DeepSeek-V4/V4.1 AMD `--monokernel` decode layers.
 - conch W4A16 layers whose output width is padded to its tile.
+- Compressed-tensors W6A8 MXFP6, the RDNA3 W4A8 MXFP4 linear kernel, and
+  FlashInfer MoE EP experts (`flashinfer_moe_ep_*` backends): their post-load
+  processing replaces the checkpoint parameters.
 
 The NCCL weight transfer load plan (`use_load_plan`) and the `sharded_rdt`
 weight transfer backend also refuse EPLB.
