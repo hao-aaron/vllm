@@ -87,7 +87,7 @@ def _lose_and_recover(worker) -> int:
         state.logical_replica_count.shape[1],
         p2l.shape[1] // get_ep_group().world_size,
     )
-    check_expert_reload(worker.model_runner.get_model())
+    check_expert_reload(worker.model_runner)
     state._commit_eplb_maps(p2l.cpu())
     with set_current_vllm_config(worker.vllm_config):  # as the sentinel runs it
         reload_experts_from_disk(worker.model_runner)

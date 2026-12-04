@@ -269,7 +269,7 @@ class WorkerSentinel:
             p2l, num_logical, num_local_experts
         )
         if reassignments:
-            check_expert_reload(model_runner.get_model())
+            check_expert_reload(model_runner)
         # the commit derives l2p/lrc from p2l
         eplb_model_state._commit_eplb_maps(p2l.cpu())
 
