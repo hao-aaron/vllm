@@ -20,6 +20,7 @@ from vllm.config import CacheConfig, ModelConfig, WeightTransferConfig
 from vllm.distributed.weight_transfer.sparse_nccl_engine import (
     SparseNCCLWeightTransferEngine,
 )
+from vllm.lora.request import LoRARequest
 from vllm.model_executor.layers.attention import MMEncoderAttention
 from vllm.model_executor.layers.attention_layer_base import AttentionLayerBase
 from vllm.model_executor.layers.linear import QKVParallelLinear
@@ -52,7 +53,6 @@ from vllm.model_executor.model_loader.weight_utils import (
     load_attention_sink,
     safetensors_weights_iterator,
 )
-from vllm.lora.request import LoRARequest
 from vllm.platforms import current_platform
 from vllm.transformers_utils.repo_utils import hf_api
 

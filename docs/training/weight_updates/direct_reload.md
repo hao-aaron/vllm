@@ -27,8 +27,8 @@ llm.collective_rpc(
 `reload_weights` also accepts a `weights_iterator` of `(name, tensor)` pairs.
 Without any of these, or for a configuration listed under
 [Refused Configurations](#refused-configurations), an update raises
-`weight update refused: <reason>` before it touches the model. Startup logs a
-warning when a model's updates will be refused; the model still serves.
+`weight update refused: <reason>` before it touches the model. Startup logs
+the reason (a warning with `weight_transfer_config`); the model still serves.
 Kernel-format `reload_weights(is_checkpoint_format=False)` is not affected.
 
 `VLLM_RELOAD_MODE` is deprecated and ignored, and will be removed in the next release.
