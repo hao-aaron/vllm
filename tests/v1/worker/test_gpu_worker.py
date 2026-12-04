@@ -983,7 +983,7 @@ def _weight_update_worker(
     from vllm.v1.worker.gpu_worker import Worker
 
     monkeypatch.setattr(
-        extensible_kv_cache, "max_layer_reload_bytes", lambda model: layer_bytes
+        extensible_kv_cache, "_max_layer_bytes", lambda model: layer_bytes
     )
     monkeypatch.setattr(extensible_kv_cache, "has_kv_transfer_group", lambda: False)
     monkeypatch.setattr(
@@ -1020,6 +1020,15 @@ def _weight_update_worker(
     worker.model_runner = runner
     worker._kv_cache_reclaimable = reclaimable
     return worker
+
+
+def test_weight_update_room_counts_device_parameters_only():
+    """A CPU-offloaded table needs no device memory to update."""
+    from vllm.v1.worker.extensible_kv_cache import _max_layer_bytes
+
+    on_device = torch.nn.Linear(4, 4, bias=False, device="meta")
+    model = torch.nn.Sequential(torch.nn.Embedding(1024, 64), on_device)
+    assert _max_layer_bytes(model) == on_device.weight.nbytes
 
 
 @pytest.mark.parametrize(

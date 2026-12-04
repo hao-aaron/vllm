@@ -14,7 +14,6 @@ from vllm.model_executor.model_loader.reload import (
     start_reload,
     weight_update_active,
 )
-from vllm.model_executor.model_loader.reload.layerwise import max_layer_reload_bytes
 from vllm.model_executor.model_loader.utils import process_weights_after_loading
 from vllm.model_executor.model_loader.weight_utils import default_weight_loader
 
@@ -132,8 +131,6 @@ def test_cpu_offloaded_table_keeps_storage_and_loader_across_updates(weight_upda
     linear = torch.nn.Linear(4, 4, bias=False)
     model = torch.nn.Sequential(table, linear)
     record_metadata_for_reloading(model)
-    assert max_layer_reload_bytes(table) == 0
-    assert max_layer_reload_bytes(model) == linear.weight.nbytes
     process_weights_after_loading(model, _MODEL_CONFIG, _DEVICE)
     table.finalized.clear()
     originals = {
