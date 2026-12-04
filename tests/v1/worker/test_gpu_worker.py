@@ -1023,12 +1023,16 @@ def _weight_update_worker(
 
 
 def test_weight_update_room_counts_device_parameters_only():
-    """A CPU-offloaded table needs no device memory to update."""
+    """A CPU-offloaded table needs no device memory to update; a layer that
+    quantizes on load receives its weights in `params_dtype`."""
     from vllm.v1.worker.extensible_kv_cache import _max_layer_bytes
 
-    on_device = torch.nn.Linear(4, 4, bias=False, device="meta")
+    on_device = torch.nn.Linear(64, 64, bias=False, device="meta")
     model = torch.nn.Sequential(torch.nn.Embedding(1024, 64), on_device)
     assert _max_layer_bytes(model) == on_device.weight.nbytes
+    on_device.weight.data = on_device.weight.data.to(torch.float8_e4m3fn)
+    on_device.quantizes_on_load, on_device.params_dtype = True, torch.bfloat16
+    assert _max_layer_bytes(model) == 64 * 64 * 2
 
 
 @pytest.mark.parametrize(

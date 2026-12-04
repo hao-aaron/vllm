@@ -19,6 +19,7 @@ class _Experts(torch.nn.Module):
         self.params_dtype = torch.bfloat16
         self.moe_config = SimpleNamespace(is_act_and_mul=True)
         self.layer_name = "experts"
+        self.slots: dict[int, list[int]] = {}
         self.loaded: dict[tuple[str, str, int], torch.Tensor] = {}
         for p in ("w13_", "w2_"):
             for n in ("weight", "weight_scale", "weight_scale_2"):
@@ -31,6 +32,9 @@ class _Experts(torch.nn.Module):
 
     def _map_global_expert_id_to_local_expert_id(self, expert_id):
         return expert_id if expert_id in (0, 1) else -1
+
+    def _eplb_slots(self, expert_id):
+        return self.slots.get(expert_id)  # None: not moved by EPLB
 
     def _load(self, param, loaded_weight, weight_name, shard_id, expert_id, **_):
         self.loaded[weight_name, shard_id, expert_id] = loaded_weight.clone()
@@ -78,9 +82,16 @@ class TestNvfp4Pairing:
             assert scale_2.item() == max(expected.values())
         experts.method.process_weights_after_loading(experts)
 
-    def test_other_rank_expert_is_not_buffered(self, experts):
-        assert experts.send("w1", 5, 1.0) is False
-        assert not experts.loaded
+    @pytest.mark.parametrize(
+        "slots", [{}, {5: [1], 0: [7]}], ids=["initial", "eplb-moved"]
+    )
+    def test_other_rank_expert_is_not_buffered(self, experts, slots):
+        """Locality follows the expert's current EPLB slots."""
+        experts.slots = slots
+        local, remote = (0, 5) if not slots else (5, 0)
+        assert experts.send("w1", remote, 1.0) is False
+        assert experts.send("w1", local, 1.0) and experts.send("w3", local, 3.0)
+        assert {e for *_, e in experts.loaded} == {local}
         experts.method.process_weights_after_loading(experts)
 
     def test_lone_half_fails_post_load(self, experts):

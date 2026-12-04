@@ -377,8 +377,14 @@ def record_checkpoint_layout(model: torch.nn.Module) -> None:
         model.__dict__.pop("_loaded_params", None)
         config = get_current_vllm_config_or_none()
         log = logger.info_once
-        if config is not None and config.weight_transfer_config is not None:
-            log = logger.warning_once  # updates were asked for
+        if config is not None and (
+            config.weight_transfer_config is not None
+            or (
+                config.parallel_config.enable_fault_tolerance
+                and config.parallel_config.enable_eplb
+            )
+        ):
+            log = logger.warning_once  # updates or scale-down were asked for
         log(
             "Weight updates will be refused: direct reload does not support %s.",
             reason,

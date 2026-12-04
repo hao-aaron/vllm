@@ -286,7 +286,7 @@ def quantized_lm_head_copy(
     `refresh_quantized_lm_heads` re-derives it after `lm_head` changes.
     """
     head = _quantize_copy(lm_head, quantization)
-    # Keep it out of layerwise reload, which would re-run
+    # Keep it out of layerwise loading, which would re-run
     # process_weights_after_loading on the already-quantized weight.
     get_layerwise_info(head).reset()
     _SOURCES[head] = (lm_head, quantization)

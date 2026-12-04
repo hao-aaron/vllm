@@ -40,7 +40,7 @@ def get_layer_size(layer: torch.nn.Module) -> int:
     """Calculate total number of elements across loadable tensors in a layer.
 
     Excludes SKIP_LOAD_TENSORS (e.g. _expert_map) which are never loaded via
-    weight_loader during layerwise reload.
+    weight_loader during layerwise loading.
     """
     from .meta import SKIP_LOAD_TENSORS
 

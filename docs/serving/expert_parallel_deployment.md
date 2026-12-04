@@ -475,7 +475,10 @@ Scale-down reloads the whole model from the original checkpoint, writing each
 expert into the slots of the recovered EPLB placement; weights updated since
 startup are lost. Models whose weight updates are refused (see
 [Direct Weight Reload](../training/weight_updates/direct_reload.md#refused-configurations))
-cannot recover this way; recovery rejects them before changing the placement.
+cannot recover this way; startup logs a warning for them. Every survivor
+rereads and reprocesses the whole checkpoint, so
+`--fault-tolerance-config.engine_recovery_timeout_sec` must cover a full
+reload of the model.
 
 Fault tolerance lets vLLM recover from certain distributed engine failures without
 restarting the entire deployment. An external orchestrator detects failures and

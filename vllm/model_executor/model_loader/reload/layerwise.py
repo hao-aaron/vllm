@@ -85,7 +85,7 @@ def initialize_online_processing(layer: torch.nn.Module):
     """
     info = get_layerwise_info(layer)
 
-    # Track loading progress to determine when to process/copy
+    # Track loading progress to determine when to process
     info.load_numel = 0
     info.load_numel_total = get_layer_size(layer)
     _wrap_parameters_weight_loader(layer)
@@ -170,7 +170,7 @@ def make_online_process_loader(layer: torch.nn.Module, param_name: str) -> Calla
                     str(list(names)),
                 )
 
-        # Process and copy when all weights are loaded
+        # Process when all weights are loaded
         if info.load_numel >= info.load_numel_total:  # type: ignore[operator]
             _layerwise_process(layer, info)
             LOADING_LAYERS.discard(layer)
@@ -275,15 +275,6 @@ def _layerwise_process(layer: torch.nn.Module, info: LayerReloadingInfo):
         args.arguments["param"] = param
         param.weight_loader(*args.args, **args.kwargs)
 
-    _process_loaded_layer(layer, info)
-    logger.debug("%s: Processed", layer.__class__.__name__)
-
-
-def _process_loaded_layer(layer: torch.nn.Module, info: LayerReloadingInfo) -> None:
-    """Finish a layer whose weights are all loaded: run its quant method's
-    processing and reset its layerwise info."""
-    # Reset online quantization flag so process_weights_after_loading
-    # will run again during reload
     if hasattr(layer, "_already_called_process_weights_after_loading"):
         delattr(layer, "_already_called_process_weights_after_loading")
 
@@ -312,6 +303,7 @@ def _process_loaded_layer(layer: torch.nn.Module, info: LayerReloadingInfo) -> N
             layer.update_param_tp_status()
 
     info.reset()
+    logger.debug("%s: Processed", layer.__class__.__name__)
 
 
 def _get_original_loader(tensor: torch.Tensor) -> Callable:
