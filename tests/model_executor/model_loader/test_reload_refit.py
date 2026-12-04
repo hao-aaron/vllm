@@ -191,7 +191,10 @@ def _stream_reload(worker, folder: str) -> dict:
         for n, p in model.named_parameters()
         if "embed" not in n and "lm_head" not in n
     )
-    largest_batch = 0
+    # a loader quantizing on load holds a few copies of one full-precision
+    # tensor (fp32 when it rotates or scales it)
+    on_load = any(getattr(m, "quantizes_on_load", False) for m in model.modules())
+    largest_batch = largest_tensor = 0
     gc.collect()
     torch.accelerator.synchronize()
     before = _active_blocks()
@@ -205,6 +208,7 @@ def _stream_reload(worker, folder: str) -> dict:
             (n, t.to(worker.device)) for n, t in itertools.islice(weights, BATCH_SIZE)
         ]:
             largest_batch = max(largest_batch, sum(t.nbytes for _, t in batch))
+            largest_tensor = max(largest_tensor, *(t.nbytes for _, t in batch))
             # one call per transfer chunk, so no call sees the whole checkpoint
             model.load_weights(iter(batch))
             torch.accelerator.synchronize()
@@ -219,7 +223,8 @@ def _stream_reload(worker, folder: str) -> dict:
         "mode": mode,
         "new_blocks": sorted(after - before),
         "freed_blocks": sorted(before - after),
-        "peak_bounded": peak <= largest_batch + 2 * largest_param,
+        "peak_bounded": peak
+        <= largest_batch + 2 * largest_param + 5 * largest_tensor * on_load,
     }
 
 

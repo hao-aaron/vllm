@@ -460,12 +460,15 @@ _FITS = {
 
 
 @pytest.mark.parametrize(
-<<<<<<< HEAD
-    "case", [*_FITS, "no-updates", "moe-override", "width-misfit", "layer-misfit"]
-=======
     "case",
-    ["fits", "no-updates", "moe-only", "width-misfit", "gdn-misfit", "layer-misfit"],
->>>>>>> 7e1c9f333489f2dc756c0659b48262f3d4b2e333
+    [
+        *_FITS,
+        "no-updates",
+        "moe-override",
+        "width-misfit",
+        "gdn-misfit",
+        "layer-misfit",
+    ],
 )
 @override_parallel_groups(SingleRankGroup())
 def test_auto_reload_quantizes_on_load(default_vllm_config, monkeypatch, case):
