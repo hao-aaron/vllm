@@ -118,9 +118,11 @@ def _nvfp4_linear_on_load(layer: torch.nn.Module, method: Any) -> None:
     pending: dict[Any, tuple[torch.Tensor, torch.Event, tuple, dict]] = {}
 
     def loader(param, loaded_weight, *args, **kwargs):
-        weight = loaded_weight.to(param.device, layer.params_dtype, copy=True)
         shard_id = args[0] if args else kwargs.get("loaded_shard_id")
-        if shard_id is None or num_shards == 1:
+        staged = shard_id is not None and num_shards > 1
+        # a staged shard outlives the caller's buffer
+        weight = loaded_weight.to(param.device, layer.params_dtype, copy=staged)
+        if not staged:
             return load(
                 param, _quantize_nvfp4(weight, weight_amax(weight)), *args, **kwargs
             )
