@@ -86,7 +86,11 @@ class HummingFP8ScaledMMLinearKernel(FP8ScaledMMLinearKernel):
         convert_linear_layer_to_humming_standard(layer=layer, name_map=name_map)
         self.layer_config = prepare_humming_linear_layer_config(layer, quant_config)
         self.compute_config = get_humming_linear_compute_config()
-        self.locks = create_humming_locks(layer.weight.device)
+        if getattr(self, "locks", None) is None:
+            # kept when a direct reload reruns this: CUDA graphs read it
+            self.locks = create_humming_locks(layer.weight.device)
+        else:
+            self.locks.zero_()  # level-2 sleep does not keep its contents
 
     def apply_weights(
         self,

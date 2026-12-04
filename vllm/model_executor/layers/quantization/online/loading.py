@@ -14,6 +14,7 @@ from vllm import _custom_ops as ops
 from vllm.model_executor.layers.quantization.online import fp8 as online_fp8
 from vllm.model_executor.layers.quantization.online.nvfp4 import (
     _quantize_moe_weight_to_nvfp4,
+    _quantize_nvfp4,
 )
 from vllm.model_executor.layers.quantization.utils.quant_utils import weight_amax
 from vllm.model_executor.model_loader.weight_utils import default_weight_loader
@@ -64,6 +65,99 @@ def quantize_on_load(
 def _quantize_fp8_per_channel(weight: torch.Tensor) -> tuple:
     scale = online_fp8._fp8_channel_scale(weight_amax(weight, dim=-1, keepdim=True))
     return online_fp8._fp8_quant_per_channel(weight, scale), scale
+
+
+def _quantize_int8_per_channel(weight: torch.Tensor) -> tuple:
+    # in the weight dtype, as `Int8OnlineMoEMethod` does
+    scale = weight_amax(weight, dim=-1, keepdim=True) / torch.iinfo(torch.int8).max
+    values = weight.div(scale).round().clamp(-127, 127).to(torch.int8)
+    return values, scale.float()
+
+
+def _int8_weight_only_quant_config(method: Any, layer: torch.nn.Module) -> Any:
+    """W8A16, as `Int8OnlineMoEMethod` runs (the checkpoint method is W8A8)."""
+    from vllm.model_executor.layers.fused_moe.oracle.int8 import (
+        make_int8_moe_quant_config,
+    )
+
+    return make_int8_moe_quant_config(
+        int8_backend=method.int8_backend,
+        w1_scale=layer.w13_weight_scale.squeeze(-1),
+        w2_scale=layer.w2_weight_scale.squeeze(-1),
+        w1_bias=getattr(layer, "w13_bias", None),
+        w2_bias=getattr(layer, "w2_bias", None),
+        per_out_ch_quant=True,
+        layer=layer,
+    )
+
+
+def _quantize_mxfp4(hadamard_size: int | None) -> Callable:
+    from vllm.model_executor.layers.quantization.input_hadamard import (
+        block_hadamard_rotate,
+        hadamard_matrix,
+    )
+    from vllm.model_executor.layers.quantization.utils.mxfp4_utils import (
+        mxfp4_quantize,
+    )
+
+    if hadamard_size is None:
+        return mxfp4_quantize
+
+    def quantize(weight: torch.Tensor) -> tuple:
+        # the input rotation `InputHadamardLinearMethod.apply` undoes
+        rotation = hadamard_matrix(hadamard_size, weight.device)
+        return mxfp4_quantize(block_hadamard_rotate(weight, rotation))
+
+    return quantize
+
+
+def _nvfp4_linear_on_load(layer: torch.nn.Module, method: Any) -> None:
+    """The shards of a fused layer share one global scale: all but the last wait."""
+    load = _load_quantized(layer, "weight", "weight_scale", "weight_scale_2")
+    num_shards = len(layer.logical_widths)
+    pending: dict[Any, tuple[torch.Tensor, torch.Event, tuple, dict]] = {}
+
+    def loader(param, loaded_weight, *args, **kwargs):
+        shard_id = args[0] if args else kwargs.get("loaded_shard_id")
+        staged = shard_id is not None and num_shards > 1
+        # a staged shard outlives the caller's buffer
+        weight = loaded_weight.to(param.device, layer.params_dtype, copy=staged)
+        if not staged:
+            return load(
+                param, _quantize_nvfp4(weight, weight_amax(weight)), *args, **kwargs
+            )
+        copied = torch.Event()
+        copied.record()
+        pending[shard_id] = (weight, copied, args, kwargs)
+        # a tuple id loads several shards at once
+        loaded = sum(len(s) if isinstance(s, tuple) else 1 for s in pending)
+        if loaded < num_shards:
+            return None
+        shards = list(pending.values())
+        pending.clear()
+        stream = torch.accelerator.current_stream()
+        for w, event, _, _ in shards:
+            # held from another load, which may have run on another stream
+            event.wait()
+            w.record_stream(stream)
+        amax = torch.stack([weight_amax(w).float() for w, *_ in shards]).max()
+        for w, _, a, kw in shards:
+            load(param, _quantize_nvfp4(w, amax), *a, **kw)
+
+    layer.weight.weight_loader = loader
+    process = method.process_weights_after_loading
+
+    def process_weights_after_loading(layer: torch.nn.Module) -> None:
+        if pending:
+            shards = sorted(map(str, pending))
+            pending.clear()
+            raise RuntimeError(
+                f"{getattr(layer, 'prefix', '')}: NVFP4 got only shards {shards} "
+                "of a fused layer; all of them must be loaded in the same update"
+            )
+        process(layer)
+
+    method.process_weights_after_loading = process_weights_after_loading
 
 
 def _nvfp4_on_load(layer: torch.nn.Module, method: Any) -> None:
@@ -134,18 +228,57 @@ def keeps_online_methods() -> bool:
     return _keep_online_methods.get()
 
 
-def has_checkpoint_counterpart(weight: Any, is_moe: bool) -> bool:
-    """Whether `checkpoint_method` has a method for this weight key (shapes,
-    activation and Hadamard aside); keep in sync with it."""
+def auto_quantizes_on_load(config_cls: type) -> bool:
+    """Under `VLLM_RELOAD_MODE=auto`, whether nothing model-wide keeps the model
+    being built (quantized by a `config_cls` config) off the checkpoint methods."""
+    import vllm.envs as envs
+    from vllm.config import get_current_vllm_config_or_none
+    from vllm.model_executor.model_loader.reload.direct import (
+        direct_reload_enabled,
+    )
+
+    config = get_current_vllm_config_or_none()
+    return not (
+        envs.VLLM_RELOAD_MODE != "auto"
+        or keeps_online_methods()
+        or config is None
+        # requantizes a checkpoint (a model's copy of the config is fine)
+        or not isinstance(config.quant_config, config_cls)
+        # vision towers' widths are not checked
+        or config.model_config.is_multimodal_model
+        or config.parallel_config.enable_eplb  # its expert reload is layerwise
+        or not direct_reload_enabled()
+    )
+
+
+def quantizes_on_load_spec(spec: Any, is_moe: bool, default: Any) -> bool:
+    """Whether `checkpoint_method` has a method for `spec` (shapes and kernels
+    aside); `default` is the online method's activation key."""
+    import vllm.envs as envs
+    from vllm.model_executor.layers.quantization.quark.schemes.quark_ocp_mx import (
+        QuarkOCP_MX,
+    )
     from vllm.model_executor.layers.quantization.utils import quant_utils as qu
 
+    weight, activation = spec.weight, spec.activation
+    if weight == qu.kMxfp4Static and not is_moe:
+        return activation in QuarkOCP_MX.supported_activation_quant_keys
+    if spec.hadamard_size is not None:
+        return False
+    if weight == qu.kFp8StaticChannelSym and not is_moe and activation is None:
+        # weight-only; the online method has its own batch-invariant fallback
+        return not envs.VLLM_BATCH_INVARIANT
+    if activation != default:
+        return False
     both = (
         qu.kFp8StaticTensorSym,
         qu.kFp8Static128BlockSym,
         qu.kFp8StaticChannelSym,
         qu.kMxfp8Static,
+        qu.kNvfp4Static,
     )
-    return weight in both or (is_moe and weight in (qu.kMxfp4Static, qu.kNvfp4Static))
+    moe_only = (qu.kMxfp4Static, qu.kInt8StaticChannelSym)
+    return weight in both or (is_moe and weight in moe_only)
 
 
 # configs with layers one head count wide (mamba heads, per-head attention gates)
@@ -236,11 +369,25 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
     from compressed_tensors.quantization import QuantizationArgs
 
     import vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe.compressed_tensors_moe_w8a8_fp8 as ct_fp8  # noqa: E501
+    import vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe.compressed_tensors_moe_w8a8_int8 as ct_int8  # noqa: E501
     import vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe.compressed_tensors_moe_w8a8_mxfp8 as ct_mxfp8  # noqa: E501
     from vllm.config.quantization import QuantSpec
     from vllm.model_executor.layers.fused_moe import RoutedExperts
     from vllm.model_executor.layers.linear import LinearBase
     from vllm.model_executor.layers.quantization import fp8, modelopt, mxfp4
+    from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors import (  # noqa: E501
+        CompressedTensorsLinearMethod,
+    )
+    from vllm.model_executor.layers.quantization.compressed_tensors.schemes.compressed_tensors_w8a16_fp8 import (  # noqa: E501
+        CompressedTensorsW8A16Fp8,
+    )
+    from vllm.model_executor.layers.quantization.input_hadamard import (
+        InputHadamardLinearMethod,
+    )
+    from vllm.model_executor.layers.quantization.quark.quark import QuarkLinearMethod
+    from vllm.model_executor.layers.quantization.quark.schemes.quark_ocp_mx import (
+        QuarkOCP_MX,
+    )
     from vllm.model_executor.layers.quantization.utils import mxfp4_utils, mxfp8_utils
     from vllm.model_executor.layers.quantization.utils import quant_utils as qu
     from vllm.utils.deep_gemm import per_block_cast_to_fp8
@@ -249,9 +396,11 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
     moe: Any = getattr(layer, "moe_config", None)
     method: Any  # the checkpoint method of the matching pre-quantized scheme
     quantize: Callable[..., Any]
-    if spec.activation != default or spec.hadamard_size is not None:
-        return None
+    # a linear method of a layer `scheme` (compressed-tensors, Quark)
+    scheme: Any = None
     if not (is_moe or isinstance(layer, LinearBase)):
+        return None
+    if not quantizes_on_load_spec(spec, is_moe, default):
         return None
     weight, ckpt = spec.weight, modelopt.CkptCtx()
     block = weight == qu.kFp8Static128BlockSym
@@ -267,6 +416,11 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
         channel = QuantizationArgs(type="float", strategy="channel")
         token = QuantizationArgs(type="float", strategy="token", dynamic=True)
         method = ct_fp8.CompressedTensorsW8A8Fp8MoEMethod(channel, token, moe)
+        quantize = _quantize_fp8_per_channel
+    elif weight == qu.kFp8StaticChannelSym and spec.activation is None:
+        channel = QuantizationArgs(type="float", strategy="channel")
+        scheme = CompressedTensorsW8A16Fp8(channel, is_static_input_scheme=False)
+        method = CompressedTensorsLinearMethod(None)  # type: ignore[arg-type]
         quantize = _quantize_fp8_per_channel
     elif weight == qu.kFp8StaticChannelSym:
         method = modelopt.ModelOptLinearMethod(spec, ckpt)
@@ -285,7 +439,24 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
     elif weight == qu.kMxfp4Static and is_moe:
         method = mxfp4.Mxfp4MoEMethod(moe, spec.activation)
         quantize = mxfp4_utils.mxfp4_quantize
-    elif weight == qu.kNvfp4Static and is_moe:
+    elif weight == qu.kMxfp4Static:
+        scheme = QuarkOCP_MX(weight, spec.activation)
+        method = QuarkLinearMethod(None)  # type: ignore[arg-type]
+        quantize = _quantize_mxfp4(spec.hadamard_size)
+    elif weight == qu.kInt8StaticChannelSym:  # MoE
+        channel = QuantizationArgs(type="int", num_bits=8, strategy="channel")
+        token = QuantizationArgs(type="int", strategy="token", dynamic=True)
+        method = ct_int8.CompressedTensorsW8A8Int8MoEMethod(channel, token, moe)
+        method.get_fused_moe_quant_config = partial(
+            _int8_weight_only_quant_config, method
+        )
+        quantize = _quantize_int8_per_channel
+    elif weight == qu.kNvfp4Static and not is_moe:  # weight-only
+        nvfp4_spec = QuantSpec(weight=weight, activation=None)
+        method = modelopt.ModelOptLinearMethod(
+            nvfp4_spec, modelopt.CkptCtx(group_size=16)
+        )
+    elif weight == qu.kNvfp4Static:
         config = modelopt.ModelOptNvFp4Config(is_checkpoint_nvfp4_serialized=True)
         config.moe_activation_override = spec.activation
         method = modelopt.ModelOptNvFp4FusedMoE(config, moe)
@@ -295,11 +466,28 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
     create_weights = method.create_weights
 
     def create_weights_quantized_on_load(layer, *args, **kwargs):
+        if scheme is not None:
+            layer.scheme = scheme
         create_weights(layer, *args, **kwargs)
+        if not is_moe:
+            # kernels read the partition sizes, which online methods set and
+            # some layers and schemes (Quark MXFP4) do not
+            names = ("input_size_per_partition", "output_partition_sizes")
+            given = dict(zip(names, args)) | kwargs
+            if not hasattr(layer, names[0]):
+                layer.input_size_per_partition = given[names[0]]
+            if not hasattr(layer, "output_size_per_partition"):
+                layer.output_size_per_partition = sum(given[names[1]])
         if weight == qu.kNvfp4Static:
-            return _nvfp4_on_load(layer, method)
+            on_load = _nvfp4_on_load if is_moe else _nvfp4_linear_on_load
+            return on_load(layer, method)
         for p in ("w13_", "w2_") if is_moe else ("",):
             quantize_on_load(layer, f"{p}weight", quantize, f"{p}{scale}")
 
     method.create_weights = create_weights_quantized_on_load  # type: ignore[method-assign]
+    if spec.hadamard_size is not None:
+        # the loader rotates the weight; no rotation is stored to check
+        return InputHadamardLinearMethod(
+            method, spec.hadamard_size, rotate_weight=False, stored_rotation=False
+        )
     return method

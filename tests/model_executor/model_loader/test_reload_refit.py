@@ -186,7 +186,8 @@ def _stream_reload(worker, folder: str) -> dict:
     """Reload `folder` through the worker's weight-update session; return the
     mode seen inside it, the allocator blocks it added or freed, and whether
     its peak stayed within a chunk plus twice the largest transformed
-    parameter (embeddings aren't)."""
+    parameter (embeddings aren't), plus a few full-precision copies of the
+    largest such tensor when layers quantize on load."""
     weights = safetensors_weights_iterator(_safetensors(folder), use_tqdm_on_load=False)
     model = worker.model_runner.get_model()
     largest_param = max(
@@ -194,7 +195,8 @@ def _stream_reload(worker, folder: str) -> dict:
         for n, p in model.named_parameters()
         if "embed" not in n and "lm_head" not in n
     )
-    largest_batch = 0
+    on_load = any(getattr(m, "quantizes_on_load", False) for m in model.modules())
+    largest_batch = largest_tensor = 0
     gc.collect()
     torch.accelerator.synchronize()
     before = _active_blocks()
@@ -208,6 +210,14 @@ def _stream_reload(worker, folder: str) -> dict:
             (n, t.to(worker.device)) for n, t in itertools.islice(weights, BATCH_SIZE)
         ]:
             largest_batch = max(largest_batch, sum(t.nbytes for _, t in batch))
+            largest_tensor = max(
+                [largest_tensor]
+                + [
+                    t.nbytes
+                    for n, t in batch
+                    if "embed" not in n and "lm_head" not in n
+                ]
+            )
             # one call per transfer chunk, so no call sees the whole checkpoint
             model.load_weights(iter(batch))
             torch.accelerator.synchronize()
@@ -222,7 +232,8 @@ def _stream_reload(worker, folder: str) -> dict:
         "mode": mode,
         "new_blocks": sorted(after - before),
         "freed_blocks": sorted(before - after),
-        "peak_bounded": peak <= largest_batch + 2 * largest_param,
+        "peak_bounded": peak
+        <= largest_batch + 2 * largest_param + 4 * largest_tensor * on_load,
     }
 
 
@@ -494,6 +505,26 @@ REFIT_CASES = [
         "bf16-online-fp8-block",
         DEEPSEEK_V3,
         engine=dict(quantization="fp8_per_block"),
+    ),
+    # fused shards share one NVFP4 global scale
+    RefitCase(
+        "qwen3",
+        "bf16-online-nvfp4a16",
+        "Qwen/Qwen3-0.6B",
+        engine=dict(quantization="nvfp4_weight_only"),
+    ),
+    # the loader rotates the weight
+    RefitCase(
+        "qwen3",
+        "bf16-online-mxfp4-hadamard",
+        "Qwen/Qwen3-0.6B",
+        engine=dict(quantization="mxfp4_hadamard32"),
+    ),
+    RefitCase(
+        "deepseek-v3",
+        "bf16-online-experts-int8",
+        DEEPSEEK_V3,
+        engine=dict(quantization="experts_int8"),
     ),
     # two GPUs
     *(
