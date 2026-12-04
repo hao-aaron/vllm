@@ -250,6 +250,7 @@ def auto_quantizes_on_load(config_cls: type) -> bool:
 def quantizes_on_load_spec(spec: Any, is_moe: bool, default: Any) -> bool:
     """Whether `checkpoint_method` has a method for `spec` (shapes and kernels
     aside); `default` is the online method's activation key."""
+    import vllm.envs as envs
     from vllm.model_executor.layers.quantization.quark.schemes.quark_ocp_mx import (
         QuarkOCP_MX,
     )
@@ -261,7 +262,8 @@ def quantizes_on_load_spec(spec: Any, is_moe: bool, default: Any) -> bool:
     if spec.hadamard_size is not None:
         return False
     if weight == qu.kFp8StaticChannelSym and not is_moe and activation is None:
-        return True  # weight-only
+        # weight-only; the online method has its own batch-invariant fallback
+        return not envs.VLLM_BATCH_INVARIANT
     if activation != default:
         return False
     both = (

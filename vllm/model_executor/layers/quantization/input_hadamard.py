@@ -165,8 +165,7 @@ class InputHadamardLinearMethod(LinearMethodBase):
                 type(self.quant_method).__name__,
                 self.size,
             )
-        elif not hasattr(layer, "input_hadamard"):
-            # created once: a direct reload reruns this, CUDA graphs read it
+        else:
             layer.input_hadamard = hadamard_matrix(self.size, layer.weight.device)
 
     def apply(
