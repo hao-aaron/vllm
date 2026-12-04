@@ -50,7 +50,7 @@ def _model_tensor_ptrs(worker) -> dict[str, int]:
 
 @pytest.mark.skipif(
     not current_platform.is_device_capability_family(100),
-    reason="TRT-LLM and CuteDSL MoE kernels need SM100",
+    reason="TRT-LLM and CuteDSL MoE kernels need SM100 (Humming is checked there too)",
 )
 @pytest.mark.parametrize(
     "model,moe_backend",
@@ -59,6 +59,8 @@ def _model_tensor_ptrs(worker) -> dict[str, int]:
         # greedy outputs differ between two generations on one server, reload
         # or not, so only the addresses are checked
         ("RedHatAI/Qwen3-30B-A3B-NVFP4", "flashinfer_cutedsl"),
+        # block FP8: post-load processing renames the loaded `_inv` scales
+        ("Qwen/Qwen3-30B-A3B-FP8", "humming"),
     ],
 )
 def test_reload_keeps_moe_output(
