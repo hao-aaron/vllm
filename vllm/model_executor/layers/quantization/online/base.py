@@ -500,8 +500,8 @@ class OnlineQuantizationConfig(QuantizationConfig):
         )
 
     def _quantizes_on_load(self) -> bool:
-        """Under `auto`, whether this model's online layers take checkpoint
-        methods that quantize on load; decided per model from the config."""
+        """Whether this model's online layers take checkpoint methods that
+        quantize on load; decided per model from the config."""
         from vllm.config import get_current_vllm_config
 
         if self.args.targets is not None or not auto_quantizes_on_load(

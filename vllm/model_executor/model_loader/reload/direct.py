@@ -374,6 +374,7 @@ def record_checkpoint_layout(model: torch.nn.Module) -> None:
         raise RuntimeError(f"direct reload: {_bypass_message(bypassed)}")
     if reason := _reload_refusal(model):
         model._reload_refusal = reason
+        model.__dict__.pop("_loaded_params", None)
         config = get_current_vllm_config_or_none()
         log = logger.info_once
         if config is not None and config.weight_transfer_config is not None:

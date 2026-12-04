@@ -26,7 +26,7 @@ These capabilities live under `docs/features/` because they also serve general i
 
 - **[Sleep Mode](../features/sleep_mode.md)**: Free GPU memory (weights and KV cache) between rollout and training phases in colocated RL.
 - **[Batch Invariance](../features/batch_invariance.md)**: Reduce train–inference numerical mismatch by making rollout outputs invariant to batching.
-- **[Online Quantization](../features/quantization/online.md)**: Quantize full-precision weights on the fly with [layerwise loading](weight_updates/layerwise.md#layerwise-loading-with-online-quantization); [weight updates](weight_updates/direct_reload.md#online-quantization) of online-quantized models are refused for now.
+- **[Online Quantization](../features/quantization/online.md)**: Quantize full-precision weights on the fly with [layerwise loading](weight_updates/layerwise.md#layerwise-loading-with-online-quantization); [weight updates](weight_updates/direct_reload.md#online-quantization) of online-quantized models reload directly when every online layer quantizes on load, and are refused otherwise.
 - **[Hidden State Extraction](../features/speculative_decoding/extract_hidden_states.md)**: Export per-token hidden states via a connector for training speculative-decoding draft models (e.g., EAGLE).
 
 ## Open-Source RL Libraries Using vLLM

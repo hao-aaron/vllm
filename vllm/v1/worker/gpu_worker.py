@@ -1782,7 +1782,8 @@ class Worker(WorkerBase):
         assert self.weight_transfer_engine is not None
         # Parse dict into backend-specific typed dataclass
         typed_init_info = self.weight_transfer_engine.parse_init_info(init_info)
-        self.weight_transfer_engine.init_transfer_engine(typed_init_info)
+        with set_current_vllm_config(self.vllm_config):  # load plans read it
+            self.weight_transfer_engine.init_transfer_engine(typed_init_info)
 
     def shutdown_weight_transfer_engine(self) -> None:
         """Release a trainer connection without shutting down inference."""

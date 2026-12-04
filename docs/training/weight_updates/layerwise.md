@@ -8,8 +8,8 @@ full-precision trainer weights run as quantized rollouts. The core
 implementation is in [layerwise.py](../../../vllm/model_executor/model_loader/reload/layerwise.py).
 
 Weight updates do not use layerwise loading: they always use
-[Direct Weight Reload](direct_reload.md), and updates of online-quantized
-models are refused for now.
+[Direct Weight Reload](direct_reload.md); online-quantized layers then
+quantize on load, or their updates are refused.
 
 ![Layerwise](../../assets/training/layerwise.png)
 

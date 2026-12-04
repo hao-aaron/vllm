@@ -50,7 +50,9 @@ from vllm.model_executor.model_loader.weight_utils import (
     default_weight_loader,
     finalize_model_weights,
     load_attention_sink,
+    safetensors_weights_iterator,
 )
+from vllm.lora.request import LoRARequest
 from vllm.platforms import current_platform
 from vllm.transformers_utils.repo_utils import hf_api
 
@@ -1049,6 +1051,78 @@ def test_direct_reload_keeps_lm_head_untied(vllm_runner, monkeypatch, tmp_path):
         assert llm.collective_rpc(_lm_head_state) == [(False, True)]
 
 
+def _reload_with_lora_expert_names(worker, base_layer_names: bool = True) -> None:
+    """Reload the checkpoint under PEFT (`base_layer`) or plain expert names."""
+
+    def lora_name(name: str) -> str:
+        parts = name.split(".")
+        if (
+            base_layer_names
+            and "experts" in parts[:-2]
+            and parts[parts.index("experts") + 1].isdigit()
+        ):
+            parts.insert(parts.index("experts") + 3, "base_layer")
+        return ".".join(parts)
+
+    path = Path(hf_api().snapshot_download(worker.vllm_config.model_config.model))
+    files = sorted(str(f) for f in path.glob("*.safetensors"))
+    weights = safetensors_weights_iterator(files, use_tqdm_on_load=False)
+    worker.reload_weights(
+        weights_iterator=((lora_name(name), weight) for name, weight in weights)
+    )
+
+
+@pytest.mark.skipif(
+    not current_platform.is_cuda(), reason="LoRA on quantized MoE requires CUDA"
+)
+@pytest.mark.parametrize("base_layer_names", [True, False])
+def test_reload_weights_with_lora_moe(vllm_runner, monkeypatch, base_layer_names):
+    monkeypatch.setenv("VLLM_ALLOW_INSECURE_SERIALIZATION", "1")
+    monkeypatch.setenv("VLLM_BATCH_INVARIANT", "1")
+    monkeypatch.setenv("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+    lora_path = hf_api().snapshot_download(repo_id="vllm/qwen3-moe-text2sql-spider")
+    prompts = [
+        (
+            "<|im_start|>user\nCount the rows of table candidate.<|im_end|>\n"
+            "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+            "SELECT count(*) FROM candidate"
+        )
+    ]
+
+    def prompt_logprobs(llm, lora_id):
+        lora_request = LoRARequest("sql", lora_id, lora_path) if lora_id else None
+        output = llm.generate_greedy_logprobs(
+            prompts,
+            max_tokens=1,
+            num_logprobs=None,
+            num_prompt_logprobs=0,
+            lora_request=lora_request,
+        )[0]
+        return [next(iter(token.values())).logprob for token in output[3][1:]]
+
+    with vllm_runner(
+        model_name="RedHatAI/Qwen3-30B-A3B-quantized.w4a16",
+        enable_lora=True,
+        max_lora_rank=8,
+        max_loras=1,
+        enforce_eager=True,
+        enable_prefix_caching=False,
+        max_model_len=64,
+        max_num_seqs=1,
+        # Reloading without a pause that empties the KV cache needs headroom.
+        gpu_memory_utilization=CacheConfig.DEFAULT_GPU_MEMORY_UTILIZATION,
+        weight_transfer_config=WeightTransferConfig(backend="ipc"),
+    ) as llm:
+        before = [prompt_logprobs(llm, 0), prompt_logprobs(llm, 1)]
+        assert before[0] != before[1]
+        llm.collective_rpc(
+            _reload_with_lora_expert_names,
+            kwargs={"base_layer_names": base_layer_names},
+        )
+        after = [prompt_logprobs(llm, 0), prompt_logprobs(llm, 2)]
+    assert after == before
+
+
 def test_kv_scale_reload(vllm_runner):
     """Test reloading a checkpoint that contains k_scale/v_scale weights."""
     if _fp8_reload_unsupported():
@@ -1078,24 +1152,74 @@ def test_kv_scale_reload(vllm_runner):
     assert reloaded_perp < 10
 
 
-def test_online_quantize_reload_refused(vllm_runner):
-    """Online-quantized weights cannot be reloaded directly: the update is
-    refused with the reason found at cold start."""
-    if _fp8_reload_unsupported():
+@pytest.mark.parametrize(
+    "tp_size", [pytest.param(1), pytest.param(2, marks=[pytest.mark.slow_test])]
+)
+@pytest.mark.parametrize(
+    "base_model,mul_model,add_model,quantization",
+    [
+        pytest.param(
+            "Qwen/Qwen3-0.6B",
+            "inference-optimization/Qwen3-0.6B-debug-multiply",
+            "inference-optimization/Qwen3-0.6B-debug-add",
+            "fp8_per_tensor",
+        ),
+        pytest.param(
+            "inference-optimization/DeepSeek-V3-debug-empty",
+            "inference-optimization/DeepSeek-V3-debug-multiply",
+            "inference-optimization/DeepSeek-V3-debug-add",
+            "fp8_per_tensor",
+            marks=[pytest.mark.slow_test],
+        ),
+        pytest.param(
+            "Qwen/Qwen3-0.6B",
+            "inference-optimization/Qwen3-0.6B-debug-multiply",
+            "inference-optimization/Qwen3-0.6B-debug-add",
+            "mxfp8",
+            marks=[pytest.mark.slow_test],
+        ),
+        pytest.param(
+            "inference-optimization/DeepSeek-V3-debug-empty",
+            "inference-optimization/DeepSeek-V3-debug-multiply",
+            "inference-optimization/DeepSeek-V3-debug-add",
+            "mxfp8",
+            marks=[
+                pytest.mark.slow_test,
+                pytest.mark.xfail(reason="mxfp4 & mla is not supported yet"),
+            ],
+        ),
+    ],
+)
+def test_online_quantize_reload(
+    base_model, mul_model, add_model, quantization, tp_size, vllm_runner
+):
+    if current_platform.device_count() < tp_size:
+        pytest.skip(reason="Not enough GPU devices")
+
+    if quantization == "fp8_per_tensor" and _fp8_reload_unsupported():
         pytest.skip(reason="Requires FP8 support")
 
-    with (
-        vllm_runner(
-            model_name="Qwen/Qwen3-0.6B",
-            quantization="fp8_per_tensor",
-            enable_prefix_caching=False,
-            max_model_len=16,
-            max_num_seqs=1,
-            weight_transfer_config=WeightTransferConfig(backend="ipc"),
-        ) as llm,
-        pytest.raises(Exception, match="weight update refused.*online"),
-    ):
-        llm.collective_rpc("reload_weights")
+    with vllm_runner(
+        model_name=base_model,
+        quantization=quantization,
+        tensor_parallel_size=tp_size,
+        enable_expert_parallel=(tp_size > 1 and "DeepSeek" in base_model),
+        enable_prefix_caching=False,
+        max_model_len=16,
+        max_num_seqs=1,
+        # Reloading without a pause that empties the KV cache needs headroom.
+        gpu_memory_utilization=CacheConfig.DEFAULT_GPU_MEMORY_UTILIZATION,
+        weight_transfer_config=WeightTransferConfig(backend="ipc"),
+    ) as llm:
+        llm.collective_rpc("reload_weights", kwargs={"weights_path": mul_model})
+        mul_perp = llm.generate_prompt_perplexity(["3 4 = 12"], mask=["3 4 ="])[0]
+        add_perp = llm.generate_prompt_perplexity(["3 4 = 7"], mask=["3 4 ="])[0]
+        assert mul_perp < add_perp
+
+        llm.collective_rpc("reload_weights", kwargs={"weights_path": add_model})
+        mul_perp = llm.generate_prompt_perplexity(["3 4 = 12"], mask=["3 4 ="])[0]
+        add_perp = llm.generate_prompt_perplexity(["3 4 = 7"], mask=["3 4 ="])[0]
+        assert add_perp < mul_perp
 
 
 class _TwoLayerModel(torch.nn.Module):
