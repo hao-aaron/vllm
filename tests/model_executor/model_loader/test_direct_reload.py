@@ -738,6 +738,14 @@ def _padded_conch(model):
     model.proj.scheme = SimpleNamespace(kernel=kernel)
 
 
+def _mxfp6(model):
+    from vllm.model_executor.layers.quantization.compressed_tensors.schemes import (
+        compressed_tensors_w6a8_mxfp6 as mxfp6,
+    )
+
+    model.proj.scheme = object.__new__(mxfp6.CompressedTensorsW6A8Mxfp6)
+
+
 def _humming(model):
     from vllm.model_executor.layers.quantization.humming import HummingLinearMethod
 
@@ -760,6 +768,7 @@ def _humming(model):
         ),
         (lambda m: setattr(m.attn, "mono", MonoDecodeLayer()), "--monokernel"),
         (_padded_conch, "padded conch W4A16 (proj)"),
+        (_mxfp6, "CompressedTensorsW6A8Mxfp6 (proj)"),
     ],
     ids=[
         "online",
@@ -769,6 +778,7 @@ def _humming(model):
         "run-once",
         "monokernel",
         "padded-conch",
+        "replaces-params",
     ],
 )
 def test_refused_module_update_leaves_model_untouched(mutate, reason):

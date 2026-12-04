@@ -230,6 +230,13 @@ _RUN_ONCE = {
     "Step5MegaMoEExperts": "its MegaMoE transform runs once",
     "Qwen4ExpPLEDiskOffloadEmbedding": "it serves rows from the startup files",
 }
+# Quant schemes, kernels and MoE experts whose post-load processing replaces the
+# checkpoint parameters (a new Parameter, or `.data` set to kernel buffers).
+_REPLACES_PARAMS = {
+    "CompressedTensorsW6A8Mxfp6",
+    "Rdna3W4A8MxFp4LinearKernel",
+    "FlashInferMoeEpExperts",
+}
 
 
 def _module_refusal(model: torch.nn.Module) -> str | None:
@@ -269,7 +276,18 @@ def _module_refusal(model: torch.nn.Module) -> str | None:
             None,
         ):
             return f"{cls} ({name}): {_RUN_ONCE[cls]}"
-        kernel = getattr(getattr(module, "scheme", method), "kernel", None)
+        scheme = getattr(module, "scheme", None)
+        kernel = getattr(scheme or method, "kernel", None)
+        parts = (scheme, kernel, getattr(method, "experts_cls", None))
+        if cls := next(
+            (
+                c.__name__
+                for c in (p if isinstance(p, type) else type(p) for p in parts)
+                if c.__name__ in _REPLACES_PARAMS
+            ),
+            None,
+        ):
+            return f"{cls} ({name}): post-load processing replaces its parameters"
         if isinstance(kernel, ConchLinearKernel) and _conch_padded_width(
             kernel.config.partition_weight_shape[1]
         ):
