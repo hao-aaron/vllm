@@ -12,8 +12,8 @@ no rollback, the next full update repairs it.
 
 Delivery contract: an update loads every parameter cold start loaded (as
 `model.load_weights` reports it; after a dummy start, the first update sets
-the record and is not checked itself), except those level 2 sleep preserves
-(`--sleep-preserve-parameter-names`: the update does not rewrite them).
+the record and is not checked itself), except tensors owned by another model
+and those preserved by level 2 sleep (`--sleep-preserve-parameter-names`).
 `finish` checks it before rerunning PWAL, which would otherwise reprocess the
 kept runtime bytes of a parameter the update left out.
 A parameter flagged `fill_on_reload` must also be delivered whole: `begin`
@@ -98,7 +98,7 @@ def direct_reload_enabled() -> bool:
         return False
     if envs.VLLM_RELOAD_MODE == "auto":
         config = get_current_vllm_config_or_none()
-        if config is None or config.weight_transfer_config is None:
+        if config is None:
             return False
         if reason := direct_reload_refusal(config):
             _log_layerwise(reason)
@@ -183,9 +183,9 @@ def _unwrapped(name: str) -> str:
 
 def _check_update_complete(model: torch.nn.Module, model_config: ModelConfig) -> None:
     """Raise unless the update loaded every parameter cold start loaded, except
-    those level 2 sleep preserves. Names match modulo LoRA wrapping and ties;
-    names of no parameter or buffer (e.g. experts another EP rank holds)
-    are not checked."""
+    tensors owned by another model and those level 2 sleep preserves. Names
+    match modulo LoRA wrapping and ties; names of no parameter or buffer
+    (e.g. experts another EP rank holds) are not checked."""
     loaded = model.__dict__.pop("_loaded_params", None)
     required = model.__dict__.get("_required_params")
     if loaded is None or required is None:  # the model does not report loads
@@ -198,6 +198,14 @@ def _check_update_complete(model: torch.nn.Module, model_config: ModelConfig) ->
     tensors.update(model.named_buffers(remove_duplicate=False))
     live = {_unwrapped(n): (n, t) for n, t in tensors.items()}
     delivered = {live[n][1] for n in map(_unwrapped, loaded) if n in live}
+    # A drafter can adopt the target's embeddings and head after cold start.
+    # Only a checkpoint tensor with a known, different owner is exempt.
+    delivered.update(
+        t
+        for t in tensors.values()
+        if (ckpt := getattr(t, "_ckpt", None)) is not None
+        and ckpt[0] is not model._ckpt_owner
+    )
     # sleep matches preserve patterns against live (LoRA-wrapped) names
     missing = sorted(
         n
