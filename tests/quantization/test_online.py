@@ -447,7 +447,6 @@ def test_online_hadamard_target_wraps_resolved_method(default_vllm_config) -> No
 
 _FITS = {
     "fits": "fp8_per_block",
-    "fits-sleep": "fp8_per_block",
     "fits-eplb": "fp8_per_block",
     "fits-mxfp4": "mxfp4",
     "fits-hadamard": "mxfp4_hadamard32",
@@ -472,9 +471,9 @@ _FITS = {
 )
 @override_parallel_groups(SingleRankGroup())
 def test_auto_reload_quantizes_on_load(default_vllm_config, case):
-    """With weight updates (here also sleep mode alone), online layers take
-    checkpoint methods (direct reload) only if the config lets every layer of
-    the model do so; a layer the config check misses stays online."""
+    """With weight_transfer_config, online layers take checkpoint methods
+    (direct reload) only if the config lets every layer of the model do so; a
+    layer the config check misses stays online."""
     # whole 128 blocks per shard for every *intermediate_size, also per entry
     # of a per-layer list
     shared = [1024, 1000] if case == "width-misfit" else 1024
@@ -489,9 +488,8 @@ def test_auto_reload_quantizes_on_load(default_vllm_config, case):
             linear_num_value_heads=32 if case == "gdn-misfit" else None,
         ),
         is_multimodal_model=False,
-        enable_sleep_mode=case == "fits-sleep",
     )
-    if case not in ("no-updates", "fits-sleep"):
+    if case != "no-updates":
         default_vllm_config.weight_transfer_config = SimpleNamespace(backend="ipc")
     if case == "fits-eplb":  # EPLB does not keep online methods
         default_vllm_config.parallel_config.enable_eplb = True

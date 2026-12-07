@@ -2,19 +2,18 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Direct weight reload, the only way checkpoint-format weight updates reload.
 
-With weight updates enabled (`direct_reload_enabled`), cold start records
-each tensor's checkpoint layout before post-load processing (PWAL). `begin`
-views re-laid-out tensors back to that layout on their storage and undoes the
-renames PWAL made, the loaders write the checkpoint in place, and `finish`
-reruns PWAL, which must keep addresses (captured CUDA graphs) and refill
+Cold start records each tensor's checkpoint layout before post-load
+processing (PWAL). `begin` views re-laid-out tensors back to that layout on
+their storage and undoes the renames PWAL made, the loaders write the
+checkpoint in place, and `finish` reruns PWAL, which must keep addresses (captured CUDA graphs) and refill
 derived tensors.
 Between `begin` and a successful `finish` the model must not run; there is
 no rollback, the next full update repairs it.
 
 Delivery contract: an update loads every parameter cold start loaded (as
 `model.load_weights` reports it; after a dummy start, the first update sets
-the record and is not checked itself), except those level 2 sleep preserves
-(`--sleep-preserve-parameter-names`: the update does not rewrite them).
+the record and is not checked itself), except tensors owned by another model
+and those preserved by level 2 sleep (`--sleep-preserve-parameter-names`).
 `finish` checks it before rerunning PWAL, which would otherwise reprocess the
 kept runtime bytes of a parameter the update left out.
 A parameter flagged `fill_on_reload` must also be delivered whole: `begin`
@@ -45,7 +44,6 @@ __all__ = [
     "begin_direct_reload",
     "check_reload_refusal",
     "direct_reload_active",
-    "direct_reload_enabled",
     "direct_reload_refusal",
     "finish_direct_reload",
     "loadable_tensors",
@@ -96,32 +94,14 @@ def direct_reload_refusal(config: VllmConfig) -> str | None:
     return None
 
 
-def direct_reload_enabled(config: VllmConfig | None = None) -> bool:
-    """Whether a model loaded under `config` (default: the current one) records
-    its checkpoint layout: with `weight_transfer_config`, sleep mode (level 2
-    wakes by `reload_weights`), or fault tolerance with EPLB (scale-down
-    reloads from disk)."""
-    if config is None and (config := get_current_vllm_config_or_none()) is None:
-        return False
-    model, parallel = config.model_config, config.parallel_config
-    return (
-        config.weight_transfer_config is not None
-        or (model is not None and model.enable_sleep_mode)
-        or (parallel.enable_fault_tolerance and parallel.enable_eplb)
-    )
-
-
 def quantizes_on_load_enabled(config: VllmConfig) -> bool:
     """Whether online layers of `config`'s model may take checkpoint methods
-    that quantize on load, so that its weight updates reload directly."""
-    return direct_reload_enabled(config) and direct_reload_refusal(config) is None
-
-
-_NOT_RECORDED = (
-    "weight updates need weight_transfer_config (e.g. --weight-transfer-config "
-    '\'{"backend": "ipc"}\'), sleep mode or fault tolerance with EPLB at '
-    "startup, which records the checkpoint layout direct reload uses"
-)
+    that quantize on load: only with `weight_transfer_config`, so engines
+    without it serve with the online methods."""
+    return (
+        config.weight_transfer_config is not None
+        and direct_reload_refusal(config) is None
+    )
 
 
 def reload_refusal(model: torch.nn.Module) -> str | None:
@@ -130,9 +110,7 @@ def reload_refusal(model: torch.nn.Module) -> str | None:
         return None
     if reason := model.__dict__.get("_reload_refusal"):
         return f"direct reload does not support {reason}"
-    if direct_reload_enabled():
-        return "its loader recorded no checkpoint layout at startup"
-    return _NOT_RECORDED
+    return "its loader recorded no checkpoint layout at startup"
 
 
 def check_reload_refusal(model: torch.nn.Module) -> None:
@@ -205,9 +183,9 @@ def _unwrapped(name: str) -> str:
 
 def _check_update_complete(model: torch.nn.Module, model_config: ModelConfig) -> None:
     """Raise unless the update loaded every parameter cold start loaded, except
-    those level 2 sleep preserves. Names match modulo LoRA wrapping and ties;
-    names of no parameter or buffer (e.g. experts another EP rank holds)
-    are not checked."""
+    tensors owned by another model and those level 2 sleep preserves. Names
+    match modulo LoRA wrapping and ties; names of no parameter or buffer
+    (e.g. experts another EP rank holds) are not checked."""
     loaded = model.__dict__.pop("_loaded_params", None)
     required = model.__dict__.get("_required_params")
     if loaded is None or required is None:  # the model does not report loads
@@ -220,6 +198,14 @@ def _check_update_complete(model: torch.nn.Module, model_config: ModelConfig) ->
     tensors.update(model.named_buffers(remove_duplicate=False))
     live = {_unwrapped(n): (n, t) for n, t in tensors.items()}
     delivered = {live[n][1] for n in map(_unwrapped, loaded) if n in live}
+    # A drafter can adopt the target's embeddings and head after cold start.
+    # Only a checkpoint tensor with a known, different owner is exempt.
+    delivered.update(
+        t
+        for t in tensors.values()
+        if (ckpt := getattr(t, "_ckpt", None)) is not None
+        and ckpt[0] is not model._ckpt_owner
+    )
     # sleep matches preserve patterns against live (LoRA-wrapped) names
     missing = sorted(
         n
@@ -338,8 +324,7 @@ def _bypass_message(bypassed: list[str]) -> str:
     return (
         f"{bypassed[:3]} were not loaded through the weight loaders that "
         "quantize them online, so they hold no quantized values; the model must "
-        "load them through those loaders, or start without weight updates "
-        "(no weight_transfer_config, sleep mode or fault tolerance with EPLB)"
+        "load them through those loaders, or start without weight_transfer_config"
     )
 
 

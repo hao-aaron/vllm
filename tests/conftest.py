@@ -296,8 +296,8 @@ def default_vllm_config():
 
 @pytest.fixture
 def weight_updates(default_vllm_config):
-    """`default_vllm_config` with runtime weight updates enabled, so cold starts
-    record the checkpoint layout direct reload needs."""
+    """`default_vllm_config` of an engine with `weight_transfer_config`, whose
+    online layers quantize on load."""
     from vllm.config import WeightTransferConfig
 
     default_vllm_config.weight_transfer_config = WeightTransferConfig(backend="ipc")
@@ -341,8 +341,7 @@ def workspace_init():
     reset_workspace_manager()
 
 
-@pytest.fixture
-def narrow_dummy_fp8_weights(monkeypatch: pytest.MonkeyPatch) -> None:
+def narrow_dummy_fp8_init(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep dummy FP8 weights within +-1, as before full-range dummy FP8 codes.
 
     For tests that compare dummy-weight outputs of paths that are not bitwise
@@ -365,6 +364,11 @@ def narrow_dummy_fp8_weights(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(dummy_loader, "initialize_single_dummy_weight", initialize)
     monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
+
+
+@pytest.fixture
+def narrow_dummy_fp8_weights(monkeypatch: pytest.MonkeyPatch) -> None:
+    narrow_dummy_fp8_init(monkeypatch)
 
 
 @pytest.fixture(scope="session", autouse=True)

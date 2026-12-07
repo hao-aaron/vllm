@@ -1,14 +1,10 @@
 # Direct Weight Reload
 
 Direct reload updates a running model's weights in place. Every
-checkpoint-format weight update reloads directly: the checkpoint-format
-[weight transfer](README.md) backends and `reload_weights` from disk or from a
-weights iterator. Each update must load every weight.
-
-Weight updates need `weight_transfer_config`, sleep mode (`enable_sleep_mode`,
-whose level 2 wakes by `reload_weights`), or fault tolerance with EPLB (whose
-scale-down reloads from disk) at startup, because cold start records the
-checkpoint layout direct reload uses only then:
+checkpoint-format weight update reloads directly, on every engine: the
+checkpoint-format [weight transfer](README.md) backends and `reload_weights`
+from disk or from a weights iterator. Cold start records the checkpoint layout
+it uses. Each update must load every weight.
 
 ```bash
 vllm serve Qwen/Qwen3-0.6B --weight-transfer-config '{"backend": "ipc"}'
@@ -17,7 +13,7 @@ vllm serve Qwen/Qwen3-0.6B --weight-transfer-config '{"backend": "ipc"}'
 ```python
 from vllm import LLM
 
-llm = LLM("Qwen/Qwen3-0.6B", weight_transfer_config={"backend": "ipc"})
+llm = LLM("Qwen/Qwen3-0.6B")
 llm.collective_rpc(
     "reload_weights",
     kwargs={"weights_path": "inference-optimization/Qwen3-0.6B-debug-multiply"},
@@ -25,7 +21,10 @@ llm.collective_rpc(
 ```
 
 `reload_weights` also accepts a `weights_iterator` of `(name, tensor)` pairs.
-Without any of these, or for a configuration listed under
+It is meant for loading a checkpoint from disk: a trainer that updates an
+`LLM` in its own process should use the [inproc](engines/inproc.md) weight
+transfer backend.
+For a configuration listed under
 [Refused Configurations](#refused-configurations), an update raises
 `weight update refused: <reason>` before it touches the model. Startup logs
 the reason (a warning with `weight_transfer_config`); the model still serves.
@@ -44,7 +43,9 @@ Kernel-format `reload_weights(is_checkpoint_format=False)` is not affected.
 - **Finish** reruns the cold-start post-load processing.
 
 No layer is buffered and no tensor changes address, so captured CUDA graphs
-stay valid. Each update must send every weight.
+stay valid. A draft-only update can omit embeddings and output weights shared
+from the target. It must still send every checkpoint weight the drafter owns,
+except weights explicitly preserved during sleep.
 
 LoRA engines reload directly from the base model's checkpoint names. Some
 models whose `load_weights` looks parameters up by name itself (e.g.
@@ -58,7 +59,7 @@ update.
 
 ## Online Quantization
 
-With weight updates enabled, the
+With `weight_transfer_config`, the
 [online quantization](../../features/quantization/online.md) schemes below quantize
 each high-precision tensor as it is loaded, into the layout of the matching
 pre-quantized checkpoint; the trainer keeps sending BF16 weights under their
@@ -99,9 +100,10 @@ arrives.
 - `draft_lm_head_quantization`.
 - Pre-processed weights (weight cache).
 - Online quantization, unless the config lets every online layer quantize on
-  load: schemes from the table above for `--quantization` or the
-  `linear`/`moe` specs, no `targets`, activation override (except those
-  Quark OCP_MX supports on dense MXFP4) or other `hadamard_size`,
+  load: `--weight-transfer-config` set, schemes from the table above for
+  `--quantization` or the `linear`/`moe` specs, no `targets`, activation
+  override (except those Quark OCP_MX supports on dense MXFP4) or other
+  `hadamard_size`,
   a text-only model, and for `fp8_per_block` MLP and attention widths that
   split into whole 128 blocks per TP shard (a draft is checked against its
   target's widths). Also refused: with EPLB, MoE schemes whose checkpoint
