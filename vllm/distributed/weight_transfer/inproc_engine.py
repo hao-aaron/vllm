@@ -49,7 +49,7 @@ class InprocWeightTransferUpdateInfo(WeightTransferUpdateInfo):
     in place immediately."""
 
 
-class InprocWeightTransferEngine(
+class InprocWeightTransferEngine(  # unref: ignore[unused-class]
     WeightTransferEngine[InprocWeightTransferInitInfo, InprocWeightTransferUpdateInfo]
 ):
     """Loads tensors handed over by reference from a trainer in this process."""
