@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import copy
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
@@ -214,7 +214,7 @@ _keep_online_methods: ContextVar[bool] = ContextVar(
 
 
 @contextmanager
-def keep_online_methods() -> Iterator[None]:
+def keep_online_methods() -> Generator[None]:
     """Build with the online methods (weight updates refused): for model
     classes that load around their weight loaders, and the weight cache's
     layout."""

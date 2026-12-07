@@ -898,7 +898,7 @@ def test_load_planned_retries_a_failed_batch_pair_by_pair(monkeypatch):
 
 
 def test_refused_weight_updates_are_refused(weight_updates):
-    weight_updates.weight_transfer_config = None  # cold start records nothing
+    weight_updates.offload_config.uva.cpu_offload_gb = 1  # a refused config
     make, shapes = _single(None)
     model = _cold_start(make, _checkpoint(shapes, 0))
     with pytest.raises(RuntimeError, match="weight update refused"):

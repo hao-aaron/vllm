@@ -365,6 +365,23 @@ class TestReloadEqualsColdStart:
 
 
 class TestUnsent:
+    def test_draft_update_only_requires_its_own_parameters(self):
+        target = _cold_start(_checkpoint())
+        draft = _cold_start(_checkpoint())
+        # Sharing happens after both cold starts. This weight keeps its layout.
+        draft.attn.kv_b = target.attn.kv_b
+        before = _state(target)
+        updated = _checkpoint(1.01)
+        del updated["attn.kv_b.weight"]
+        _reload(draft, updated)
+        _assert_same(_state(target), before, addresses=True)
+        _assert_same(
+            _state(draft), _state(_cold_start(_checkpoint(1.01))), names=["proj.weight"]
+        )
+        del updated["proj.weight"]
+        with pytest.raises(RuntimeError, match=r"did not load 1 .*proj\.weight"):
+            _reload(draft, updated)
+
     def test_missing_parameter_raises_before_post_processing(self):
         model = _cold_start(_checkpoint())
         before = _state(model)
@@ -724,10 +741,7 @@ def _config(**overrides) -> SimpleNamespace:
     )
     fields = dict(
         offload_config=offload,
-        model_config=SimpleNamespace(quantization=None, enable_sleep_mode=False),
-        parallel_config=SimpleNamespace(
-            enable_fault_tolerance=False, enable_eplb=False
-        ),
+        model_config=SimpleNamespace(quantization=None),
         quant_config=None,
         lora_config=None,
         speculative_config=None,
@@ -749,21 +763,13 @@ _UVA_OFFLOAD = SimpleNamespace(
     "overrides,match",
     [
         ({"offload_config": _UVA_OFFLOAD}, "does not support weight offloading"),
-        (
-            {
-                "model_config": SimpleNamespace(
-                    quantization="torchao", enable_sleep_mode=False
-                )
-            },
-            "torchao",
-        ),
+        ({"model_config": SimpleNamespace(quantization="torchao")}, "torchao"),
         (
             {"speculative_config": SimpleNamespace(draft_lm_head_quantization="fp8")},
             "draft_lm_head_quantization",
         ),
-        ({"weight_transfer_config": None}, "need weight_transfer_config"),
     ],
-    ids=["offload", "torchao", "draft-lm-head-quant", "no-weight-transfer"],
+    ids=["offload", "torchao", "draft-lm-head-quant"],
 )
 def test_refused_config_update_leaves_model_untouched(monkeypatch, overrides, match):
     config = _config(**({"weight_transfer_config": _IPC} | overrides))
@@ -775,22 +781,10 @@ def test_refused_config_update_leaves_model_untouched(monkeypatch, overrides, ma
     _assert_same(_state(model), before, addresses=True)
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        # level 2 sleep wakes by `reload_weights` (e.g. `vllm snapshot` restore)
-        {"model_config": SimpleNamespace(quantization=None, enable_sleep_mode=True)},
-        # EPLB fault-tolerance scale-down reloads from disk
-        {
-            "parallel_config": SimpleNamespace(
-                enable_fault_tolerance=True, enable_eplb=True
-            )
-        },
-    ],
-    ids=["sleep-mode", "fault-tolerance-eplb"],
-)
-def test_records_without_weight_transfer(monkeypatch, overrides):
-    config = _config(**overrides)
+def test_reloads_without_weight_transfer(monkeypatch):
+    """Every engine records the layout: sleep level 2, `vllm snapshot` and
+    fault-tolerance scale-down reload from disk without weight transfer."""
+    config = _config()
     monkeypatch.setattr(direct, "get_current_vllm_config_or_none", lambda: config)
     model = _cold_start(_checkpoint())
     before = _state(model)
