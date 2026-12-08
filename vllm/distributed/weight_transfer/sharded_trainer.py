@@ -13,6 +13,7 @@ the workers. The protocol is in `sharded_common`.
 import contextlib
 import gc
 import itertools
+import os
 import threading
 import time
 from collections import Counter
@@ -941,6 +942,13 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
             is_sender=init_info.is_sender,
             init_info=init_info,
         )
+        if "expandable_segments:True" in os.environ.get("PYTORCH_CUDA_ALLOC_CONF", ""):
+            logger.warning(
+                "%s trainer: PYTORCH_CUDA_ALLOC_CONF enables expandable_segments, "
+                "which makes CUDA-IPC publishing several times slower; disable "
+                "it around weight sync.",
+                cls.backend_label,
+            )
         world = engine._world_size()
         engine._plan(world, engine.rank)
         engine._spawn_server()

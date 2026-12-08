@@ -33,9 +33,6 @@ from vllm.distributed.weight_transfer.sharded_trainer import (
     ShardedTrainerWeightTransferEngine,
     _TrainerServer,
 )
-from vllm.logger import init_logger
-
-logger = init_logger(__name__)
 
 
 @dataclass
@@ -135,12 +132,6 @@ class ShardedRDTTrainerWeightTransferEngine(
         from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 
         ii = self._init_info
-        if "expandable_segments:True" in os.environ.get("PYTORCH_CUDA_ALLOC_CONF", ""):
-            logger.warning(
-                "Sharded-RDT trainer: PYTORCH_CUDA_ALLOC_CONF enables "
-                "expandable_segments, which makes CUDA-IPC publishing several "
-                "times slower; disable it around weight sync."
-            )
         # The trainer is often a separate install from the workers.
         check_ray_rdt_version()
         self._server_name = f"vllm_rdt_producer_{uuid.uuid4().hex[:12]}_rk{ii.rank}"
