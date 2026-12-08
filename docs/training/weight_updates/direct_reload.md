@@ -6,10 +6,6 @@ checkpoint-format [weight transfer](README.md) backends and `reload_weights`
 from disk or from a weights iterator. Cold start records the checkpoint layout
 it uses. Each update must load every weight.
 
-```bash
-vllm serve Qwen/Qwen3-0.6B --weight-transfer-config '{"backend": "ipc"}'
-```
-
 ```python
 from vllm import LLM
 

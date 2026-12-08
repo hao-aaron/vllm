@@ -44,10 +44,6 @@ def ranks(keys) -> set[str]:
     return {key.rsplit(":", 1)[0] for key in keys}
 
 
-# reload_weights needs runtime weight updates enabled
-_UPDATES = ["--weight-transfer-config", '{"backend": "ipc"}']
-
-
 def reset_reload_and_compare(url: str) -> None:
     baseline = checksums(url)
     try:
@@ -66,7 +62,7 @@ def reset_reload_and_compare(url: str) -> None:
 
 @pytest.fixture(scope="class")
 def server_url():
-    with server(extra_args=_UPDATES) as url:
+    with server() as url:
         yield url
 
 
@@ -109,9 +105,10 @@ def test_ipc_weight_transfer_restores_reset_weights():
     """The documented RL flow: reset, then transfer the checkpoint back."""
     if current_platform.is_xpu():
         pytest.skip("IPC weight transfer backend uses CUDA IPC handles")
+    args = ["--weight-transfer-config", '{"backend": "ipc"}']
     with (
         patch.dict(os.environ, {"VLLM_ALLOW_INSECURE_SERIALIZATION": "1"}),
-        server(extra_args=_UPDATES, port=8772) as url,
+        server(extra_args=args, port=8772) as url,
     ):
         baseline = checksums(url)
         weight_checker(url, "reset").raise_for_status()
@@ -145,6 +142,6 @@ def test_ipc_weight_transfer_restores_reset_weights():
     ],
 )
 def test_checksum_and_reset_cover_every_worker(args, expected):
-    with server(extra_args=[*args, *_UPDATES], port=8771, timeout=600) as url:
+    with server(extra_args=args, port=8771, timeout=600) as url:
         assert ranks(checksums(url)) == expected
         reset_reload_and_compare(url)

@@ -296,8 +296,8 @@ def default_vllm_config():
 
 @pytest.fixture
 def weight_updates(default_vllm_config):
-    """`default_vllm_config` of an engine with `weight_transfer_config`, whose
-    online layers quantize on load."""
+    """`default_vllm_config` of an engine taking weight updates
+    (`weight_transfer_config`, so online layers quantize on load)."""
     from vllm.config import WeightTransferConfig
 
     default_vllm_config.weight_transfer_config = WeightTransferConfig(backend="ipc")

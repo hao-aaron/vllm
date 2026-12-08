@@ -31,8 +31,6 @@ def main():
         load_format="dummy",
         enforce_eager=True,
         tensor_parallel_size=4,
-        # Needed for checkpoint-format `reload_weights` (direct reload).
-        weight_transfer_config={"backend": "ipc"},
     )
     outputs = llm.generate(prompts, sampling_params)
     print("\nOutputs do not make sense:")

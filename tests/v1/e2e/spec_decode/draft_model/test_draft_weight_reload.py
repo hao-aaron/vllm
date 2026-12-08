@@ -49,7 +49,6 @@ def test_draft_weight_update_keeps_draft_tensor_addresses(
         },
         max_model_len=1024,
         max_num_seqs=4,
-        weight_transfer_config={"backend": "ipc"},
     ) as llm:
         # serve first, so the speculator's CUDA graphs are captured
         llm.generate_greedy(PROMPTS, max_tokens=32)
