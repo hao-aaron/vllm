@@ -742,6 +742,9 @@ def _config(**overrides) -> SimpleNamespace:
     fields = dict(
         offload_config=offload,
         model_config=SimpleNamespace(quantization=None),
+        parallel_config=SimpleNamespace(
+            enable_fault_tolerance=False, enable_eplb=False
+        ),
         quant_config=None,
         lora_config=None,
         speculative_config=None,
