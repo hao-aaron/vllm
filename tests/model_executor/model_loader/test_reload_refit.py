@@ -363,6 +363,9 @@ def _perturb(t: torch.Tensor, offsets: dict) -> torch.Tensor:
                 offset = torch.tensor(1 + next(step) / 64, dtype=t.dtype).item()
             used.add(offset)
             b = b + offset
+    elif t.is_floating_point() and torch.equal(_raw(b), _raw(t)):
+        # a constant 8-bit float (e.g. a UE8M0 scale): flip its lowest bit
+        b = (t.view(torch.uint8) ^ 1).view(t.dtype)
     return b
 
 
@@ -552,6 +555,24 @@ CUT_QWEN3_MOE = dict(reduce=(2, 16), marks=(CUT_TIMEOUT,))  # top-8
 GPT_OSS_CUT = dict(reduce=(2, 8), engine=TRTLLM_MOE)
 NO_MM = {"limit_mm_per_prompt": {"image": 0, "video": 0}}
 
+# checkpoints cut ahead of time to their first layers and routed experts (real
+# names, quantization and values), under this root until hosted on the Hub
+CUT_ROOT = os.environ.get("VLLM_RELOAD_CI_CKPTS", "")
+PRECUT = (
+    *NIGHTLY,
+    pytest.mark.skipif(not CUT_ROOT, reason="VLLM_RELOAD_CI_CKPTS is unset"),
+)
+SM100 = pytest.mark.skipif(
+    not current_platform.is_device_capability_family(100),
+    reason="NVFP4/MXFP4 MoE kernels need SM100",
+)
+PRECUT_SM100 = (*PRECUT, SM100)
+
+
+def _precut(name: str) -> str:
+    return os.path.join(CUT_ROOT, name)
+
+
 REFIT_CASES = [
     # one GPU
     RefitCase("qwen3", "bf16", "Qwen/Qwen3-0.6B", marks=NIGHTLY),
@@ -600,6 +621,98 @@ REFIT_CASES = [
     RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8, TP2_EP_EPLB, unplannable="EPLB"),
     RefitCase("qwen3-moe", "fp8-block", f"{QWEN3_MOE}-FP8", TP2_EP, **CUT_QWEN3_MOE),
     RefitCase("gpt-oss", "mxfp4", GPT_OSS, TP2_EP, **GPT_OSS_CUT),
+    # precut, two GPUs
+    RefitCase(
+        "deepseek-v32",
+        "fp8",
+        _precut("deepseek-ai--DeepSeek-V3.2-L4-E32"),
+        TP2_EP,
+        marks=PRECUT,
+    ),
+    RefitCase(
+        "deepseek-v32",
+        "nvfp4",
+        _precut("nvidia--DeepSeek-V3.2-NVFP4-L4-E32"),
+        TP2_EP,
+        marks=PRECUT_SM100,
+    ),
+    RefitCase(
+        "glm-moe-dsa",
+        "nvfp4",
+        _precut("nvidia--GLM-5.3-NVFP4-L4-E16"),
+        TP2_EP,
+        marks=PRECUT_SM100,
+    ),
+    RefitCase(
+        "glm5-next",
+        "fp8",
+        _precut("zai-org--GLM-5.3-Flash-L4-E16"),
+        TP2,
+        engine=NO_MM,
+        marks=PRECUT,
+    ),
+    RefitCase(
+        "inkling",
+        "nvfp4",
+        _precut("thinkingmachines--Inkling-NVFP4-L6-E16"),
+        TP2_EP,
+        engine=NO_MM,
+        marks=PRECUT_SM100,
+    ),
+    RefitCase(
+        "kimi-k3",
+        "mxfp4",
+        _precut("moonshotai--Kimi-K3-L4-E32"),
+        TP2_EP,
+        engine=NO_MM,
+        marks=PRECUT_SM100,
+    ),
+    RefitCase(
+        "qwen3.5-moe",
+        "nvfp4",
+        _precut("Inferact--Qwen3.8-2.4T-A95B-NVFP4-L4-E16"),
+        TP2_EP,
+        marks=PRECUT_SM100,
+    ),
+    RefitCase(
+        "muse-spark",
+        "nvfp4",
+        _precut("meta-models--Muse-Spark-Open-816B-A42B-NVFP4-L2-E16"),
+        TP2_EP,
+        engine=NO_MM,
+        marks=PRECUT_SM100,
+    ),
+    RefitCase(
+        "ergo",
+        "bf16",
+        _precut("Amazon-FMR--Ergo-bf16-L4-E16"),
+        TP2_EP,
+        # its per-route normalization has no TRT-LLM BF16 MoE path
+        engine=dict(kernel_config={**KERNEL_CONFIG, "moe_backend": "triton"}),
+        marks=PRECUT,
+    ),
+    RefitCase(
+        "minimax-m3",
+        "mxfp8-nvfp4",
+        _precut("MiniMaxAI--MiniMax-M3.1-Flash-L4-E16"),
+        TP2_EP,
+        engine=NO_MM,
+        marks=PRECUT_SM100,
+    ),
+    RefitCase(
+        "deepseek-v4",
+        "fp8-mxfp4",
+        _precut("deepseek-ai--DeepSeek-V4-Pro-L4-E16"),
+        TP2_EP,
+        marks=PRECUT_SM100,
+    ),
+    RefitCase(
+        "beam",
+        "nvfp4",
+        _precut("reflection--Beam-1.0-501B-A23B-NVFP4-L6-E32"),
+        TP2_EP,
+        marks=PRECUT_SM100,
+    ),
 ]
 
 
