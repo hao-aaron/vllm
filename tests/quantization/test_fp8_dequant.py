@@ -56,19 +56,12 @@ _SCALE = {"block": "weight_scale_inv", "tensor": "weight_scale"}
 @pytest.fixture
 @override_parallel_groups(SingleRankGroup())
 def model_config():
-    from vllm.config import (
-        ModelConfig,
-        VllmConfig,
-        WeightTransferConfig,
-        set_current_vllm_config,
-    )
+    from vllm.config import ModelConfig, VllmConfig, set_current_vllm_config
 
     config = ModelConfig(
         "facebook/opt-125m", dtype="bfloat16", skip_tokenizer_init=True
     )
-    transfer = WeightTransferConfig(backend="ipc")  # cold starts record for reload
-    vllm_config = VllmConfig(model_config=config, weight_transfer_config=transfer)
-    with set_current_vllm_config(vllm_config):
+    with set_current_vllm_config(VllmConfig(model_config=config)):
         yield config
 
 

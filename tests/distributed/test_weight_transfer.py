@@ -1508,7 +1508,7 @@ def _sparse_disk_model(weights):
         return loaded
 
     model.load_weights = load_weights
-    track_loaded_params(model)  # as a cold start with weight updates does
+    track_loaded_params(model)  # as a cold start does
     model.load_weights(weights.items())
     process_weights_after_loading(model, _SPARSE_DISK_MODEL_CONFIG, torch.device("cpu"))
     return model

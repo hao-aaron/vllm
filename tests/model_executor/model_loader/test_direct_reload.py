@@ -750,7 +750,6 @@ def _config(**overrides) -> SimpleNamespace:
     return SimpleNamespace(**(fields | overrides))
 
 
-_IPC = SimpleNamespace(backend="ipc")
 _SHARDED_RDT = SimpleNamespace(backend="sharded_rdt")
 _UVA_OFFLOAD = SimpleNamespace(
     offload_backend="uva",
@@ -772,7 +771,7 @@ _UVA_OFFLOAD = SimpleNamespace(
     ids=["offload", "torchao", "draft-lm-head-quant"],
 )
 def test_refused_config_update_leaves_model_untouched(monkeypatch, overrides, match):
-    config = _config(**({"weight_transfer_config": _IPC} | overrides))
+    config = _config(**overrides)
     monkeypatch.setattr(direct, "get_current_vllm_config_or_none", lambda: config)
     model = _cold_start(_checkpoint())
     before = _state(model)
@@ -782,8 +781,8 @@ def test_refused_config_update_leaves_model_untouched(monkeypatch, overrides, ma
 
 
 def test_reloads_without_weight_transfer(monkeypatch):
-    """Every engine records the layout: sleep level 2, `vllm snapshot` and
-    fault-tolerance scale-down reload from disk without weight transfer."""
+    """Every engine records the layout, so `reload_weights` (level 2 sleep,
+    `vllm snapshot`) works without weight transfer."""
     config = _config()
     monkeypatch.setattr(direct, "get_current_vllm_config_or_none", lambda: config)
     model = _cold_start(_checkpoint())

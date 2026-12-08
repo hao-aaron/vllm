@@ -7,7 +7,6 @@ them."""
 import pytest
 import torch
 
-from vllm.config import WeightTransferConfig
 from vllm.platforms import current_platform
 
 PROMPTS = [
@@ -78,7 +77,6 @@ def test_reload_keeps_moe_output(
         max_num_seqs=4,
         enable_prefix_caching=False,
         kernel_config={"enable_jit_warmup": False, **backends},
-        weight_transfer_config=WeightTransferConfig(backend="ipc"),
     ) as llm:
         ptrs = llm.collective_rpc(_model_tensor_ptrs)
         llm.collective_rpc("reload_weights")  # the served checkpoint

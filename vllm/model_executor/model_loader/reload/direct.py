@@ -341,7 +341,15 @@ def _reload_refusal(model: torch.nn.Module) -> str | None:
     config = get_current_vllm_config_or_none()
     if config is not None and (reason := direct_reload_refusal(config)):
         return reason
-    return _module_refusal(model)
+    reason = _module_refusal(model)
+    if (
+        reason
+        and reason.startswith("online quantization (")
+        and config is not None
+        and config.weight_transfer_config is None
+    ):
+        reason += "; start with weight_transfer_config to quantize on load"
+    return reason
 
 
 def record_checkpoint_layout(model: torch.nn.Module) -> None:

@@ -319,9 +319,7 @@ class Worker(WorkerBase):
                 "separately, set --sleep-preserve-parameter-names 'draft.*' "
                 "to keep them."
             )
-        with set_current_vllm_config(self.vllm_config):
-            reason = reload_refusal(model)
-        if reason:
+        if reason := reload_refusal(model):
             logger.warning_once(
                 "Level 2 sleep discards weights that checkpoint-format weight "
                 "updates cannot restore: %s",

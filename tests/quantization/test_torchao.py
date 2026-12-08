@@ -189,7 +189,6 @@ def test_reload_weights_refused():
         enforce_eager=True,
         quantization="torchao",
         hf_overrides=hf_overrides,
-        weight_transfer_config={"backend": "ipc"},
     )
     with pytest.raises(Exception, match="weight update refused.*torchao"):
         llm.collective_rpc("reload_weights")

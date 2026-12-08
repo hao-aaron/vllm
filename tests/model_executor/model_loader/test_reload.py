@@ -928,7 +928,6 @@ def test_reload_weights(
         max_num_seqs=1,
         # Reloading without a pause that empties the KV cache needs headroom.
         gpu_memory_utilization=CacheConfig.DEFAULT_GPU_MEMORY_UTILIZATION,
-        weight_transfer_config=WeightTransferConfig(backend="ipc"),
     ) as llm:
         # Reloading must update tensors in place: captured graphs keep pointers.
         ptrs = llm.collective_rpc(_device_tensor_ptrs)
@@ -982,7 +981,6 @@ def test_direct_reload_keeps_lm_head_untied(vllm_runner, monkeypatch, tmp_path):
         max_model_len=16,
         max_num_seqs=1,
         gpu_memory_utilization=CacheConfig.DEFAULT_GPU_MEMORY_UTILIZATION,
-        weight_transfer_config=WeightTransferConfig(backend="ipc"),
     ) as llm:
         assert llm.collective_rpc(_lm_head_state) == [(False, True)]
         for path in (tied, untied):
@@ -1050,7 +1048,6 @@ def test_reload_weights_with_lora_moe(vllm_runner, monkeypatch, base_layer_names
         max_num_seqs=1,
         # Reloading without a pause that empties the KV cache needs headroom.
         gpu_memory_utilization=CacheConfig.DEFAULT_GPU_MEMORY_UTILIZATION,
-        weight_transfer_config=WeightTransferConfig(backend="ipc"),
     ) as llm:
         before = [prompt_logprobs(llm, 0), prompt_logprobs(llm, 1)]
         assert before[0] != before[1]
@@ -1076,7 +1073,6 @@ def test_kv_scale_reload(vllm_runner):
         enable_prefix_caching=False,
         max_model_len=16,
         max_num_seqs=1,
-        weight_transfer_config=WeightTransferConfig(backend="ipc"),
     ) as llm:
         llm.collective_rpc(
             "update_config",

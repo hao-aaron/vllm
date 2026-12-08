@@ -334,7 +334,7 @@ def _toy_model():
 def test_planned_update_is_checked_for_completeness():
     """Names the plan copies count as loaded; one left out fails at finish."""
     model = _toy_model()
-    track_loaded_params(model)  # as a cold start with weight updates does
+    track_loaded_params(model)  # as a cold start does
     model.load_weights(_checkpoint(_TOY_SHAPES, seed=0).items())
     process_weights_after_loading(model, _MODEL_CONFIG, _CPU)
     start_reload(model)
