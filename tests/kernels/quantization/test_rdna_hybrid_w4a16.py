@@ -622,7 +622,9 @@ def test_rdna_hybrid_w4a16_process_weights_asymmetric_repack(
 
 
 @pytest.mark.skipif(not on_gfx1151(), reason="The carrier is gfx1151 only")
-def test_rdna_hybrid_w4a16_reload_rebuilds_scale_zp_carrier(weight_updates, dist_init):
+def test_rdna_hybrid_w4a16_reload_rebuilds_scale_zp_carrier(
+    default_vllm_config, dist_init
+):
     """A weight reload rebuilds the carrier from the new scales and zero-points
     in its original storage, which captured graphs point at."""
     from vllm.config.model import ModelConfig

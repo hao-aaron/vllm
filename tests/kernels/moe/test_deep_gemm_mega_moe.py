@@ -449,7 +449,7 @@ class _MegaMoEModel(torch.nn.Module):
     ],
 )
 def test_deep_gemm_mega_moe_load_plan_is_direct_and_matches_cold_start(
-    weight_updates, weight_format
+    default_vllm_config, weight_format
 ):
     """Every routed-expert name is direct in a load plan, and updates through
     the plan or through `load_weights` in another order end where a cold

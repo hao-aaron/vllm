@@ -50,7 +50,7 @@ def _checkpoint(scale: float = 1.0) -> dict[str, torch.Tensor]:
     }
 
 
-def test_active_only_between_start_and_finish(weight_updates):
+def test_active_only_between_start_and_finish(default_vllm_config):
     model = _TinyModel()
     model.load_weights(_checkpoint().items())
     process_weights_after_loading(model, _MODEL_CONFIG, _DEVICE)
@@ -81,7 +81,7 @@ class _Outer(torch.nn.Module):
         )
 
 
-def test_nested_module_sees_the_update(weight_updates):
+def test_nested_module_sees_the_update(default_vllm_config):
     model = _Outer()
     model.load_weights(
         (f"language_model.{name}", w) for name, w in _checkpoint().items()
@@ -126,7 +126,9 @@ class _CPUOffloadedEngram(torch.nn.Module):
         )
 
 
-def test_cpu_offloaded_table_keeps_storage_and_loader_across_updates(weight_updates):
+def test_cpu_offloaded_table_keeps_storage_and_loader_across_updates(
+    default_vllm_config,
+):
     """A -> B -> A updates load host weights once and still finalize every layer."""
     table = _CPUOffloadedEngram()
     linear = torch.nn.Linear(4, 4, bias=False)

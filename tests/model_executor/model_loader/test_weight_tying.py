@@ -100,7 +100,7 @@ def test_no_retie_without_checkpoint_override():
 
 @pytest.mark.cpu_test
 @pytest.mark.usefixtures("dist_init")
-def test_direct_reload_keeps_cold_start_tying(weight_updates):
+def test_direct_reload_keeps_cold_start_tying(default_vllm_config):
     """A direct reload does not re-tie: once lm_head is the input embeddings,
     every later update's lm_head would be dropped."""
     model_config = make_model_config(untied_by_checkpoint=True)
@@ -124,7 +124,7 @@ def test_direct_reload_keeps_cold_start_tying(weight_updates):
 
 @pytest.mark.cpu_test
 @pytest.mark.usefixtures("dist_init")
-def test_direct_reload_of_retied_head_under_lora(weight_updates):
+def test_direct_reload_of_retied_head_under_lora(default_vllm_config):
     """A re-tied lm_head is delivered through the embeddings even after LoRA
     renames them `embed_tokens.base_layer.weight`."""
     model_config = make_model_config(untied_by_checkpoint=True)

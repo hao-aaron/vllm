@@ -94,7 +94,7 @@ def test_model_refits_lora_wrapped_conv(dist_init, tmp_path):
     assert torch.equal(_kernel_view(attn.conv1d), torch.cat(weights).squeeze(1))
 
 
-def test_refit_updates_fused_conv_without_moving_it(conv1d, weight_updates):
+def test_refit_updates_fused_conv_without_moving_it(conv1d, default_vllm_config):
     """Refits through load_weights and through a direct reload both land at the
     original address."""
     data_ptr = conv1d.weight.data_ptr()

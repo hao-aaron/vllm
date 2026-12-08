@@ -313,7 +313,7 @@ def _runs(model: _ToyModel) -> dict[str, int]:
     }
 
 
-pytestmark = pytest.mark.usefixtures("weight_updates")
+pytestmark = pytest.mark.usefixtures("default_vllm_config")
 
 
 class TestReloadEqualsColdStart:

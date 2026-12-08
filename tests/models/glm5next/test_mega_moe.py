@@ -296,7 +296,9 @@ class _Model(torch.nn.Module):
         ),
     ],
 )
-def test_reload_requantizes_into_the_kernel_tensors(weight_updates, monkeypatch, sm90):
+def test_reload_requantizes_into_the_kernel_tensors(
+    default_vllm_config, monkeypatch, sm90
+):
     """A reload writes the block-FP8 shards and finishes with the model's
     process_weights_after_loading; the kernel tensors keep their storage."""
     monkeypatch.setattr(
