@@ -77,9 +77,11 @@ With `--weight-transfer-config`, each tensor is quantized as it is loaded and
 updates reload directly when the config lets every online layer do so
 (otherwise they reload layerwise; see the linked page for the rules and for
 models the check misses);
-`fp8_per_tensor`, `fp8_per_block`, `fp8_per_channel` and `mxfp8` are supported
-on linear and MoE layers, and `mxfp4` (`--quantization-config.moe mxfp4`)
-and `nvfp4_per_token` on MoE layers. See
+`fp8_per_tensor`, `fp8_per_block`, `fp8_per_channel`, `mxfp8` and `mxfp4`
+are supported on linear and MoE layers, `mxfp4_hadamard32`,
+`nvfp4_weight_only` and weight-only `fp8_per_channel_static` on linear layers,
+and `nvfp4_per_token`, `int8_per_channel_weight_only` and `experts_int8` on
+MoE layers. See
 [Direct Weight Reload](../../training/weight_updates/direct_reload.md#online-quantization)
 for the refused schemes and the NVFP4 delivery rule.
 

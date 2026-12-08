@@ -74,10 +74,9 @@ arrives.
   load: `--weight-transfer-config` set, schemes from the table above for
   `--quantization` or the `linear`/`moe` specs, no `targets`, activation
   override (except those Quark OCP_MX supports on dense MXFP4) or other
-  `hadamard_size`,
-  a text-only model, and for `fp8_per_block` MLP and attention widths that
-  split into whole 128 blocks per TP shard (a draft is checked against its
-  target's widths). Also layerwise: EPLB, online
+  `hadamard_size`, a text-only model, and for `fp8_per_block` MLP and
+  attention widths that split into whole 128 blocks per TP shard (a draft is
+  checked against its target's widths). Also layerwise: EPLB, online
   quantization composed with a pre-quantized checkpoint, and model classes
   that load some layers around their weight loaders (gpt-oss, OpenAI Privacy
   Filter, Step3, K2 Horizon, Nemotron-Parse, Muse Spark, Inkling and MiMo-V2
