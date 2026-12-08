@@ -18,6 +18,7 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
 )
 from vllm.model_executor.utils import (
     move_parameter,
+    refill_derived,
     replace_parameter,
     set_kernel_parameter,
 )
@@ -96,11 +97,9 @@ class HummingNvFp4LinearKernel(NvFp4LinearKernel):
             allow_input_schema_fallback=self.allow_input_schema_fallback,
         )
         self.compute_config = get_humming_linear_compute_config()
-        if getattr(self, "locks", None) is None:
-            # kept when a direct reload reruns this: CUDA graphs read it
-            self.locks = create_humming_locks(layer.weight.device)
-        else:
-            self.locks.zero_()  # level-2 sleep does not keep its contents
+        self.locks = refill_derived(
+            self, "locks", create_humming_locks(layer.weight.device)
+        )
 
     def apply_weights(
         self,

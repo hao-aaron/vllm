@@ -15,6 +15,7 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
     QuantKey,
     kMxfp8Dynamic,
 )
+from vllm.model_executor.utils import refill_derived
 from vllm.platforms import current_platform
 from vllm.utils.humming import create_humming_locks
 from vllm.utils.import_utils import has_humming
@@ -73,11 +74,9 @@ class HummingMxfp8LinearKernel(Mxfp8LinearKernel):
             layer, self.weight_quant_config, input_schema=input_schema
         )
         self.compute_config = get_humming_linear_compute_config()
-        if getattr(self, "locks", None) is None:
-            # kept when a direct reload reruns this: CUDA graphs read it
-            self.locks = create_humming_locks(layer.weight.device)
-        else:
-            self.locks.zero_()  # level-2 sleep does not keep its contents
+        self.locks = refill_derived(
+            self, "locks", create_humming_locks(layer.weight.device)
+        )
 
     def apply_weights(
         self,
