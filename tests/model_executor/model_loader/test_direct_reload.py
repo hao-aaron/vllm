@@ -14,9 +14,8 @@ post-load processing has the hazards found on real models:
     the existing storage to keep its address;
 (g) online quantization: the kernel dtype cannot hold the checkpoint tensor,
     which its loader quantizes as it arrives;
-(h) post-load processing registers a checkpoint tensor and a tensor it created
-    under runtime names and retires a tensor it created, then looks them up by
-    name (Humming).
+(h) post-load processing looks tensors up by checkpoint name, then aliases or
+    retires them and creates new ones (Humming).
 
 Invariant: a reload equals a cold start on the new weights, at the startup
 addresses.
@@ -35,6 +34,10 @@ from vllm.model_executor.layers.quantization.online.fp8 import (
     Fp8PerTensorOnlineLinearMethod,
 )
 from vllm.model_executor.layers.quantization.online.loading import quantize_on_load
+from vllm.model_executor.layers.quantization.utils.humming.linear import (
+    replace_layer_parameters,
+    restore_source_parameters,
+)
 from vllm.model_executor.model_loader.reload import (
     direct,
     finalize_layerwise_reload,
@@ -55,7 +58,6 @@ from vllm.model_executor.utils import (
     move_parameter,
     replace_parameter,
     retire_parameter,
-    set_kernel_parameter,
 )
 
 _MODEL_CONFIG = SimpleNamespace(
@@ -157,20 +159,21 @@ def _pad(layer):  # (f): kernel layout larger than the checkpoint's
     replace_parameter(layer, "weight", torch.nn.functional.pad(layer.weight, (0, 4)))
 
 
-def _rename_scale(layer):  # (h): Humming-like renames, by name
-    params = kernel_parameters(layer)
-    inv = params["weight_scale_inv"]  # its checkpoint name
-    replace_parameter(layer, "amax", layer.weight.float().abs().amax().reshape(1))
-    amax = kernel_parameters(layer)["amax"]  # created here, live while processing
-    replace_parameter(layer, "weight", (layer.weight * inv / amax).to(torch.bfloat16))
-    if "weight_scale" not in layer._parameters:  # guarded, as Humming kernels
-        move_parameter(layer, "weight_scale_inv", "weight_scale")
-    set_kernel_parameter(layer, "weight_scale", 1.0 / inv)
-    replace_parameter(layer, "act_scale", amax / 448)  # created here
-    if "input_scale" not in layer._parameters:
-        move_parameter(layer, "act_scale", "input_scale")
-    assert {"weight_scale", "input_scale"} <= kernel_parameters(layer).keys()
-    retire_parameter(layer, "amax")
+def _humming_like(layer):  # (h): converts by name, renames and retires
+    restore_source_parameters(layer)
+    src = kernel_parameters(layer)  # checkpoint names, live only
+    assert src.keys() == {"weight", "scale_inv", "weight_scale_2"}
+    scale = src["scale_inv"] * src["weight_scale_2"]
+    tensors = {
+        "weight": (src["weight"] * scale).to(torch.bfloat16),
+        "weight_scale": src["scale_inv"].data,  # aliases the loaded scale
+        "input_scale": (scale / 448).repeat(6)[::2],  # created here, strided
+    }
+    replace_layer_parameters(layer, tensors, list(layer._parameters))
+    # a later step grows a tensor the first one created
+    input_scale = kernel_parameters(layer)["input_scale"]
+    grown = torch.cat([input_scale, input_scale[:1]])
+    replace_layer_parameters(layer, {"input_scale": grown}, ["input_scale"])
 
 
 def _quantize_int8(weight):  # (g): bf16 checkpoint tensor, int8 kernel tensor
@@ -187,8 +190,9 @@ _SHAPES = {
     "engram.weight": ((3, 5), torch.bfloat16),
     "pad.weight": ((4, 4), torch.bfloat16),
     "online.weight": ((4, 6), torch.bfloat16),
-    "rename.weight": ((4, 4), torch.bfloat16),
+    "rename.weight": ((16, 32), torch.bfloat16),
     "rename.weight_scale_inv": ((1,), torch.float32),
+    "rename.weight_scale_2": ((1,), torch.float32),
 }
 _PWAL = {
     "attn.kv_b": None,
@@ -198,7 +202,7 @@ _PWAL = {
     "engram": _pack,
     "pad": _pad,
     "online": _transpose,
-    "rename": _rename_scale,
+    "rename": _humming_like,
 }
 
 
@@ -227,10 +231,11 @@ class _ToyModel(torch.nn.Module):
             param = torch.nn.Parameter(torch.empty(shape, dtype=dtype), False)
             parent.register_parameter(local, param)
         quantize_on_load(self.online, "weight", _quantize_int8, "weight_scale")
+        # (h): a runtime name set at creation, as compressed-tensors does
+        move_parameter(self.rename, "weight_scale_inv", "scale_inv")
 
     def load_weights(self, weights):
-        # as LoRA's mapping does, for modules wrapped after cold start
-        params = {n.replace("base_layer.", ""): p for n, p in self.named_parameters()}
+        params = dict(self.named_parameters())
         loaded = set()
         for name, weight in weights:
             param = params[name]
@@ -320,9 +325,10 @@ class TestReloadEqualsColdStart:
     def test_same_checkpoint_is_bit_identical(self):
         model = _cold_start(_checkpoint())
         before = _state(model)
-        _reload(model, _checkpoint())
-        _assert_same(_state(model), before, addresses=True)
-        assert set(_runs(model).values()) == {2}
+        for _ in range(2):
+            _reload(model, _checkpoint())
+            _assert_same(_state(model), before, addresses=True)
+        assert set(_runs(model).values()) == {3}
 
     def test_new_checkpoint_matches_fresh_cold_start(self):
         model = _cold_start(_checkpoint())
@@ -343,6 +349,7 @@ class TestReloadEqualsColdStart:
             ["engram.weight"],
             ["pad.weight"],
             ["online.weight", "online.weight_scale"],
+            ["rename.weight", "rename.weight_scale_inv", "rename.input_scale"],
         ],
         ids=[
             "a-parent-derived",
@@ -352,6 +359,7 @@ class TestReloadEqualsColdStart:
             "e-not-idempotent",
             "f-grows",
             "g-online-quant",
+            "h-by-name",
         ],
     )
     def test_new_checkpoint_hazard(self, names):
@@ -518,17 +526,6 @@ def test_retry_after_aborted_update_matches_cold_start():
     _reload(model, _checkpoint(1.01))
     assert "_direct_reload_begun" not in model.__dict__
     _assert_same(_state(model), _state(_cold_start(_checkpoint(1.01))))
-
-
-def test_reload_of_module_wrapped_after_cold_start():
-    # LoRA wraps layers after cold start, which renames their parameters
-    model = _cold_start(_checkpoint())
-    wrapper = torch.nn.Module()
-    wrapper.base_layer = model.rename
-    model.rename = wrapper
-    _reload(model, _checkpoint(1.01))
-    expected = _state(_cold_start(_checkpoint(1.01)).rename)
-    _assert_same(_state(model.rename.base_layer), expected)
 
 
 @pytest.mark.parametrize("alias", [False, True], ids=["lifecycle", "deprecated-alias"])

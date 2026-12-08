@@ -15,8 +15,9 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
     QuantKey,
     kMxfp8Dynamic,
 )
+from vllm.model_executor.utils import refill_derived
 from vllm.platforms import current_platform
-from vllm.utils.humming import keep_humming_locks
+from vllm.utils.humming import create_humming_locks
 from vllm.utils.import_utils import has_humming
 
 from .Mxfp8LinearKernel import Mxfp8LinearKernel, Mxfp8LinearLayerConfig
@@ -73,7 +74,9 @@ class HummingMxfp8LinearKernel(Mxfp8LinearKernel):
             layer, self.weight_quant_config, input_schema=input_schema
         )
         self.compute_config = get_humming_linear_compute_config()
-        keep_humming_locks(self, layer.weight.device)
+        self.locks = refill_derived(
+            self, "locks", create_humming_locks(layer.weight.device)
+        )
 
     def apply_weights(
         self,
