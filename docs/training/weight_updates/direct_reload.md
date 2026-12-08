@@ -2,8 +2,8 @@
 
 Direct reload updates a running model's weights in place, and is the default
 (`VLLM_RELOAD_MODE=auto`) with runtime weight updates (`--weight-transfer-config`):
-their weight-transfer updates and disk `reload_weights` calls reload directly,
-and each must load every weight. Anything listed under
+their weight-transfer updates and disk `reload_weights` calls reload directly.
+Each update must cover the model's own checkpoint weights. Anything listed under
 [Refused Configurations](#refused-configurations) reloads layerwise instead
 (see [Layerwise (Re)loading](layerwise.md)) with a log saying why.
 `VLLM_RELOAD_MODE=direct` enables direct reload also without
@@ -21,7 +21,9 @@ those refusals; `VLLM_RELOAD_MODE=layerwise` turns it off.
 - **Finish** reruns the cold-start post-load processing.
 
 No layer is buffered and no tensor changes address, so captured CUDA graphs
-stay valid. Each update must send every weight.
+stay valid. A draft-only update can omit embeddings and output weights shared
+from the target. It must still send every checkpoint weight the drafter owns,
+except weights explicitly preserved during sleep.
 
 The [sharded RDT](engines/sharded_rdt.md) backend requires direct
 reload: it writes each worker's slices straight into the tensors the load plan
@@ -69,9 +71,10 @@ arrives.
 - Weight offloading, `torchao` quantization, and `draft_lm_head_quantization`.
 - LoRA, in `auto` mode only.
 - Online quantization, unless the config lets every online layer quantize on
-  load: schemes from the table above for `--quantization` or the
-  `linear`/`moe` specs, no `targets`, activation override (except those
-  Quark OCP_MX supports on dense MXFP4) or other `hadamard_size`,
+  load: `--weight-transfer-config` set, schemes from the table above for
+  `--quantization` or the `linear`/`moe` specs, no `targets`, activation
+  override (except those Quark OCP_MX supports on dense MXFP4) or other
+  `hadamard_size`,
   a text-only model, and for `fp8_per_block` MLP and attention widths that
   split into whole 128 blocks per TP shard (a draft is checked against its
   target's widths). Also layerwise: EPLB, online

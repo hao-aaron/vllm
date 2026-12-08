@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import copy
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
@@ -214,7 +214,7 @@ _keep_online_methods: ContextVar[bool] = ContextVar(
 
 
 @contextmanager
-def keep_online_methods() -> Iterator[None]:
+def keep_online_methods() -> Generator[None]:
     """Build with the online methods (layerwise reload): for model classes
     that load around their weight loaders, and the weight cache's layout."""
     token = _keep_online_methods.set(True)
@@ -247,6 +247,8 @@ def auto_quantizes_on_load(config_cls: type) -> bool:
         # vision towers' widths are not checked
         or config.model_config.is_multimodal_model
         or config.parallel_config.enable_eplb  # its expert reload is layerwise
+        # engines without weight updates keep serving with the online methods
+        or config.weight_transfer_config is None
         or not direct_reload_enabled()
     )
 
