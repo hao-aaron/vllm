@@ -6,7 +6,6 @@ worker's startup on it."""
 
 import ctypes
 import dataclasses
-import gc
 import json
 import multiprocessing
 import queue
@@ -189,25 +188,6 @@ def test_messages_arrive_in_order_both_ways(standin):
     assert got == [("b", "ready", [i], bytes([i])) for i in range(50)]
 
 
-def test_a_read_moves_pinned_memory_and_releases_the_source(standin):
-    got_b: queue.SimpleQueue = queue.SimpleQueue()
-    a, b = standin("a"), standin("b", lambda *m: got_b.put(m))
-    source = torch.arange(256, dtype=torch.uint8).repeat(16)
-    target = torch.zeros_like(source)
-    pinned = [b.pin(source), a.pin(target)]
-    assert a.add_peer(b.blob) == "b" and b.add_peer(a.blob) == "a"
-    handle = a.read("b", target, source.data_ptr(), 0, encode("release", 4, 1))
-    deadline = time.monotonic() + WAIT_S
-    while not a.read_done(handle):
-        assert time.monotonic() < deadline
-    assert torch.equal(target, source)
-    b.set_in_sync(True)
-    assert got_b.get(timeout=WAIT_S) == ("a", "release", [4, 1], b"")
-    b.unpin(pinned[0])
-    a.unpin(pinned[1])
-    assert not _Wrapper.agents["a"].pinned and not _Wrapper.agents["b"].pinned
-
-
 def test_a_sync_wakes_the_reader_from_its_idle_sleep(standin, monkeypatch):
     monkeypatch.setattr(sharded_nixl_engine, "_POLL_IDLE_S", 3600.0)
     got_b: queue.SimpleQueue = queue.SimpleQueue()
@@ -223,21 +203,33 @@ def test_a_sync_wakes_the_reader_from_its_idle_sleep(standin, monkeypatch):
     assert got_b.get(timeout=WAIT_S) == ("a", "issue", [1], b"")
 
 
-def test_a_failed_reader_thread_fails_the_next_call(standin):
-    def refuse(*message):
-        raise ValueError("cannot take this")
+def test_a_bad_message_is_skipped_but_a_broken_agent_fails_its_check(
+    standin, monkeypatch
+):
+    got_b: queue.SimpleQueue = queue.SimpleQueue()
 
-    a, b = _pair(standin, on_b=refuse)
+    def take(sender, kind, fields, body):
+        if kind == "bad":
+            raise ValueError("cannot take this")
+        got_b.put(kind)
+
+    a, b = _pair(standin, on_b=take)
     b.set_in_sync(True)
+    a.send("b", "bad", 1)
     a.send("b", "issue", 1)
+    assert got_b.get(timeout=WAIT_S) == "issue" and b._reader.is_alive()
+
+    def broken(self):
+        raise RuntimeError("agent is gone")
+
+    monkeypatch.setattr(_Wrapper, "get_new_notifs", broken)
     deadline = time.monotonic() + WAIT_S
     while b._reader.is_alive():
         assert time.monotonic() < deadline
         time.sleep(0.001)
     with pytest.raises(RuntimeError, match="reader thread failed"):
         b.check()
-    with pytest.raises(RuntimeError, match="reader thread failed"):
-        b.send("a", "ready", 1)
+    b.send("a", "abort", 1)  # it can still tell the others
 
 
 def test_close_stops_the_reader_thread(standin):
@@ -251,12 +243,12 @@ def _trainer_server(name):
     """A trainer server with a CPU arena, and its blob."""
     server = _NIXLTrainerServer(
         name=name,
+        pull_threads=2,
         served={"w": ("float32", (8,))},
         units={"w": 0},
         arena_bytes=1 << 10,
         bucket_bytes=64,
         stall_timeout_s=WAIT_S,
-        pull_threads=2,
     )
     return server, server._serve(torch.zeros(1 << 10, dtype=torch.uint8))
 
@@ -268,7 +260,6 @@ def startup(standin, monkeypatch):
     monkeypatch.setattr(
         torch.accelerator, "current_device_index", lambda *a, **kw: 0, raising=False
     )
-    monkeypatch.setattr(gc, "freeze", lambda: None)
     server, blob = _trainer_server("trainer")
     api = NIXLConsumerAPI()
     yield (
@@ -282,7 +273,7 @@ def startup(standin, monkeypatch):
 
 def test_a_worker_registers_its_buckets_and_its_pinned_arena(startup):
     server, api, info = startup
-    assert api.connect(info, 3) == 1
+    api.connect(info, 3)
     arena = torch.zeros(64, dtype=torch.uint8)
     api.pin(arena)
     api.register([[[("w", ((0, 8),))]]])
@@ -317,7 +308,7 @@ def test_a_malformed_registration_is_refused(startup, standin):
     worker.send(trainer, "register", 5, body=body)
     sender, kind, fields, why = got.get(timeout=WAIT_S)
     assert (sender, kind, fields) == (trainer, "refused", [5])
-    assert b"not a bucket list" in why and 5 not in server._buckets
+    assert b"not iterable" in why and 5 not in server._buckets
 
 
 def test_a_read_that_never_ends_fails_after_the_stall_time(startup, monkeypatch):
@@ -353,6 +344,31 @@ def test_a_pull_lands_in_its_slot_and_its_read_frees_the_block(startup):
     # the sync ends only once the read's release freed the bucket's block
     assert server.end_sync() == [0]
     assert not server._holds
+
+
+def test_a_ready_never_read_does_not_stall_the_next_sync(startup):
+    """Sync 0 fails with a served block its worker never reads; sync 1
+    reuses that block's offset and must still finish with its own weights."""
+    server, api, info = startup
+    api.connect(info, 3)
+    arena = torch.zeros(64, dtype=torch.uint8)
+    api.pin(arena)
+    api.register([[[("w", ((0, 8),))]]])
+    target = arena[:32]
+    server.begin_sync([3], 0)
+    pull = api.issue(_bucket(), 0, target)
+    server._publish(0, {"w": torch.zeros(8)})
+    assert api.wait([pull]) == [pull]  # ready, never read
+    with pytest.raises(RuntimeError, match="never registered"):
+        api.wait([api.issue(_bucket(5), 0, arena[32:])])
+    weights = torch.arange(8, dtype=torch.float32)
+    server.begin_sync([3], 1)
+    pull = api.issue(_bucket(), 1, target)
+    server._publish(0, {"w": weights})
+    assert api.wait([pull]) == [pull]
+    api.get([pull], [target])
+    assert torch.equal(target.view(torch.float32), weights)
+    assert server.end_sync() == [0] and not server._holds
 
 
 def test_a_pull_its_source_refuses_fails_on_the_worker(startup):
@@ -424,6 +440,13 @@ def test_a_failed_sync_stops_every_trainer_server_at_once(startup):
         api.pin(arena)
         api.register([[[("w", ((0, 8),))]]])
         pull = api.issue(_bucket(), 0, arena[:32])
+        # the waiting pull must not hold up the exit of a trainer that never
+        # calls shutdown()
+        deadline = time.monotonic() + WAIT_S
+        while not (pulls := [t for t in threading.enumerate() if t.name == "pull"]):
+            assert time.monotonic() < deadline
+            time.sleep(0.001)
+        assert all(t.daemon for t in pulls)
         first.fail_sync("update_weights failed: boom", 0)
         with pytest.raises(RuntimeError, match="boom"):
             second.wait_freed()
@@ -431,6 +454,8 @@ def test_a_failed_sync_stops_every_trainer_server_at_once(startup):
             api.wait([pull])
         with pytest.raises(RuntimeError, match="boom"):
             first.wait_freed()
+        # the failed sync gets no end_sync, yet both poll at the idle pace
+        assert not first._agent._in_sync and not second._agent._in_sync
     finally:
         second.shutdown()
 

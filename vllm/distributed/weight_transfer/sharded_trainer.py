@@ -11,8 +11,8 @@ the workers. The protocol is in `sharded_common`.
 """
 
 import contextlib
-import gc
 import itertools
+import os
 import threading
 import time
 from collections import Counter
@@ -42,7 +42,6 @@ from vllm.distributed.weight_transfer.sharded_common import (
     DEFAULT_STALL_TIMEOUT_S,
     PIECE_ALIGNMENT,
     FlatPiece,
-    ServerAPI,
     ShardedRouter,
     WireBucket,
     arena_bytes,
@@ -52,6 +51,9 @@ from vllm.distributed.weight_transfer.sharded_common import (
     meta_nbytes,
     piece_nbytes,
     validate_int,
+)
+from vllm.distributed.weight_transfer.sharded_engine import (
+    ShardedWeightTransferUpdateInfo,
 )
 from vllm.logger import init_logger
 from vllm.utils.math_utils import round_up
@@ -113,6 +115,7 @@ class _Block:
 
     key: tuple[int, int]  # (share key, seq)
     offset: int
+    nbytes: int
     sync_idx: int
     pending: int  # live sharers yet to pull it
     out: int = 0  # served copies their readers still hold
@@ -221,7 +224,7 @@ class _Published:
     exports: dict[Any, tuple]
 
 
-class _TrainerServer(ServerAPI):
+class _TrainerServer:
     """One trainer rank's serve surface, on the rank's GPU. The engine
     publishes gathered units into it; workers register their buckets and pull
     them.
@@ -279,8 +282,7 @@ class _TrainerServer(ServerAPI):
         self._freed_pending: list[int] = []  # released, not yet collected
         # the registered arena, and its served, unfreed blocks by offset
         self._arena: torch.Tensor | None = None
-        self._blocks: dict[int, int] = {}
-        self._holds: dict[int, _Block] = {}  # by offset
+        self._holds: dict[int, _Block] = {}
         self._shared: dict[tuple[int, int], _Block] = {}  # this sync's, by key
         self._serve_wait, self._served_count, self._packed_count = 0.0, 0, 0
         self._reused_count = 0  # publishes whose cached sources still fit
@@ -298,11 +300,8 @@ class _TrainerServer(ServerAPI):
         # concurrent packs only convoy on it, which multiplies the cost of
         # every tensor op. The device sync after a pack is outside it.
         self._pack_lock = threading.Lock()
-
-        # A frozen post-init object graph keeps gen-2 GC from stopping the
-        # world mid-serve.
-        gc.collect()
-        gc.freeze()
+        # packs run on a stream of their own, off the trainer's default stream
+        self._stream: torch.cuda.Stream | None = None
 
     # ---------------- liveness ----------------
 
@@ -367,6 +366,9 @@ class _TrainerServer(ServerAPI):
             self._reused_count = 0
             self._shared = {}
             for block in list(self._holds.values()):  # left by an earlier sync
+                # a copy never read keeps `out` up; free it unless still packing
+                if block.sync_idx < self._sync_idx and block.flat is not None:
+                    block.out = 0
                 self._maybe_free(block)
             for unit in self._resident:  # left by a failed sync
                 self._drop_import(unit)
@@ -472,7 +474,10 @@ class _TrainerServer(ServerAPI):
             )
             self._wait_for(
                 self._room,
-                lambda: any(b.out > 0 for b in self._holds.values()),
+                lambda: any(
+                    b.out > 0 and b.sync_idx == self._sync_idx
+                    for b in self._holds.values()
+                ),
                 "the readers' frees of the served buckets",
             )
             freed, self._freed_pending = self._freed_pending, []
@@ -564,7 +569,7 @@ class _TrainerServer(ServerAPI):
                 self._release_if_done(unit)
             self._last_progress = time.monotonic()
 
-    def bucket(self, consumer_id: int, seq: int, sync_idx: int) -> list[torch.Tensor]:
+    def bucket(self, consumer_id: int, seq: int, sync_idx: int) -> torch.Tensor:
         """Serve one registered bucket of sync `sync_idx` once its unit is
         gathered and the arena has room: its boxes packed, with one fused
         copy, into an arena block at `flat_layout`. The same worker of every
@@ -616,7 +621,7 @@ class _TrainerServer(ServerAPI):
                 block = self._shared.get(share)
                 if block is not None:
                     return block.flat is None  # another sharer is packing it
-                return self._carve(spec.nbytes, dry_run=True) < 0
+                return self._carve(spec.nbytes) < 0
 
             self._wait_for(
                 self._room,
@@ -633,7 +638,7 @@ class _TrainerServer(ServerAPI):
             if block is None:
                 offset = self._carve(spec.nbytes)
                 sharers = sum(self._share_key(c) == share[0] for c in self._live)
-                block = _Block(share, offset, sync_idx, pending=sharers)
+                block = _Block(share, offset, spec.nbytes, sync_idx, pending=sharers)
                 self._shared[share] = self._holds[offset] = block
                 self._packed_count += 1
             block.pending -= 1
@@ -667,10 +672,7 @@ class _TrainerServer(ServerAPI):
                 if sync_idx == self._sync_idx:
                     self._packed.setdefault(share[0], Counter())[spec.unit] += 1
                     self._release_if_done(spec.unit)
-        del published, tensors
-        served = flat.view(flat.shape)  # its own object, for its own free
-        self._track_free(served, block.offset)
-        return [served]
+        return flat
 
     def _share_key(self, consumer_id: int) -> int:
         """The worker index `consumer_id` has in its deployment."""
@@ -681,7 +683,6 @@ class _TrainerServer(ServerAPI):
         (or its sync is over). Caller holds `_lock`."""
         if block.out > 0 or (block.pending > 0 and block.sync_idx == self._sync_idx):
             return
-        self._blocks.pop(block.offset, None)
         if self._holds.get(block.offset) is block:
             del self._holds[block.offset]
         if self._shared.get(block.key) is block:
@@ -697,19 +698,15 @@ class _TrainerServer(ServerAPI):
                 f"{sync_idx}; is replica_rank unique per deployment?"
             )
 
-    def _carve(self, nbytes: int, *, dry_run: bool = False) -> int:
-        """First fit for `nbytes` in the arena: its offset, or -1 (no room).
-        Caller holds `_lock`."""
+    def _carve(self, nbytes: int) -> int:
+        """First fit for `nbytes` among the held blocks: its offset, or -1 (no
+        room). Caller holds `_lock`."""
         start = 0
-        for offset, size in sorted(self._blocks.items()):
+        for offset, block in sorted(self._holds.items()):
             if offset - start >= nbytes:
                 break
-            start = offset + size
-        if start + nbytes > self._arena_bytes:
-            return -1
-        if not dry_run:
-            self._blocks[start] = nbytes
-        return start
+            start = offset + block.nbytes
+        return start if start + nbytes <= self._arena_bytes else -1
 
     def _pack_bucket(
         self,
@@ -729,7 +726,8 @@ class _TrainerServer(ServerAPI):
             # on the host: a stream wait would make an import's free (which
             # syncs this stream) wait on the trainer's gather
             ready.synchronize()
-        with self._pack_lock:
+        stream = self._pack_stream(flat)
+        with self._pack_lock, torch.cuda.stream(stream):
             src = sources.get(seq)
             if src is None or src.gen != gen:
                 src = sources[seq] = _sources(
@@ -752,22 +750,23 @@ class _TrainerServer(ServerAPI):
                         run.view(shape) if count == 1 else run.view(count, *shape)
                     )
                 torch._foreach_copy_(dsts, src.typed_srcs)
-        if flat.is_cuda:
-            # A transport may synchronize the device before it sends; do it here so
-            # its wait is empty.
-            torch.cuda.current_stream(flat.device).synchronize()
+            done = stream.record_event() if stream is not None else None
+        if done is not None:
+            done.synchronize()  # the transport sends the bucket on return
         return flat
 
-    def _track_free(self, flat: torch.Tensor, offset: int) -> None:
-        """Arrange for `release(offset)` to run once the consumer's read
-        of `flat` is done. The transport's."""
-        raise NotImplementedError
+    def _pack_stream(self, flat: torch.Tensor) -> torch.cuda.Stream | None:
+        """The server's own stream on `flat`'s device; None for a CPU arena."""
+        if flat.is_cuda and self._stream is None:
+            self._stream = torch.cuda.Stream(flat.device)
+        return self._stream if flat.is_cuda else None
 
-    def release(self, offset: int) -> None:
-        """A reader is done with a served copy of the block at `offset`."""
+    def release(self, offset: int, sync_idx: int) -> None:
+        """A reader is done with a served copy of sync `sync_idx`'s block at
+        `offset`; a no-op if that block was freed (its offset may be reused)."""
         with self._lock:
             block = self._holds.get(offset)
-            if block is not None:
+            if block is not None and block.sync_idx == sync_idx:
                 block.out -= 1
                 self._maybe_free(block)
                 self._room.notify_all()  # end_sync waits for every free
@@ -796,7 +795,7 @@ class _TrainerServer(ServerAPI):
         if published is not None and not published.keep.issuperset(published.bases):
             published.tensors = None
             for sid in published.bases.keys() - published.keep:
-                self._base_cache.pop(published.exports[sid], None)
+                self._base_cache.pop(published.exports.get(sid), None)
             published.bases = {
                 k: b for k, b in published.bases.items() if k in published.keep
             }
@@ -819,9 +818,8 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
     # How a backend names itself in messages and in log tags; each sets them.
     backend_label: str
     backend_tag: str
-    # The init and update info of its workers; each backend sets them.
+    # The init info of its workers; each backend sets it.
     worker_init_info_cls: type[Any]
-    worker_update_info_cls: type[Any]
 
     def __init__(
         self,
@@ -866,16 +864,17 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
     # ---------------- the transport, supplied by a subclass ----------------
 
     def _remote(self, method: str, *args: Any) -> Any:
-        """Call a server method; return a handle `_wait` takes."""
-        raise NotImplementedError
+        """Call a server method; return a handle `_wait` takes. By default the
+        server shares this process and the handle is the result."""
+        return getattr(self._server, method)(*args)
 
     def _rpc(self, method: str, *args: Any) -> Any:
         """Call a server method and return its result."""
-        raise NotImplementedError
+        return self._wait(self._remote(method, *args))
 
     def _wait(self, handle: Any) -> Any:
         """Block until the call behind `handle` is done; return its result."""
-        raise NotImplementedError
+        return handle
 
     def _spawn_server(self) -> None:
         """Start this rank's server and set `_server_name`."""
@@ -888,33 +887,6 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
     def _fail_producers(self, message: str) -> None:
         """Fail this sync on every producer."""
         raise NotImplementedError
-
-    # ---------------- the hand-over to the server, over CUDA IPC ----------------
-    # A transport whose server shares the rank's process replaces these.
-
-    def _begin_gather(self, nslots: int) -> None:
-        """Prepare to hand over at most `nslots` unreleased units."""
-        if len(self._export_ring) != nslots:
-            self._export_ring = [None] * nslots
-            self._export_ring_args = [None] * nslots
-        self._slot_of_unit = {}
-        self._exported = {}
-
-    def _publish_unit(
-        self, unit: int, names: list[str], tensors: list[torch.Tensor]
-    ) -> Any:
-        """Hand one gathered unit to the server without waiting; record it in
-        `_inflight`, empty `tensors`, and return a handle `_wait` takes."""
-        entries, refs, ready = self._export(unit, names, tensors)
-        tensors.clear()
-        self._inflight[unit] = (refs, ready)
-        return self._remote("publish_unit", unit, entries)
-
-    def _end_gather(self) -> None:
-        """The gather loop of this sync is over, whether it failed or not."""
-        # the server's IPC base cache is per sync, so the handles are too
-        self._export_ring_args = [None] * len(self._export_ring)
-        self._last_exported = self._exported
 
     # ---------------- construction ----------------
 
@@ -941,6 +913,13 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
             is_sender=init_info.is_sender,
             init_info=init_info,
         )
+        if "expandable_segments:True" in os.environ.get("PYTORCH_CUDA_ALLOC_CONF", ""):
+            logger.warning(
+                "%s trainer: PYTORCH_CUDA_ALLOC_CONF enables expandable_segments, "
+                "which makes CUDA-IPC publishing several times slower; disable "
+                "it around weight sync.",
+                cls.backend_label,
+            )
         world = engine._world_size()
         engine._plan(world, engine.rank)
         engine._spawn_server()
@@ -1037,16 +1016,14 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
     def _pullers(self) -> list[int]:
         """Consumers that may pull from this rank."""
         ii = self._init_info
-        router = ShardedRouter(
+        return ShardedRouter(
             self._world,
             ii.num_consumers,
             self._owner_sets,
             self._name_owner_class,
             [m.name for m in self._meta],
             workers_per_replica=ii.workers_per_replica,
-        )
-        router.validate()
-        return router.consumers_of(self.rank)
+        ).consumers_of(self.rank)
 
     def _server_settings(self) -> dict:
         """What this rank's server is made with, whatever the transport."""
@@ -1092,10 +1069,6 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
             )
         )
 
-    def _update_payload(self) -> dict:
-        """The update info of this sync, for the workers."""
-        return asdict(self.worker_update_info_cls(sync_idx=self._sync_idx))
-
     # ---------------- per sync ----------------
 
     def send_weights(self, live_consumer_ids: Collection[int] | None = None) -> None:
@@ -1125,7 +1098,7 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
             # the other ranks are gathering this sync: fail it on their producers
             self._fail_producers(f"start_weight_update failed: {e!r}")
             raise
-        update = self._update_payload()
+        update = asdict(ShardedWeightTransferUpdateInfo(sync_idx=self._sync_idx))
         executor = ThreadPoolExecutor(max_workers=1)
         try:
             # the workers pull inside update_weights, alongside the gathers
@@ -1150,15 +1123,18 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
         """Gather and publish this rank's units in order, holding at most
         `gather_lookahead + 1` unreleased ones. Runs on every rank."""
         assert self.source is not None
-        self._rpc("begin_sync", live, self._sync_idx)
         bound = max(0, self._init_info.gather_lookahead)
-        self._begin_gather(bound + 1)
+        if len(self._export_ring) != bound + 1:
+            self._export_ring = [None] * (bound + 1)
+            self._export_ring_args = [None] * (bound + 1)
+        self._slot_of_unit, self._exported = {}, {}
         pending: list = []  # publishes not yet confirmed, at most 2 deep
         units = self._iter_owned_units()
         # seconds waiting for released units, gathering, exporting
         spent = [0.0, 0.0, 0.0]
         t_start = time.perf_counter()
         try:
+            self._rpc("begin_sync", live, self._sync_idx)
             for unit in self._owned_units:
                 t0 = time.perf_counter()
                 while len(self._inflight) > bound:
@@ -1168,8 +1144,10 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
                 t1 = time.perf_counter()
                 names, tensors = next(units)
                 t2 = time.perf_counter()
-                pending.append(self._publish_unit(unit, names, tensors))
+                entries, refs, ready = self._export(unit, names, tensors)
                 del tensors
+                self._inflight[unit] = (refs, ready)
+                pending.append(self._remote("publish_unit", unit, entries))
                 while len(pending) >= 2:
                     self._wait(pending.pop(0))
                 spent[0] += t1 - t0
@@ -1200,7 +1178,9 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
             self._inflight.clear()
             raise
         finally:
-            self._end_gather()
+            # the server's IPC base cache is per sync, so the handles are too
+            self._export_ring_args = [None] * len(self._export_ring)
+            self._last_exported = self._exported
 
     def _iter_owned_units(self) -> Iterator[tuple[list[str], list[torch.Tensor]]]:
         """This rank's units in order, as `(names, tensors)`."""
@@ -1287,16 +1267,14 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
         # imported; only temporaries are dropped, so the trainer can reuse them.
         # Export slots are reused within a sync, so they are always kept.
         keep = tuple(
-            sid
-            for sid in storages
-            if sid == slot_sid
-            or (
-                (last := self._last_exported.get(sid)) is not None
-                and not last.expired()
-                and last == self._exported[sid]
-            )
+            sid for sid in storages if sid == slot_sid or self._exported_before(sid)
         )
         return (storages, views, handle, keep), refs, ready
+
+    def _exported_before(self, sid: int) -> bool:
+        """Whether storage `sid` of this sync was handed over last sync too."""
+        last = self._last_exported.get(sid)
+        return last is not None and not last.expired() and last == self._exported[sid]
 
     def _pack_for_export(self, held: list, slot_idx: int) -> tuple:
         """Copy `held` into export slot `slot_idx` and describe them as views

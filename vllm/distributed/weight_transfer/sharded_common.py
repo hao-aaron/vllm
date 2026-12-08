@@ -13,7 +13,6 @@ docs/training/weight_updates/engines/.
 
 import itertools
 import math
-from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -124,7 +123,9 @@ class ShardedRouter:
                 deployment reuses it; 0 means one deployment.
 
         Raises:
-            ValueError: `workers_per_replica` does not divide `num_consumers`.
+            ValueError: `workers_per_replica` does not divide `num_consumers`,
+                an owner set is empty or out of range, or a class index does
+                not resolve.
 
         """
         self.num_producers = max(1, num_producers)
@@ -148,6 +149,18 @@ class ShardedRouter:
             n: (classes[i] if i < len(classes) else 0)
             for i, n in enumerate(names or [])
         }
+        for c, row in enumerate(self._owner_sets):
+            if not row:
+                raise ValueError(f"owner set {c} is empty: no producer holds it")
+            bad = [p for p in row if not 0 <= p < self.num_producers]
+            if bad:
+                raise ValueError(f"owner set {c} out of range: {bad}")
+        for name, c in self._class_of.items():
+            if not 0 <= c < len(self._owner_sets):
+                raise ValueError(
+                    f"{name!r} has owner class {c}, but only "
+                    f"{len(self._owner_sets)} owner set(s) were shipped"
+                )
 
     def owners(self, name: str) -> list[int]:
         """Every producer holding `name`."""
@@ -202,25 +215,6 @@ class ShardedRouter:
                 parent[root(b)] = root(a)
         return [root(p) for p in range(self.num_producers)]
 
-    def validate(self) -> None:
-        """Raises:
-        ValueError: an owner set is empty or out of range, or a class index
-            does not resolve.
-
-        """
-        for c, row in enumerate(self._owner_sets):
-            if not row:
-                raise ValueError(f"owner set {c} is empty: no producer holds it")
-            bad = [p for p in row if not 0 <= p < self.num_producers]
-            if bad:
-                raise ValueError(f"owner set {c} out of range: {bad}")
-        for name, c in self._class_of.items():
-            if not 0 <= c < len(self._owner_sets):
-                raise ValueError(
-                    f"{name!r} has owner class {c}, but only "
-                    f"{len(self._owner_sets)} owner set(s) were shipped"
-                )
-
 
 def arena_bytes(*, buffer_bytes: int, num_buffers: int, num_consumers: int) -> int:
     """The NIXL arena one producer registers: `num_buffers` buckets of at most
@@ -228,22 +222,3 @@ def arena_bytes(*, buffer_bytes: int, num_buffers: int, num_consumers: int) -> i
     for a free still on its way and for fragmentation."""
     bucket = buffer_bytes + PIECE_ALIGNMENT
     return (num_buffers * max(1, num_consumers) + 1) * bucket
-
-
-class ServerAPI(ABC):
-    """What a server of buckets offers the workers that pull from it. The
-    server implements it once; a transport only carries the three calls."""
-
-    @abstractmethod
-    def register_consumer(self, consumer_id: int, buckets: list[WireBucket]) -> None:
-        """Record the buckets `consumer_id` pulls from here, in pull order."""
-
-    @abstractmethod
-    def bucket(self, consumer_id: int, seq: int, sync_idx: int) -> list[torch.Tensor]:
-        """Serve bucket `seq` of `consumer_id` in sync `sync_idx`, once it is
-        there to serve."""
-
-    @abstractmethod
-    def release(self, offset: int) -> None:
-        """A reader is done with the served copy at `offset`; called once per
-        reader."""

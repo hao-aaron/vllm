@@ -8,6 +8,7 @@ workers pull from it through Ray Direct Transport.
 """
 
 import contextlib
+import gc
 import os
 import uuid
 import warnings
@@ -23,7 +24,6 @@ from vllm.distributed.weight_transfer.base import (
 )
 from vllm.distributed.weight_transfer.sharded_rdt_engine import (
     ShardedRDTWeightTransferInitInfo,
-    ShardedRDTWeightTransferUpdateInfo,
     check_ray_rdt_version,
     deregister_nixl_memory,
     register_nixl_memory,
@@ -33,9 +33,6 @@ from vllm.distributed.weight_transfer.sharded_trainer import (
     ShardedTrainerWeightTransferEngine,
     _TrainerServer,
 )
-from vllm.logger import init_logger
-
-logger = init_logger(__name__)
 
 
 @dataclass
@@ -79,7 +76,7 @@ class _RDTProducerServer(_TrainerServer):
     backend_label = "Sharded RDT"
     backend_tag = "rdt"
 
-    def warmup_nixl(self) -> None:  # unref: ignore[unused-method]
+    def warmup_nixl(self) -> None:
         """Create the NIXL agent and register the arena now, while the rank's
         GPU is idle and before any rank enters a collective: creating the
         agent lazily deadlocks on EFA-class fabrics."""
@@ -87,15 +84,20 @@ class _RDTProducerServer(_TrainerServer):
         arena = torch.empty(self._arena_bytes, dtype=torch.uint8, device=device)
         register_nixl_memory(arena)
         self._arena = arena
+        # A frozen post-init object graph keeps gen-2 GC from stopping the
+        # world mid-serve.
+        gc.collect()
+        gc.freeze()
 
     @ray.method(tensor_transport="nixl")
     def bucket(self, consumer_id: int, seq: int, sync_idx: int) -> list[torch.Tensor]:
-        return super().bucket(consumer_id, seq, sync_idx)
-
-    def _track_free(self, flat: torch.Tensor, offset: int) -> None:
-        """Release this copy of the block at `offset` once Ray drops its last
-        reference to `flat` (the consumer's read is done)."""
-        weakref.finalize(flat, self.release, offset)
+        """Serve a bucket; Ray dropping its last reference to it (the
+        consumer's read is done) releases this copy of its block."""
+        flat = super().bucket(consumer_id, seq, sync_idx)
+        served = flat.view(flat.shape)  # its own object, for its own free
+        # the arena is a whole storage, so a block's offset is its own
+        weakref.finalize(served, self.release, flat.storage_offset(), sync_idx)
+        return [served]
 
     def shutdown(self) -> None:
         if self._arena is not None and self._arena.is_cuda:
@@ -113,14 +115,10 @@ class ShardedRDTTrainerWeightTransferEngine(
     backend_label = "Sharded RDT"
     backend_tag = "rdt"
     worker_init_info_cls = ShardedRDTWeightTransferInitInfo
-    worker_update_info_cls = ShardedRDTWeightTransferUpdateInfo
 
     def _remote(self, method: str, *args: Any) -> Any:
         """Call a server method; return its ref. The seam tests replace."""
         return getattr(self._server, method).remote(*args)
-
-    def _rpc(self, method: str, *args: Any) -> Any:
-        return ray.get(self._remote(method, *args))
 
     def _wait(self, handle: Any) -> Any:
         return ray.get(handle)
@@ -135,12 +133,6 @@ class ShardedRDTTrainerWeightTransferEngine(
         from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 
         ii = self._init_info
-        if "expandable_segments:True" in os.environ.get("PYTORCH_CUDA_ALLOC_CONF", ""):
-            logger.warning(
-                "Sharded-RDT trainer: PYTORCH_CUDA_ALLOC_CONF enables "
-                "expandable_segments, which makes CUDA-IPC publishing several "
-                "times slower; disable it around weight sync."
-            )
         # The trainer is often a separate install from the workers.
         check_ray_rdt_version()
         self._server_name = f"vllm_rdt_producer_{uuid.uuid4().hex[:12]}_rk{ii.rank}"

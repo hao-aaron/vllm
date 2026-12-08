@@ -204,7 +204,7 @@ class _Fleet:
         for server in self.servers:
             server.end_sync()
             assert not server._resident, "a unit outlived the sync"
-            assert not server._blocks
+            assert not server._holds
         self.engine.finish_weight_update()
 
 
@@ -462,6 +462,16 @@ def test_init_and_receive_refusals(monkeypatch):
     )
     with pytest.raises(ValueError, match="2 names, 1 dtypes"):
         fleet.engine.init_transfer_engine(bad)
+    # a bad routing is refused before the transport switches producers
+    monkeypatch.setattr(fleet.loopback, "connect", None)
+    bad = ShardedRDTWeightTransferInitInfo(
+        trainer_actor_names=["p0"],
+        owner_sets=[[1]],
+        name_owner_class=[0] * len(_TOY_SHAPES),
+        **_metas_info(_TOY_SHAPES),
+    )
+    with pytest.raises(ValueError, match="owner set 0 out of range"):
+        fleet.engine.init_transfer_engine(bad)
     monkeypatch.setenv("VLLM_RELOAD_MODE", "layerwise")
     with pytest.raises(RuntimeError, match="sharded_rdt.*requires direct reload"):
         _toy_fleet(monkeypatch)
@@ -592,6 +602,6 @@ def test_router_owner_sets_fan_in_and_components():
 )
 def test_router_validate(owner_sets, classes, match):
     with pytest.raises(ValueError, match=match):
-        ShardedRouter(2, 1, owner_sets, classes, ["w"]).validate()
+        ShardedRouter(2, 1, owner_sets, classes, ["w"])
     with pytest.raises(ValueError, match="uniform"):
         ShardedRouter(2, 3, workers_per_replica=2)
