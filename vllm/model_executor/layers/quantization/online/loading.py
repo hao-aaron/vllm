@@ -6,7 +6,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 import torch
 
@@ -422,7 +422,7 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
     elif weight == qu.kFp8StaticChannelSym and spec.activation is None:
         channel = QuantizationArgs(type="float", strategy="channel")
         scheme = CompressedTensorsW8A16Fp8(channel, is_static_input_scheme=False)
-        method = CompressedTensorsLinearMethod(None)  # type: ignore[arg-type]
+        method = CompressedTensorsLinearMethod(cast(Any, None))
         quantize = _quantize_fp8_per_channel
     elif weight == qu.kFp8StaticChannelSym:
         method = modelopt.ModelOptLinearMethod(spec, ckpt)
@@ -443,7 +443,7 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
         quantize = mxfp4_utils.mxfp4_quantize
     elif weight == qu.kMxfp4Static:
         scheme = QuarkOCP_MX(weight, spec.activation)
-        method = QuarkLinearMethod(None)  # type: ignore[arg-type]
+        method = QuarkLinearMethod(cast(Any, None))
         quantize = _quantize_mxfp4(spec.hadamard_size)
     elif weight == qu.kInt8StaticChannelSym:  # MoE
         channel = QuantizationArgs(type="int", num_bits=8, strategy="channel")
@@ -490,6 +490,9 @@ def checkpoint_method(layer: torch.nn.Module, spec: Any, default: Any) -> Any:
     if spec.hadamard_size is not None:
         # the loader rotates the weight; no rotation is stored to check
         return InputHadamardLinearMethod(
-            method, spec.hadamard_size, rotate_weight=False, stored_rotation=False
+            cast(Any, method),
+            spec.hadamard_size,
+            rotate_weight=False,
+            stored_rotation=False,
         )
     return method
