@@ -251,7 +251,9 @@ def test_weight_and_scale_may_arrive_in_separate_calls(any_device_mega_moe):
     _assert_same_experts(experts, _expected("fp8_block", MEGA_MOE_MXFP8, ckpt, 2, 0, 2))
 
 
-def test_direct_reload_replaces_routed_experts(any_device_mega_moe, weight_updates):
+def test_direct_reload_replaces_routed_experts(
+    any_device_mega_moe, default_vllm_config
+):
     """A weight update writes the new experts into the original kernel tensors."""
     checkpoint_format, fmt = "fp8_block", MEGA_MOE_MXFP4
     generator = torch.Generator().manual_seed(5)

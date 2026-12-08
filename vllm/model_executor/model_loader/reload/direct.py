@@ -348,7 +348,7 @@ def _reload_refusal(model: torch.nn.Module) -> str | None:
         and config is not None
         and config.weight_transfer_config is None
     ):
-        reason += "; start with weight_transfer_config to quantize on load"
+        reason += "; online layers quantize on load only with weight_transfer_config"
     return reason
 
 

@@ -1594,7 +1594,7 @@ class _SparseDiskServer:
 
 
 @pytest.fixture
-def _sparse_disk(tmp_path, monkeypatch, weight_updates):
+def _sparse_disk(tmp_path, monkeypatch, default_vllm_config):
     """A checkpoint, a patch directory and one server whose trainer published
     and sent both versions."""
     from vllm.model_executor.model_loader.reload import lifecycle

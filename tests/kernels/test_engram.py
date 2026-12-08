@@ -775,7 +775,7 @@ def test_engram_meta_initialization_does_not_allocate_host_tables(
 @pytest.mark.parametrize("cpu_offload", [False, True])
 @pytest.mark.skip_global_cleanup
 @override_parallel_groups(SingleRankGroup())
-def test_engram_direct_reload_preserves_storage(weight_updates, cpu_offload):
+def test_engram_direct_reload_preserves_storage(default_vllm_config, cpu_offload):
     """Reload FP8 values and E8M0 scale bytes without replacing host/UVA storage."""
     from vllm.model_executor.model_loader.utils import process_weights_after_loading
 

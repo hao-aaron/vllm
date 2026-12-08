@@ -52,7 +52,7 @@ U8, E8M0, E4M3 = torch.uint8, torch.float8_e8m0fnu, torch.float8_e4m3fn
 
 
 @pytest.fixture(autouse=True)
-def _updates(monkeypatch, weight_updates):
+def _updates(monkeypatch, default_vllm_config):
     # several tests start a reload they never finish; restore the flag after each
     monkeypatch.setattr(lifecycle, "_weight_update_active", False)
 
@@ -897,8 +897,8 @@ def test_load_planned_retries_a_failed_batch_pair_by_pair(monkeypatch):
         load_planned(model, plan, new.items())
 
 
-def test_refused_weight_updates_are_refused(weight_updates):
-    weight_updates.offload_config.uva.cpu_offload_gb = 1  # a refused config
+def test_refused_weight_updates_are_refused(default_vllm_config):
+    default_vllm_config.offload_config.uva.cpu_offload_gb = 1  # a refused config
     make, shapes = _single(None)
     model = _cold_start(make, _checkpoint(shapes, 0))
     with pytest.raises(RuntimeError, match="weight update refused"):
