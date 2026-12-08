@@ -566,7 +566,7 @@ class _TrainerServer:
                 self._release_if_done(unit)
             self._last_progress = time.monotonic()
 
-    def bucket(self, consumer_id: int, seq: int, sync_idx: int) -> list[torch.Tensor]:
+    def bucket(self, consumer_id: int, seq: int, sync_idx: int) -> torch.Tensor:
         """Serve one registered bucket of sync `sync_idx` once its unit is
         gathered and the arena has room: its boxes packed, with one fused
         copy, into an arena block at `flat_layout`. The same worker of every
@@ -669,10 +669,7 @@ class _TrainerServer:
                 if sync_idx == self._sync_idx:
                     self._packed.setdefault(share[0], Counter())[spec.unit] += 1
                     self._release_if_done(spec.unit)
-        del published, tensors
-        served = flat.view(flat.shape)  # its own object, for its own free
-        self._track_free(served, block.offset, sync_idx)
-        return [served]
+        return flat
 
     def _share_key(self, consumer_id: int) -> int:
         """The worker index `consumer_id` has in its deployment."""
@@ -760,11 +757,6 @@ class _TrainerServer:
         if flat.is_cuda and self._stream is None:
             self._stream = torch.cuda.Stream(flat.device)
         return self._stream if flat.is_cuda else None
-
-    def _track_free(self, flat: torch.Tensor, offset: int, sync_idx: int) -> None:
-        """Arrange for `release(offset, sync_idx)` to run once the consumer's
-        read of `flat` is done. The transport's."""
-        raise NotImplementedError
 
     def release(self, offset: int, sync_idx: int) -> None:
         """A reader is done with a served copy of sync `sync_idx`'s block at
