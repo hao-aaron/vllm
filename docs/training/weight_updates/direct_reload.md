@@ -91,7 +91,7 @@ arrives.
   either with `VLLM_RELOAD_MODE=layerwise`. `VLLM_RELOAD_MODE=direct` decides
   per layer (the listed classes keep the online methods) and refuses online
   layers.
-- The `humming` quantization method (Humming as a kernel backend reloads).
+- Layers using Humming kernels.
 - Pre-processed weights (weight cache), with a log even under
   `VLLM_RELOAD_MODE=direct`.
 
