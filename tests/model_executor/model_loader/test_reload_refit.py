@@ -586,7 +586,8 @@ MUSE_FALLBACKS = {
 }
 FUSED_WK_BUG = (
     "load plan labels writes into a fused storage by its first target: indexer "
-    "weights_proj is marked as wk (bake.py Targets.by_storage)"
+    "weights_proj is marked as wk "
+    "(https://github.com/vllm-project/vllm/pull/69074)"
 )
 
 
@@ -638,7 +639,8 @@ REFIT_CASES = [
             DEEPSEEK_V3_FP8,
             parallel,
             planned_bug="DeepseekV2Model.load_weights reports other EP ranks' experts "
-            "as loaded; finish requires them",
+            "as loaded; finish requires them "
+            "(https://github.com/vllm-project/vllm/pull/72955)",
         )
         for parallel in (TP2_EP, DP2_EP)
     ),
