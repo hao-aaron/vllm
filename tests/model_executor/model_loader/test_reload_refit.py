@@ -756,7 +756,7 @@ REFIT_CASES = [
         engine=dict(kernel_config={**KERNEL_CONFIG, "moe_backend": "triton"}),
         marks=CUT_CKPT,
         bug="ErgoResidual rebinds its coefficient buffers on reload "
-        "(https://github.com/vllm-project/vllm/pull/72249)",
+        "(https://github.com/vllm-project/vllm/pull/73175)",
         fallbacks={
             r".*\.feed_forward\.expert_output_norm\.scale": (
                 "__getitem__ that copies or reinterprets elements"
