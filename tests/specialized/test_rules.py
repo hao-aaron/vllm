@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """CPU checks of the specialized-directory rules: nothing runs at import and no
-directory imports another (Rule 1); MODEL_INFO declarations are import-light and
+directory imports another (Rule 1); declarations are import-light and
 well-formed; tests mirror sources, are selected by imports and check the fast
 path end to end (Rule 4)."""
 
 import ast
-import dataclasses
 import importlib
 import subprocess
 import sys
@@ -95,16 +94,8 @@ def test_fast_track_scope():
     assert _lint.fast_track([*own, other])[0] == ""
 
 
-def _declares_model_info(init: Path) -> bool:
-    return any(
-        isinstance(n, ast.Assign)
-        and any(getattr(t, "id", None) == "MODEL_INFO" for t in n.targets)
-        for n in ast.parse(init.read_text()).body
-    )
-
-
-# Platform folders whose general model declares a MODEL_INFO.
-GENERAL = sorted(p.parent for p in _lint.platform_inits() if _declares_model_info(p))
+# Platform folders that list specialized directories.
+GENERAL = sorted(p.parent for p in _lint.platform_inits() if _lint.declared(p))
 
 
 def _class_exists(directory: Path, ref: str) -> bool:
@@ -154,28 +145,23 @@ def test_model_info(folder):
     heavy = _heavy_imports(folder / "__init__.py", module)
     assert not heavy, f"declarations import only vllm.models.model_info: {heavy}"
 
-    info = importlib.import_module(module).MODEL_INFO
-    assert isinstance(info, ModelInfo)
-    default = ModelInfo()
-    given = {f.name for f in dataclasses.fields(info)} - {
-        f.name
-        for f in dataclasses.fields(info)
-        if getattr(info, f.name) == getattr(default, f.name)
-    }
+    declared = importlib.import_module(module)
     if folder in DIRS:
+        info = declared.MODEL_INFO
+        assert isinstance(info, ModelInfo)
         # Empty replaces: a draft-only directory (the target stays general).
         assert callable(info.supports) and (info.replaces or info.speculators), (
             "supports and replaces or speculators are required"
         )
-        assert "specialized" not in given, "specialized is for a general model"
         for ref in [*info.replaces.values(), *info.speculators.values()]:
             assert _class_exists(folder, ref), ref
     else:
-        extra = given - {"specialized", "options"}
-        assert not extra, f"directory-only fields on a general model: {extra}"
-        listed = {folder / Path(*rel.split(".")) for rel in info.specialized}
+        assert not hasattr(declared, "MODEL_INFO"), (
+            "a platform folder lists SPECIALIZED"
+        )
+        listed = {folder / Path(*rel.split(".")) for rel in declared.SPECIALIZED}
         assert all((d / "__init__.py").exists() for d in listed), listed
-        # A directory on disk that no general model lists never runs.
+        # A directory on disk that no platform folder lists never runs.
         on_disk = {p.parent for p in folder.glob("specialized/*/__init__.py")}
         assert on_disk <= listed, on_disk - listed
 
@@ -212,6 +198,6 @@ def test_rule4_tests_mirror_source(directory):
     assert path is not None
     assert directory in _lint.affected([str(path.relative_to(REPO))])
     assert directory in _lint.affected(["vllm/models/model.py"])
-    listing = directory.parents[1] / "__init__.py"  # the general model's MODEL_INFO
+    listing = directory.parents[1] / "__init__.py"  # its SPECIALIZED list
     assert directory in _lint.affected([str(listing.relative_to(REPO))])
     assert directory not in _lint.affected(["vllm/entrypoints/cli/main.py"])

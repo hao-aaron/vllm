@@ -19,10 +19,13 @@ Examples: `glm5next/nvidia/specialized/low_latency` (`default_on=True`);
 | `model.py` | A subclass of the general model (which inherits `Model`); free-form otherwise |
 | `speculator.py` | Optional: a subclass of the speculator the method would build, naming `draft_model_class` (a subclass of the general draft model) |
 
-The general model declares `MODEL_INFO = ModelInfo(specialized=[...],
-options=...)` in its platform folder's `__init__.py` (`<family>/nvidia/`,
-`<family>/amd/`): its directories relative to that folder, first that accepts
-wins, and optionally its options class. Code reads options with
+A platform folder's `__init__.py` (`<family>/nvidia/`, `<family>/amd/`)
+declares plain constants: `SPECIALIZED = [...]`, its directories relative to that
+folder, most preferred first (the first that fits wins), and optionally
+`OPTIONS`, the general model's options class. `ModelInfo` declares one
+implementation: a general model's registry entry, or a directory's
+`__init__.py`, where core reads only the directory fields, `features` and
+`options`. Code reads options with
 `options(vllm_config, cls)` for the class it defines: general code passes the
 general model's, directory code its own. A `--model-options` key that no general
 model or directory of the family declares (on any platform) fails at startup; a

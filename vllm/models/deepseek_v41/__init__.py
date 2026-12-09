@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """DeepSeek V4.1 hardware-isolated model entry point. Import-light: classes load
-on first access, so routing can read the platform folders' `MODEL_INFO`."""
+on first access, so routing can read the platform folders' `SPECIALIZED` lists."""
 
 from typing import TYPE_CHECKING, Any
 

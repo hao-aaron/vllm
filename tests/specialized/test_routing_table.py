@@ -1010,11 +1010,7 @@ def test_model_options(monkeypatch):
     class Family:
         flag: bool = False
 
-    monkeypatch.setattr(
-        general,
-        "MODEL_INFO",
-        dataclasses.replace(general.MODEL_INFO, options=Family),
-    )
+    monkeypatch.setattr(general, "OPTIONS", Family, raising=False)
     given = {"flag": True, "policy": {"moe": "1-4:per_route"}}
     cfg = NS(model_config=NS(model_options=given))
     assert options(cfg, Family) == Family(flag=True)

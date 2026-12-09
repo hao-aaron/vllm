@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""The CUDA general model's declaration; import-light, read by routing."""
+"""The CUDA general model's specialized list; import-light, read by routing."""
 
 from dataclasses import dataclass
 from typing import Literal
-
-from vllm.models.model_info import ModelInfo
 
 MSADecodeBackend = Literal["triton", "cutlass"]
 
@@ -17,6 +15,6 @@ class MiniMaxM3Options:
     msa_decode_backend: MSADecodeBackend = "cutlass"
 
 
-MODEL_INFO = ModelInfo(
-    specialized=["specialized.low_latency"], options=MiniMaxM3Options
-)
+# Specialized directories, most preferred first; the first that fits wins.
+SPECIALIZED = ["specialized.low_latency"]
+OPTIONS = MiniMaxM3Options

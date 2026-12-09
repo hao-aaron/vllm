@@ -4,12 +4,12 @@
 
 The implementation lives under `nvidia/` and `amd/`; this module picks the
 right one for the current platform on first access, so routing can read the
-platform folders' `MODEL_INFO` declarations without importing model code.
+platform folders' `SPECIALIZED` lists without importing model code.
 (Mirrors `vllm.models.minimax_m3`.)
 
 On XPU, Kimi-Linear uses the reference KDA/MLA path in `amd/linear.py`
 instead of the NVIDIA-specific fused attention kernels. TPU plugins import the
-shared ``common`` modules through this package but register their own classes.
+shared `common` modules through this package but register their own classes.
 """
 
 from typing import TYPE_CHECKING, Any

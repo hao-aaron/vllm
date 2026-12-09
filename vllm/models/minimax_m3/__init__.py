@@ -4,7 +4,7 @@
 
 The implementation lives under `nvidia/` and `amd/`; classes load on first
 access from the current platform's folder, so routing can read the platform
-folders' `MODEL_INFO` declarations without them.
+folders' `SPECIALIZED` lists without them.
 """
 
 from typing import TYPE_CHECKING, Any

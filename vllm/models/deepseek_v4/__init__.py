@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """DeepSeek V4 hardware-isolated entry point. Import-light: classes load on first
 access from the current platform's folder, so routing can read the platform
-folders' `MODEL_INFO`."""
+folders' `SPECIALIZED` lists."""
 
 import importlib
 from typing import TYPE_CHECKING, Any

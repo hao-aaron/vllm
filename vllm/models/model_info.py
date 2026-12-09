@@ -86,9 +86,11 @@ INPUTS = ("raw_tokens", "mm_raw_only")
 
 @dataclass(frozen=True, kw_only=True)
 class ModelInfo:
-    """One implementation's declaration: a model's (in the registry table or
-    `register_model`), a general model's routing (its platform folder) or a
-    specialized directory's (its `__init__.py`)."""
+    """One implementation's declaration: a general model's (its registry entry or
+    `register_model`) or a specialized directory's (its `__init__.py`). Core
+    configures the engine from the general model's entry, so on a directory only
+    features, options, replaces, supports, default_on, speculators and preset
+    are read; model-only fields there are ignored."""
 
     # Every model: capabilities; directories also the engine features they handle.
     features: set[str] = field(default_factory=set)
@@ -112,11 +114,8 @@ class ModelInfo:
     may_use_target_embed: bool = False
     # Multimodal: supported video pruning methods.
     video_pruning_methods: tuple[str, ...] = ()
-    # Both: the options dataclass this implementation reads.
+    # Directory: the options dataclass it reads.
     options: type | None = None
-    # General model: directory modules relative to the platform folder, first
-    # that accepts wins.
-    specialized: list[str] = field(default_factory=list)
     # Directory: architecture -> "module:Class" built instead of the general class.
     replaces: dict[str, str] = field(default_factory=dict)
     # Directory: reasons to decline a deployment; empty accepts. Runs once per

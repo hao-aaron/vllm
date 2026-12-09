@@ -125,19 +125,19 @@ def family_of(model_config: "ModelConfig") -> str | None:
     return None
 
 
-def info(module: str) -> ModelInfo | None:
-    """The `MODEL_INFO` a platform folder or directory declares, if any."""
+def _folder(family: str, folder: str) -> Any:
+    """A family's import-light platform folder module, if it exists."""
+    module = f"{family}.{folder}"
     if importlib.util.find_spec(module) is None:
         return None
-    return getattr(importlib.import_module(module), "MODEL_INFO", None)
+    return importlib.import_module(module)
 
 
 def candidates(family: str, folder: str | None) -> list[str]:
-    """Module paths of the directories the folder's general model lists."""
-    general = info(f"{family}.{folder}") if folder else None
-    if general is None:
-        return []
-    return [f"{family}.{folder}.{rel}" for rel in general.specialized]
+    """Module paths of the directories in the folder's `SPECIALIZED` list."""
+    found = _folder(family, folder) if folder else None
+    names = getattr(found, "SPECIALIZED", [])
+    return [f"{family}.{folder}.{rel}" for rel in names]
 
 
 def _features(cfg: "VllmConfig") -> frozenset[str]:
@@ -469,8 +469,7 @@ def _load(ref: str, package: str) -> Any:
     return getattr(importlib.import_module(f"{package}.{module}"), name)
 
 
-def _keys(declared: ModelInfo | None) -> set[str]:
-    cls = None if declared is None else declared.options
+def _keys(cls: type | None) -> set[str]:
     return set() if cls is None else {f.name for f in dataclasses.fields(cls)}
 
 
@@ -483,13 +482,14 @@ def check_options(
     running: set[str] = set()
     others: set[str] = set()
     here = platform_folder()
-    for folder in FOLDERS.values() if family else ():
-        general = info(f"{family}.{folder}")
-        if general is None:
-            continue
+    for folder in FOLDERS.values():
+        if family is None:
+            break
+        general = getattr(_folder(family, folder), "OPTIONS", None)
         (running if folder == here else others).update(_keys(general))
         for name in candidates(family, folder):
-            (running if name in choices else others).update(_keys(_info(name)))
+            keys = _keys(_info(name).options)
+            (running if name in choices else others).update(keys)
     if unknown := set(given) - running - others:
         raise ValueError(
             f"--model-options {sorted(unknown)} unknown to "

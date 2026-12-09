@@ -56,26 +56,25 @@ class Findings:
     import_calls: list[str] = field(default_factory=list)  # own code, to review
 
 
-def _declared(platform_init: Path) -> list[str]:
-    """The `specialized` list of a platform folder's `MODEL_INFO`, read by AST."""
+def _specialized(node: ast.AST) -> bool:
+    return isinstance(node, ast.Assign) and any(
+        getattr(t, "id", None) == "SPECIALIZED" for t in node.targets
+    )
+
+
+def declared(platform_init: Path) -> list[str]:
+    """A platform folder's `SPECIALIZED` list, read by AST."""
     for node in ast.parse(platform_init.read_text()).body:
-        if (
-            isinstance(node, ast.Assign)
-            and any(getattr(t, "id", None) == "MODEL_INFO" for t in node.targets)
-            and isinstance(node.value, ast.Call)
-        ):
-            for kw in node.value.keywords:
-                if kw.arg == "specialized":
-                    return list(ast.literal_eval(kw.value))
+        if _specialized(node):
+            return list(ast.literal_eval(node.value))
     return []
 
 
 def directories() -> list[Path]:
-    """Every directory a general model lists in its platform folder's
-    `MODEL_INFO.specialized`."""
+    """Every directory a platform folder lists in its `SPECIALIZED`."""
     out = []
     for init in platform_inits():
-        for rel in _declared(init):
+        for rel in declared(init):
             out.append(init.parent / Path(*rel.split(".")))
     return sorted(out)
 
@@ -435,14 +434,15 @@ def affected(changed: Iterable[str]) -> list[Path]:
 
 def _listing_only_adds(path: str, rel: str, base: str) -> bool:
     """Whether a platform `__init__.py` differs from `base` only by `rel`'s
-    entry in its `specialized` list."""
+    entry in its `SPECIALIZED` list."""
     import subprocess
 
     def parts(text: str) -> tuple[str, list[str]]:
         tree = ast.parse(text)
         listed: list[str] = []
         for node in ast.walk(tree):
-            if isinstance(node, ast.keyword) and node.arg == "specialized":
+            if _specialized(node):
+                assert isinstance(node, ast.Assign)
                 listed = list(ast.literal_eval(node.value))
                 node.value = ast.Constant(None)
         return ast.dump(tree), [x for x in listed if x != rel]
@@ -465,7 +465,7 @@ def _mentions(path: str, *needles: str) -> bool:
 def fast_track(changed: Iterable[str], base: str = "HEAD") -> tuple[str, list[str]]:
     """The one directory a PR's repo-relative paths stay within, and the paths
     outside its fast-track scope: its sources and tests, its line in the general
-    model's `specialized` list, and recipes, CI step files and docs that name it."""
+    model's `SPECIALIZED` list, and recipes, CI step files and docs that name it."""
     changed = list(changed)
     by_dir = {}
     for d in directories():

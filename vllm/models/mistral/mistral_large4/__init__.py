@@ -4,7 +4,7 @@
 
 The implementation lives under `nvidia/` and `amd/`; this module picks the one
 for the current platform on first access, so routing can read the platform
-folders' `MODEL_INFO` declarations without importing model code.
+folders' `SPECIALIZED` lists without importing model code.
 """
 
 from typing import TYPE_CHECKING, Any
