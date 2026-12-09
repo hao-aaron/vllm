@@ -96,7 +96,7 @@ def test_step_routing(rows, mode, metadata, mono):
 
 
 def _route_config(layers=60, **over):
-    from vllm.models.model_info import RouteConfig
+    from vllm.models.model_info import DeploymentConfig
 
     hf = SimpleNamespace(
         num_hidden_layers=layers,
@@ -133,7 +133,7 @@ def _route_config(layers=60, **over):
         block_size=128,
         settings=settings,
     )
-    return RouteConfig(**{**fields, **over})
+    return DeploymentConfig(**{**fields, **over})
 
 
 def test_supports_follows_the_checkpoint_sparse_layout():

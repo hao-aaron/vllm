@@ -5,10 +5,10 @@ the target and its DSpark draft, at TP4 on GB300 (SM103). Other steps run the
 general layers.
 """
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     out = mismatches(
         cfg,

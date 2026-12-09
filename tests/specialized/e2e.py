@@ -36,6 +36,10 @@ def _fast_path_reports(worker) -> dict[str, dict | None]:
     return out
 
 
+def _specialized_choice(worker) -> str:
+    return worker.model_runner.vllm_config.model_config.specialized_choice
+
+
 def check_fast_path(llm) -> list[dict]:
     """Fail unless every rank reports every fast-path component of the target and
     its specialized speculator covered. Call after generating."""
@@ -58,7 +62,10 @@ def _generate(model: str, specialized: str, chat: dict | None, **kwargs):
 
     kwargs = {"tensor_parallel_size": 4, **kwargs}
     llm = LLM(model=model, specialized_model=specialized, max_model_len=4096, **kwargs)
-    choice = llm.llm_engine.vllm_config.model_config.specialized_choice
+    # The ranks choose; every rank must report the same directory.
+    choices = set(llm.collective_rpc(_specialized_choice))
+    assert len(choices) == 1, choices
+    choice = choices.pop()
     params = SamplingParams(temperature=0, max_tokens=32, logprobs=5)
     if chat is None:
         outs = llm.generate(PROMPTS, params)

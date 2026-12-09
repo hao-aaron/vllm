@@ -5,7 +5,7 @@ rows each sparse layer runs vLLM's norm and attention, then one persistent
 FlyDSL launch for the rest of the layer. Other steps run the general layers.
 """
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 TP = 4
 BLOCK_SIZE = 128
@@ -22,7 +22,7 @@ def _sparse_layout_ok(hf) -> bool:
     )
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     out = mismatches(
         cfg,

@@ -7,13 +7,13 @@ all-reduces in-kernel, for the target and its DSpark draft (README.md).
 
 import os
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 # CTAs per launch, one per CU (vllm.models.common.amd.flydsl.plan.BLOCKS).
 BLOCKS = 256
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     import vllm.envs as envs
 
@@ -37,7 +37,7 @@ def supports(cfg: RouteConfig) -> list[str]:
     # FlyDSL compiles for its own ARCH env var when set, while the weight copies
     # follow the GPU; ranks compare it with the GPU's arch.
     target = os.environ.get("ARCH", "").lower().split(":")[0]
-    if target and cfg.arch is not None and target != cfg.arch:
+    if target and target != cfg.arch:
         out.append(
             f"ARCH makes FlyDSL compile for {target}, not the GPU's {cfg.arch} "
             "(unset ARCH)"

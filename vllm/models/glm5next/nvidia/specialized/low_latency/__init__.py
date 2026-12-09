@@ -6,7 +6,7 @@ the general backbone, at TP4 on SM100/SM103. Other steps run the general layers.
 
 from dataclasses import dataclass, field
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 
 @dataclass(frozen=True)
@@ -44,7 +44,7 @@ GEOMETRY = {
 }
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     out = mismatches(
         cfg,

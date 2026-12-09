@@ -5,12 +5,12 @@ kernels per MoE decoder layer on pure uniform decode or spec-verify steps of up 
 16 rows, inside the general layer loop. Other steps run the general layers.
 """
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 from .limits import COMPUTE_UNITS, DCP_SIZES, MAX_ROWS, TP
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     out = mismatches(
         cfg,

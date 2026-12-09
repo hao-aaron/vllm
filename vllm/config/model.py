@@ -394,12 +394,12 @@ class ModelConfig:
     model_options: dict[str, Any] = field(default_factory=dict)
     """Settings for the options classes the family's general models and
     specialized directories declare in `MODEL_INFO`, e.g. `{"policy": {...}}`."""
-    specialized_choice: str | None = None
-    """Set by routing: module of the chosen specialized directory, "" for the
-    general model, None before routing."""
-    specialized_agreed: bool = field(default=False, init=False)
-    """Set once the workers agreed on `specialized_choice` (rewritten to "" on a
-    decline); copies made afterwards skip the agreement."""
+    specialized_candidates: list[str] | None = None
+    """Set by the engine's routing filter: modules of the specialized directories
+    the ranks choose from, in priority order; None before routing."""
+    specialized_choice: str | None = field(default=None, init=False)
+    """Set once the ranks agree: module of the directory every rank runs, "" for
+    the general model; copies made afterwards skip the agreement."""
     sleep_preserve_parameter_names: list[str] = field(default_factory=list)
     """Parameter-name globs to preserve across level-2 sleep.
     Use target globs for frozen Engram table weights and scales omitted by the
@@ -534,7 +534,6 @@ class ModelConfig:
             "skip_mm_profiling",
             "mm_ipc_gpu_memory_gb",
             "checkpoint_prepare_on_startup",
-            "specialized_agreed",
         }
 
         factors = get_compile_factors(self, ignored_factors)

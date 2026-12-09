@@ -7,7 +7,7 @@ drafter kernels. Other steps run the general layers.
 
 from dataclasses import dataclass
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 from .config import MAX_CONTEXT, SPARSE_BLOCK, TP
 
@@ -19,7 +19,7 @@ class MonoOptions:
     mono_check: bool = False
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     out = mismatches(
         cfg,

@@ -5,7 +5,7 @@ over the general backbone on SM100/SM103, with a specialized DSpark drafter.
 Other steps run the general layers.
 """
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 # The one-group sigmoid top-16 SiTU MoE the kernels implement.
 MOE_SHAPE = {
@@ -25,7 +25,7 @@ FI_CACHE_DTYPES = ("fp8", "fp8_e4m3", "nvfp4_ds_mla")
 DSA_CACHE_DTYPES = ("fp8_ds_mla", "fp8", "fp8_e4m3", "nvfp4_ds_mla")
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     import vllm.envs as envs
 

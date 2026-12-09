@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from vllm.logger import init_logger
-from vllm.models.model_info import ENGINE_FEATURES, ModelInfo, RouteConfig
+from vllm.models.model_info import ENGINE_FEATURES, DeploymentConfig, ModelInfo
 
 if TYPE_CHECKING:
     from vllm.config import ModelConfig, VllmConfig
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 logger = init_logger(__name__)
 
 MODES = ("auto", "off")
-# Libraries probed for `RouteConfig.libraries`.
+# Libraries probed for `DeploymentConfig.libraries`.
 PROBED_LIBRARIES = (
     "flashinfer-python",
     "nvidia-cutlass-dsl",
@@ -37,7 +37,7 @@ PROBED_LIBRARIES = (
 @dataclass
 class Decision:
     family: str | None
-    choice: str | None = None
+    candidates: list[str] = field(default_factory=list)
     lines: list[str] = field(default_factory=list)
 
 
@@ -140,17 +140,6 @@ def candidates(family: str, folder: str | None) -> list[str]:
     return [f"{family}.{folder}.{rel}" for rel in general.specialized]
 
 
-def model_features(arch: str, directory: str = "") -> frozenset[str]:
-    """Features a model declares: a specialized directory's, else the general
-    model's registry declaration (none if the architecture is unknown)."""
-    if directory:
-        return frozenset(_info(directory).features)
-    from vllm.model_executor.models.registry import ModelRegistry
-
-    found = ModelRegistry._try_inspect_model_cls(arch)
-    return frozenset() if found is None else frozenset(found.features)
-
-
 def _features(cfg: "VllmConfig") -> frozenset[str]:
     """Features in use: engine features and the capabilities a directory must
     list too."""
@@ -230,9 +219,9 @@ def _kv_connector(cfg: "VllmConfig") -> str | None:
     return None if kv is None else kv.kv_connector
 
 
-def route_config(cfg: "VllmConfig", device: int | None = None) -> RouteConfig:
-    """The deployment as a directory sees it. `device` is a worker's own GPU,
-    whose hardware facts are probed; in the engine (None) they stay None."""
+def route_config(cfg: "VllmConfig", device: int) -> DeploymentConfig:
+    """The deployment as a directory sees it, with `device` (the rank's own GPU)
+    probed for the hardware facts."""
     from vllm.config import CompilationMode
 
     mc, pc, cc = cfg.model_config, cfg.parallel_config, cfg.cache_config
@@ -245,11 +234,11 @@ def route_config(cfg: "VllmConfig", device: int | None = None) -> RouteConfig:
         role = "prefill"
     elif kv is not None and getattr(kv, "kv_role", None) in ("kv_consumer",):
         role = "decode"
-    return RouteConfig(
-        arch=None if device is None else _arch(device),
+    return DeploymentConfig(
+        arch=_arch(device),
         libraries=_libraries(),
-        compute_units=None if device is None else _compute_units(device),
-        nvlink_multicast=None if device is None else _nvlink_multicast(),
+        compute_units=_compute_units(device),
+        nvlink_multicast=_nvlink_multicast(),
         dtype=str(mc.dtype).removeprefix("torch."),
         max_model_len=mc.max_model_len,
         checkpoint=_checkpoint(cfg),
@@ -280,11 +269,18 @@ def route_config(cfg: "VllmConfig", device: int | None = None) -> RouteConfig:
     )
 
 
-def reasons(arch: str, directory: str, cfg: RouteConfig) -> list[str]:
-    """Why a directory declines `cfg`: features in use it doesn't list (checked
-    first, default-deny), else its `supports()`."""
-    if extra := cfg.features - model_features(arch, directory):
-        return [f"features {sorted(extra)} not handled"]
+def dropped(directory: str, features: frozenset[str], mode: str) -> str | None:
+    """Why the engine drops a candidate before any rank checks it, if it does:
+    features in use it doesn't list (default-deny), or off by default under auto."""
+    if extra := features - _info(directory).features:
+        return f"features {sorted(extra)} not handled"
+    if mode == "auto" and not _info(directory).default_on:
+        return "off by default"
+    return None
+
+
+def reasons(directory: str, cfg: DeploymentConfig) -> list[str]:
+    """The directory's `supports()` reasons to decline `cfg`."""
     supports = _info(directory).supports
     assert supports is not None, f"{directory} declares no supports"
     return list(supports(cfg))
@@ -305,30 +301,14 @@ def _matches_pin(module: str, pin: str) -> bool:
     return module.rsplit(".", 1)[-1] == pin or module.endswith("." + pin)
 
 
-def _checked_reasons(
-    arch: str, directory: str, cfg: RouteConfig, named: bool
-) -> list[str]:
-    """`reasons()`, with an exception in the directory's checks turned into a
-    decline (logged), or a startup error when the directory is named."""
-    try:
-        return reasons(arch, directory, cfg)
-    except Exception as e:
-        why = f"its supports() raised {type(e).__name__}: {e}"
-        if named:
-            raise ValueError(f"{directory}: {why}") from e
-        logger.warning(
-            "Specialized routing: %s declines: %s", directory, why, exc_info=True
-        )
-        return [why]
-
-
 def _speculator_name(choice: str, spec: Any) -> str:
     ref = None if spec is None else _info(choice).speculators.get(spec.method)
     return "" if ref is None else f" (speculator {spec.method}: {ref.split(':')[-1]})"
 
 
 def route(cfg: "VllmConfig") -> Decision:
-    """Pick a directory on the resolved config. Never changes a setting."""
+    """Filter the candidates on what the engine knows without a device; the
+    ranks choose among the rest (`agree`). Never changes a setting."""
     mc = cfg.model_config
     family = family_of(mc)
     d = Decision(family=family)
@@ -345,44 +325,33 @@ def route(cfg: "VllmConfig") -> Decision:
             raise ValueError(f"--specialized-model {mode}: {arch} has none here")
         d.lines.append(f"{arch}: general" + (" (off)" if mode == "off" else ""))
         return d
-    if named and not any(_matches_pin(n, mode) for n in names):
-        raise ValueError(
-            f"--specialized-model {mode}: not one of "
-            f"{[_short(n, family) for n in names]}"
-        )
-    reasons_by: dict[str, list[str]] = {}
-    rc = route_config(cfg)
+    if named:
+        pinned = [n for n in names if _matches_pin(n, mode)]
+        if not pinned:
+            raise ValueError(
+                f"--specialized-model {mode}: not one of "
+                f"{[_short(n, family) for n in names]}"
+            )
+        names = pinned
+    features = _features(cfg)
+    reasons_by: dict[str, str] = {}
     for name in names:
-        if named and not _matches_pin(name, mode):
-            continue
-        why = _checked_reasons(arch, name, rc, named)
-        if mode == "auto" and not _info(name).default_on:
-            # Not a candidate under auto; its checks still run for the printout.
-            off = "off by default"
-            reasons_by[name] = [
-                f"{off}; {'; '.join(why)}"
-                if why
-                else f"{off} (would accept if the hardware matches)"
-            ]
-            continue
-        if why:
+        if why := dropped(name, features, mode):
             reasons_by[name] = why
-            continue
-        d.choice = name
-        break
-    if d.choice is None and named:
-        detail = "; ".join(
-            f"{_short(n, family)}: {', '.join(r)}" for n, r in reasons_by.items()
+        else:
+            d.candidates.append(name)
+    if named and not d.candidates:
+        raise ValueError(
+            f"--specialized-model {mode}: {_short(names[0], family)}: "
+            f"{reasons_by[names[0]]}"
         )
-        raise ValueError(f"--specialized-model {mode}: none qualifies. {detail}")
-    if d.choice:
-        chosen = _short(d.choice, family)
-        chosen += _speculator_name(d.choice, cfg.speculative_config)
+    if d.candidates:
+        shown = ", ".join(_short(n, family) for n in d.candidates)
+        d.lines.append(f"{arch} candidates: {shown}")
     else:
-        chosen = "general"
-    d.lines.append(f"{arch}: {chosen}")
+        d.lines.append(f"{arch}: general")
     for n, r in reasons_by.items():
-        d.lines.append(f"  {_short(n, family)}: {'; '.join(r)}")
+        d.lines.append(f"  {_short(n, family)}: {r}")
     return d
 
 
@@ -484,15 +453,15 @@ def route_and_record(cfg: "VllmConfig") -> None:
             "additional_config 'decode_backend' is not supported; name a "
             "specialized model with --specialized-model <name>, or use off."
         )
-    # Once per engine: derived configs (the draft's) reuse the stored choice.
-    if mc is None or mc.is_submodel_config or mc.specialized_choice is not None:
+    # Once per engine: derived configs (the draft's) reuse the stored list.
+    if mc is None or mc.is_submodel_config or mc.specialized_candidates is not None:
         return
     d = route(cfg)
-    mc.specialized_choice = d.choice or ""
+    mc.specialized_candidates = d.candidates
     for line in d.lines:
         logger.info("Specialized routing: %s", line)
     if mc.model_options:
-        check_options(family_of(mc), mc.specialized_choice, mc.model_options)
+        check_options(family_of(mc), d.candidates, mc.model_options)
 
 
 def _load(ref: str, package: str) -> Any:
@@ -505,9 +474,12 @@ def _keys(declared: ModelInfo | None) -> set[str]:
     return set() if cls is None else {f.name for f in dataclasses.fields(cls)}
 
 
-def check_options(family: str | None, choice: str, given: dict[str, Any]) -> None:
+def check_options(
+    family: str | None, choices: list[str], given: dict[str, Any]
+) -> None:
     """Fail on --model-options keys no options class of the family declares (any
-    platform); log keys only implementations that aren't running declare."""
+    platform); log keys only implementations that can't run here declare
+    (`choices`: the candidates left for the ranks)."""
     running: set[str] = set()
     others: set[str] = set()
     here = platform_folder()
@@ -517,7 +489,7 @@ def check_options(family: str | None, choice: str, given: dict[str, Any]) -> Non
             continue
         (running if folder == here else others).update(_keys(general))
         for name in candidates(family, folder):
-            (running if name == choice else others).update(_keys(_info(name)))
+            (running if name in choices else others).update(_keys(_info(name)))
     if unknown := set(given) - running - others:
         raise ValueError(
             f"--model-options {sorted(unknown)} unknown to "
@@ -531,63 +503,111 @@ def check_options(family: str | None, choice: str, given: dict[str, Any]) -> Non
         )
 
 
-def _cpu_all_reduce_min(value: int) -> int:
-    """MIN over every rank's CPU group, for agreeing on a host decision."""
+def _cpu_all_reduce_min(values: list[int]) -> list[int]:
+    """Elementwise MIN over every rank's CPU group, for agreeing on a host
+    decision."""
     import torch
 
     from vllm.distributed.parallel_state import get_world_group
 
-    t = torch.tensor([value], dtype=torch.int64)
+    t = torch.tensor(values, dtype=torch.int64)
     torch.distributed.all_reduce(
         t, op=torch.distributed.ReduceOp.MIN, group=get_world_group().cpu_group
     )
-    return int(t.item())
+    return t.tolist()
 
 
-def _rank_reasons(cfg: "VllmConfig", choice: str) -> list[str]:
-    """This rank's reasons to decline, on its own device; never raises, so every
-    rank reaches the all-reduce."""
-    import torch
-
+def _forced_decline(directory: str, rank: int) -> str | None:
+    """The test env var's decline of `directory` on this rank, if any."""
     import vllm.envs as envs
 
-    arch = (cfg.model_config.architectures or ["?"])[0]
-    try:
-        device = torch.cuda.current_device() if torch.cuda.is_initialized() else None
-        why = reasons(arch, choice, route_config(cfg, device))
-    except Exception as e:
-        logger.exception("Specialized routing: %s checks raised", choice)
-        why = [f"its supports() raised {type(e).__name__}: {e}"]
     forced = envs.VLLM_SPECIALIZED_TEST_DECLINE_RANK
-    if forced is not None and forced == torch.distributed.get_rank():
-        why.append(f"VLLM_SPECIALIZED_TEST_DECLINE_RANK={forced}")
-    return why
+    if forced is None:
+        return None
+    on, _, pin = forced.partition(":")
+    if int(on) != rank or (pin and not _matches_pin(directory, pin)):
+        return None
+    return f"VLLM_SPECIALIZED_TEST_DECLINE_RANK={forced}"
+
+
+def _rank_reasons(
+    cfg: "VllmConfig", names: list[str], rank: int
+) -> dict[str, list[str]]:
+    """This rank's reasons to decline each candidate, on its own device; never
+    raises, so every rank reaches the all-reduce."""
+    import torch
+
+    deployment, failed = None, ""
+    try:
+        deployment = route_config(cfg, torch.accelerator.current_device_index())
+    except Exception as e:
+        logger.exception("Specialized routing: probing the deployment raised")
+        failed = f"probing the deployment raised {type(e).__name__}: {e}"
+    out: dict[str, list[str]] = {}
+    for name in names:
+        try:
+            why = [failed] if deployment is None else reasons(name, deployment)
+            if forced := _forced_decline(name, rank):
+                why.append(forced)
+        except Exception as e:
+            logger.warning(
+                "Specialized routing: %s supports() raised", name, exc_info=True
+            )
+            why = [f"its supports() raised {type(e).__name__}: {e}"]
+        out[name] = why
+    return out
 
 
 def agree(vllm_config: "VllmConfig") -> str:
-    """The directory every rank runs, or "" for the general model. Collective
-    until agreed on this model config, so every rank calls it before branching."""
+    """The directory every rank runs, or "" for the general model: the first
+    candidate every rank's `supports()` accepts. Collective until agreed on this
+    model config, so every rank calls it before branching."""
+    import torch
+
     target = vllm_config.model_config
-    choice = target.specialized_choice
-    if not choice or target.specialized_agreed:
-        return choice or ""
-    why = _rank_reasons(vllm_config, choice)
-    if why:
-        logger.warning(
-            "Specialized routing: this rank declines %s: %s", choice, "; ".join(why)
-        )
-    agreed = bool(_cpu_all_reduce_min(0 if why else 1))
-    if not agreed and target.specialized_model != "auto":
-        detail = "; ".join(why) if why else "another rank declines; see its log"
-        raise ValueError(
-            f"--specialized-model {target.specialized_model}: {choice} "
-            f"declined on a worker: {detail}"
-        )
-    if not agreed:
-        logger.warning("Specialized routing: a rank declines %s; general", choice)
-    target.specialized_choice = choice if agreed else ""
-    target.specialized_agreed = True
-    return target.specialized_choice
+    if target.specialized_choice is not None:
+        return target.specialized_choice
+    names = target.specialized_candidates or []
+    if not names:  # the engine already printed the general model
+        target.specialized_choice = ""
+        return ""
+    rank, world = torch.distributed.get_rank(), torch.distributed.get_world_size()
+    mine = _rank_reasons(vllm_config, names, rank)
+    family = family_of(target) or ""
+    for name, why in mine.items():
+        if why:
+            logger.warning(
+                "Specialized routing: this rank declines %s: %s",
+                _short(name, family),
+                "; ".join(why),
+            )
+    # Per candidate: the lowest declining rank, or `world` when all accept.
+    lowest = _cpu_all_reduce_min([rank if mine[n] else world for n in names])
+    choice = next((n for n, r in zip(names, lowest) if r == world), "")
+    # The candidates before the choice: this rank's reasons, or the decliner.
+    skipped = names[: names.index(choice)] if choice else names
+    declined = {
+        n: "; ".join(mine[n]) or f"declined on rank {r}; see its log"
+        for n, r in zip(names, lowest)
+        if n in skipped
+    }
+    mode = target.specialized_model
+    if not choice and mode not in MODES:
+        detail = "; ".join(f"{_short(n, family)}: {r}" for n, r in declined.items())
+        raise ValueError(f"--specialized-model {mode}: {detail}")
+    if rank == 0:
+        arch = (target.architectures or ["?"])[0]
+        chosen = "general"
+        if choice:
+            chosen = _short(choice, family)
+            chosen += _speculator_name(choice, vllm_config.speculative_config)
+        # A warning when a candidate declined: this deployment runs slower.
+        log = logger.warning if declined else logger.info
+        log("Specialized routing: %s: %s", arch, chosen)
+        for n, r in declined.items():
+            log("Specialized routing:   %s: %s", _short(n, family), r)
+    target.specialized_choice = choice
+    return choice
 
 
 def recheck(vllm_config: "VllmConfig", what: str) -> None:
@@ -598,9 +618,8 @@ def recheck(vllm_config: "VllmConfig", what: str) -> None:
     choice = vllm_config.model_config.specialized_choice
     if not choice:
         return
-    arch = (vllm_config.model_config.architectures or ["?"])[0]
-    cfg = route_config(vllm_config, torch.cuda.current_device())
-    if why := reasons(arch, choice, cfg):
+    cfg = route_config(vllm_config, torch.accelerator.current_device_index())
+    if why := reasons(choice, cfg):
         raise ValueError(
             f"{choice} declines after a worker changed {what}: {'; '.join(why)}"
         )

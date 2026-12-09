@@ -5,7 +5,7 @@ to `MAX_ROWS` rows over the general backbone, at TP4 on SM100/SM103, with a
 fused DSpark drafter. Other steps run the general layers.
 """
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 from .config import (
     INDEXER_KV_DTYPES,
@@ -18,7 +18,7 @@ from .config import (
 )
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     out = mismatches(
         cfg,

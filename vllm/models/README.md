@@ -3,7 +3,7 @@
 | File | Contents |
 | --- | --- |
 | `model.py` | `Model`, the interface core calls on every model, and `options(vllm_config, cls)` |
-| `model_info.py` | `ModelInfo`, `RouteConfig`, `mismatches()` and the feature vocabulary; import-light, the only vLLM module a declaration imports |
+| `model_info.py` | `ModelInfo`, `DeploymentConfig`, `mismatches()` and the feature vocabulary; import-light, the only vLLM module a declaration imports |
 | `_routing.py` | Core-internal: routing, rank agreement, presets, `--model-options` validation |
 
 A specialized implementation is one directory,
@@ -61,41 +61,44 @@ time (hybrid state shapes, KV-cache grouping) still import the class.
 
 ## Core side
 
-- Routing (`--specialized-model auto|off|<name>`) runs once, last in
+- Routing (`--specialized-model auto|off|<name>`) filters once, last in
   `VllmConfig.__post_init__`, on the resolved config. Candidates are the
   `specialized` list of the current platform's folder (cuda -> `nvidia`, rocm ->
-  `amd`); the registry still picks the general class. A candidate declines if
-  a feature in use (engine features `sleep_mode`, `weight_reload`,
+  `amd`); the registry still picks the general class. The engine drops a
+  candidate if a feature in use (engine features `sleep_mode`, `weight_reload`,
   `batch_invariance`, `kv_transfer`, `elastic_ep`, `kv_offload`,
   `weight_offload`, `routed_expert_capture`, `dynamic_speculation`, or the
-  capabilities `lora`, `eplb`, `multimodal`, `prompt_embeds`, `pp`) is missing from its
-  `features` (checked first), else with its `supports` reasons. `auto` skips
-  `default_on=False` but still runs its checks for the printout (`low_latency:
-  off by default (would accept if the hardware matches)`); a name runs only
-  that directory and fails
-  startup with its reasons. The choice is stored
-  in `model_config.specialized_choice` and printed with every decline. It is
-  the only switch: model-specific switches (`decode_backend`, `--monokernel`,
+  capabilities `lora`, `eplb`, `multimodal`, `prompt_embeds`, `pp`) is missing
+  from its `features`, `default_on=False` ones under `auto`, and all but the
+  named one; it runs no `supports` and prints what it dropped and why. A named
+  directory dropped here fails startup. The ordered rest is stored in
+  `model_config.specialized_candidates` (derived configs keep it). It is the
+  only switch: model-specific switches (`decode_backend`, `--monokernel`,
   selection env vars) don't exist.
 - Only for a name, `apply_preset` (right after `create_model_config`) fills the
   directory's `preset` into every EngineArgs field the user left at its default
   (dict-valued fields such as `speculative_config` per key; any flag including
   `optimization_level`; model config fields are refused) and logs them.
-- `RouteConfig` holds resolved values (`kv_cache_dtype` "auto" resolved;
-  `mismatches(kv_cache_dtype={"fp8"})` also matches "fp8_e4m3"). Hardware facts
-  (`arch`, `compute_units`, `nvlink_multicast`) are probed by core on each rank
-  and are None in the engine, where `mismatches()` lets them pass; directories
-  never probe the device. `libraries` probes flashinfer-python,
+- `DeploymentConfig` holds resolved values (`kv_cache_dtype` "auto" resolved;
+  `mismatches(kv_cache_dtype={"fp8"})` also matches "fp8_e4m3"). It is built
+  only on each rank, so every field is filled: hardware facts (`arch`,
+  `compute_units`, `nvlink_multicast`) are probed by core on the rank;
+  directories never probe the device. `libraries` probes flashinfer-python,
   nvidia-cutlass-dsl, deep_gemm, flydsl and torch. `supports` reads only `cfg`
   (core env vars through `vllm.envs`); a model-specific env var is an `options`
   field instead.
-- At the top of the model runner's constructor every rank reruns the check on
-  its own `RouteConfig` and the ranks agree by a MIN all-reduce (`agree`). If a
-  worker later changes the CUDA graph mode, the agreed directory is checked
-  again and startup fails if it now declines. The
-  agreed choice sets the target class (`replaces`), the speculator
-  (`speculators[method]`) and the draft class (its `draft_model_class`), so a
-  declining rank moves all three to the general path together.
+- At the top of the model runner's constructor every rank runs each
+  candidate's `supports` on its own `DeploymentConfig` (a raise is a decline),
+  one MIN all-reduce over the accept flags follows, and every rank takes the
+  first candidate all accept (`agree`, stored in
+  `model_config.specialized_choice`). None left: `auto` runs the general model,
+  a name fails startup. Each rank logs its declines; rank 0 prints the decision.
+  `VLLM_SPECIALIZED_TEST_DECLINE_RANK=<rank>[:<directory>]` forces a decline in
+  tests. If a worker later changes the CUDA graph mode, the agreed directory is
+  checked again and startup fails if it now declines. The agreed choice sets
+  the target class (`replaces`), the speculator (`speculators[method]`) and the
+  draft class (its `draft_model_class`), so a declining rank moves all three to
+  the general path together.
 - `Model` hooks: `initialize_kv_cache` (binds KV views only), `add_request`,
   `remove_request`, `apply_staged_writes`, `capture_inner_cudagraphs`,
   `prepare_inputs(input_batch, req_states, scheduled_encoder_inputs)` (returns

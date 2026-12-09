@@ -5,12 +5,12 @@
 at TEP8. Other steps run the general layers.
 """
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 from .shape import KERNEL_CONFIG, KV_BLOCK_SIZE, NUM_CUS, ROWS_PER_REQUEST, WORLD_SIZE
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     out = mismatches(
         cfg,

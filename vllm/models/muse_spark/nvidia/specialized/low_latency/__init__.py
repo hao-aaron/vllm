@@ -6,7 +6,7 @@ on SM100-family GPUs, with the fused DSpark draft. Other steps run the general
 layers.
 """
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 # The one text config the providers are built for.
 MUSE_SPARK_CONFIG = {
@@ -24,7 +24,7 @@ TP_SIZES = (4, 8, 16)
 MNNVL_TPS = (8, 16)
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     out = mismatches(
         cfg,

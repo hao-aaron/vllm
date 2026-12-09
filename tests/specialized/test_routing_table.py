@@ -12,7 +12,7 @@ from types import SimpleNamespace as NS
 import pytest
 import torch
 
-from vllm.models.model_info import RouteConfig
+from vllm.models.model_info import DeploymentConfig
 
 GLM = "vllm.models.glm5next"
 MM = "vllm.models.minimax_m3"
@@ -74,7 +74,8 @@ def _declared(
     return getattr(importlib.import_module(f"{family}.{directory}"), name)
 
 
-# Per family: RouteConfig fields and settings that differ from the GLM/MiniMax base.
+# Per family: DeploymentConfig fields and settings that differ from the GLM/MiniMax
+# base.
 _DSPARK = NS(enable_adaptive_verification=False, draft_sample_method="probabilistic")
 FAMILY_BASE = {
     DS: (
@@ -117,7 +118,7 @@ FAMILY_BASE = {
 }
 
 
-def _base(family: str) -> RouteConfig:
+def _base(family: str) -> DeploymentConfig:
     experts = None
     hf, ckpt, quant = NS(), "fp8", {}
     if family == GLM:
@@ -129,7 +130,7 @@ def _base(family: str) -> RouteConfig:
         hf = NS(**_declared(KIMI, "MOE_SHAPE"))
     elif family == MUSE:
         hf = NS(**_declared(MUSE, "MUSE_SPARK_CONFIG"))
-    base = RouteConfig(
+    base = DeploymentConfig(
         arch="sm100",
         libraries={"nvidia-cutlass-dsl": "4.3.0"},
         compute_units=148,
@@ -169,24 +170,24 @@ def _base(family: str) -> RouteConfig:
     return dataclasses.replace(base, settings=_settings(quant, **settings), **over)
 
 
-def _route(family: str, cfg: RouteConfig, pinned: bool) -> tuple[str, list[str]]:
-    """The first accepted directory, or the general model; and every reason the
-    directories considered gave."""
-    from vllm.models._routing import candidates, reasons
+def _route(family: str, cfg: DeploymentConfig, pinned: bool) -> tuple[str, list[str]]:
+    """The first directory the engine keeps and `supports()` accepts, or the
+    general model; and every reason the directories considered gave."""
+    from vllm.models._routing import candidates, dropped, reasons
 
     family, _, folder = family.partition(":")
     why: list[str] = []
     for name in candidates(family, folder or "nvidia"):
-        directory = importlib.import_module(name)
-        if not pinned and not directory.MODEL_INFO.default_on:
-            continue
-        if not (found := reasons("", name, cfg)):
+        if gone := dropped(name, cfg.features, "pinned" if pinned else "auto"):
+            why.append(gone)
+        elif not (found := reasons(name, cfg)):
             return name.rsplit(".", 1)[-1], why
-        why += found
+        else:
+            why += found
     return "general", why
 
 
-# (family, label, RouteConfig overrides, settings overrides, pinned) -> choice;
+# (family, label, DeploymentConfig overrides, settings overrides, pinned) -> choice;
 # "general: <text>" also requires a decline reason containing <text>.
 TABLE = [
     (GLM, "base", {}, {}, False, "low_latency"),
@@ -866,7 +867,7 @@ TABLE += [
 
 @pytest.fixture(autouse=True)
 def _aiter_env(monkeypatch):
-    # AMD directories decline with AITER off; RouteConfig doesn't carry it.
+    # AMD directories decline with AITER off; DeploymentConfig doesn't carry it.
     for name in ("", "_MOE", "_MLA", "_FP4BMM"):
         monkeypatch.setenv(f"VLLM_ROCM_USE_AITER{name}", "1")
 
@@ -938,23 +939,60 @@ def test_indexer_kv_dtype_resolved():
     assert resolved("LlamaForCausalLM", indexer_kv_dtype="fp8") is None
 
 
-def test_pin_and_failing_supports(monkeypatch):
-    # The printed directory path is accepted as a pin; a supports() that raises
-    # declines under auto and fails startup when named.
+def test_ranks_take_first_candidate_all_accept(monkeypatch):
+    # Every rank runs each candidate's supports(); a decline on any rank (a
+    # raise included) falls through to the next candidate, and a named
+    # directory that a rank declines fails startup naming that rank.
     from vllm.models import _routing
 
-    name = f"{GLM}.nvidia.specialized.low_latency"
-    assert _routing._matches_pin(name, "nvidia/specialized/low_latency")
+    assert _routing._matches_pin(
+        f"{GLM}.nvidia.specialized.low_latency", "nvidia/specialized/low_latency"
+    )
 
     def boom(cfg):
         raise RuntimeError("probe failed")
 
-    info = dataclasses.replace(importlib.import_module(name).MODEL_INFO, supports=boom)
-    monkeypatch.setattr(_routing, "_info", lambda d: info)
-    cfg = _base(GLM)
-    assert "probe failed" in _routing._checked_reasons("", name, cfg, named=False)[0]
-    with pytest.raises(ValueError, match="probe failed"):
-        _routing._checked_reasons("", name, cfg, named=True)
+    accept = dataclasses.replace(
+        importlib.import_module(f"{GLM}.nvidia.specialized.low_latency").MODEL_INFO,
+        speculators={},
+    )
+    infos = {"fam.nvidia.specialized.a": accept, "fam.nvidia.specialized.b": accept}
+    names = list(infos)
+    other_rank = [2, 2]  # rank 1's vote per candidate; 2 (world size) accepts
+    monkeypatch.setattr(_routing, "_info", infos.__getitem__)
+    monkeypatch.setattr(_routing, "family_of", lambda mc: "fam")
+    monkeypatch.setattr(_routing, "route_config", lambda cfg, device: _base(GLM))
+    monkeypatch.setattr(torch.accelerator, "current_device_index", lambda: 0)
+    monkeypatch.setattr(torch.distributed, "get_rank", lambda: 0)
+    monkeypatch.setattr(torch.distributed, "get_world_size", lambda: 2)
+    monkeypatch.setattr(
+        _routing,
+        "_cpu_all_reduce_min",
+        lambda votes: [min(v, o) for v, o in zip(votes, other_rank)],
+    )
+
+    def agree(mode="auto", candidates=names):
+        target = NS(
+            specialized_model=mode,
+            specialized_candidates=candidates,
+            specialized_choice=None,
+            architectures=["Arch"],
+        )
+        return _routing.agree(NS(model_config=target, speculative_config=None))
+
+    assert agree() == names[0]
+    infos[names[0]] = dataclasses.replace(accept, supports=boom)
+    assert agree() == names[1]
+    infos[names[0]] = accept
+    monkeypatch.setenv("VLLM_SPECIALIZED_TEST_DECLINE_RANK", "0:a")
+    assert agree() == names[1]
+    monkeypatch.delenv("VLLM_SPECIALIZED_TEST_DECLINE_RANK")
+    other_rank[0] = 1
+    assert agree() == names[1]
+    with pytest.raises(ValueError, match="a: declined on rank 1"):
+        agree("a", names[:1])
+    other_rank[1] = 1
+    assert agree() == ""
 
 
 def test_model_options(monkeypatch):
@@ -981,10 +1019,10 @@ def test_model_options(monkeypatch):
     cfg = NS(model_config=NS(model_options=given))
     assert options(cfg, Family) == Family(flag=True)
     assert options(cfg, Directory) == Directory(policy=given["policy"])
-    for choice in (f"{GLM}.nvidia.specialized.low_latency", ""):
-        _routing.check_options(GLM, choice, given)
+    for choices in ([f"{GLM}.nvidia.specialized.low_latency"], []):
+        _routing.check_options(GLM, choices, given)
         with pytest.raises(ValueError, match=r"accepted: \['flag', 'policy'\]"):
-            _routing.check_options(GLM, choice, {"polcy": {}})
+            _routing.check_options(GLM, choices, {"polcy": {}})
 
 
 @pytest.mark.parametrize("family", [GLM, MM, DS])
@@ -1028,10 +1066,8 @@ def test_draft_only_directory(monkeypatch):
     info = ModelInfo(supports=lambda cfg: [], speculators={"dspark": "spec:FastDraft"})
     monkeypatch.setattr(_routing, "_info", lambda directory: info)
     monkeypatch.setattr(_routing, "_load", lambda ref, package: FastDraft)
-    assert _routing.reasons("", "fam.nvidia.specialized.draft", _base(GLM)) == []
-    target = NS(
-        specialized_choice="fam.nvidia.specialized.draft", specialized_agreed=True
-    )
+    assert _routing.reasons("fam.nvidia.specialized.draft", _base(GLM)) == []
+    target = NS(specialized_choice="fam.nvidia.specialized.draft")
     spec = NS(method="dspark", draft_model_config=None)
     cfg = NS(model_config=target, speculative_config=spec)
     assert _routing.model_class(cfg, target, Speculator, "Arch") is Speculator

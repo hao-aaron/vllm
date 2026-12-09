@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Declarations core reads before importing model code: `ModelInfo`, the
-`RouteConfig` a directory's `supports` decides on, and `mismatches()`.
+`DeploymentConfig` a directory's `supports` decides on, and `mismatches()`.
 
 Import-light: the only vLLM module a declaration imports.
 """
@@ -12,16 +12,16 @@ from typing import Any
 
 
 @dataclass(frozen=True)
-class RouteConfig:
-    """One deployment, normalized to strings and ints; built in the engine and
-    again on every rank. Hardware facts are None in the engine, so ranks decide."""
+class DeploymentConfig:
+    """One deployment, normalized to strings and ints; built on each rank with
+    that rank's probed hardware."""
 
-    arch: str | None
+    arch: str
     libraries: Mapping[str, str]
     # SMs (NVIDIA) or CUs (AMD) on the rank's GPU.
-    compute_units: int | None
+    compute_units: int
     # Whether the TP group's communicator has an NVLink multicast buffer.
-    nvlink_multicast: bool | None
+    nvlink_multicast: bool
     dtype: str
     max_model_len: int
     checkpoint: str
@@ -119,8 +119,9 @@ class ModelInfo:
     specialized: list[str] = field(default_factory=list)
     # Directory: architecture -> "module:Class" built instead of the general class.
     replaces: dict[str, str] = field(default_factory=dict)
-    # Directory: reasons to decline a deployment; empty accepts.
-    supports: Callable[[RouteConfig], list[str]] | None = None
+    # Directory: reasons to decline a deployment; empty accepts. Runs once per
+    # rank with every field filled.
+    supports: Callable[[DeploymentConfig], list[str]] | None = None
     # Directory: False means `auto` skips it; it runs only when named.
     default_on: bool = False
     # Directory: speculation method -> "module:Class" of its speculator.
@@ -157,8 +158,7 @@ FLAGS = {
     "speculation": "--speculative-config",
     "num_speculative_tokens": "--speculative-config",
 }
-_HARDWARE = frozenset({"arch", "compute_units", "nvlink_multicast"})
-_KEYWORDS = frozenset(RouteConfig.__dataclass_fields__) - {"features", "settings"}
+_KEYWORDS = frozenset(DeploymentConfig.__dataclass_fields__) - {"features", "settings"}
 # Spellings of one KV cache format: "fp8" also matches these.
 _KV_VARIANTS = {"fp8": ("fp8_e4m3",)}
 
@@ -185,10 +185,9 @@ def _describe(want: Any) -> str:
     return f"{', '.join(shown[:-1])} or {shown[-1]}"
 
 
-def mismatches(cfg: RouteConfig, **allowed: Any) -> list[str]:
-    """Reasons `cfg` falls outside `allowed` (RouteConfig field -> allowed
-    values; `model_shape` compares hf_config attributes), naming the flag. A
-    field that is None (hardware in the engine) passes; the ranks decide."""
+def mismatches(cfg: DeploymentConfig, **allowed: Any) -> list[str]:
+    """Reasons `cfg` falls outside `allowed` (DeploymentConfig field -> allowed
+    values; `model_shape` compares hf_config attributes), naming the flag."""
     out: list[str] = []
     for name, want in allowed.items():
         if name == "libraries":
@@ -205,8 +204,6 @@ def mismatches(cfg: RouteConfig, **allowed: Any) -> list[str]:
             raise TypeError(f"mismatches() got an unknown keyword {name!r}")
         else:
             have = getattr(cfg, name)
-            if have is None and name in _HARDWARE:
-                continue
             accepted = want
             if name == "kv_cache_dtype":
                 accepted = set(want).union(

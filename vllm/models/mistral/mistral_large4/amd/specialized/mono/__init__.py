@@ -5,13 +5,13 @@ pure decode steps of 1, 2 or 4 rows (or one DSpark verify block) at TP4 on
 gfx950. Other steps run the general layers.
 """
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 # The kernel's step rows at most (`kernels/kernel.py`: 1 <= S <= 12).
 MAX_ROWS = 12
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     out = mismatches(
         cfg,

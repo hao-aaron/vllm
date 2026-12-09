@@ -4,12 +4,12 @@
 as two persistent FlyDSL launches at TP8, TP all-reduces in-kernel (README.md).
 """
 
-from vllm.models.model_info import ModelInfo, RouteConfig, mismatches
+from vllm.models.model_info import DeploymentConfig, ModelInfo, mismatches
 
 from .common.plan import BLOCKS
 
 
-def supports(cfg: RouteConfig) -> list[str]:
+def supports(cfg: DeploymentConfig) -> list[str]:
     """Reasons this directory declines `cfg`; empty accepts."""
     import vllm.envs as envs
 
