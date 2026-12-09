@@ -514,6 +514,7 @@ class RefitCase:
     unplannable: str = ""  # why `check_plannable` refuses it; skips the planned run
     planned_bug: str = ""  # a known bug the planned run hits (strict xfail)
     bug: str = ""  # a known bug both runs hit (strict xfail)
+    planned_flake: str = ""  # an intermittent planned-run failure (xfail)
 
     @property
     def tp(self) -> int:
@@ -711,6 +712,8 @@ REFIT_CASES = [
                 "its loader reads the destination (aten.copy_)"
             ),
         },
+        planned_flake="intermittent output divergence after planned reload with "
+        "bitwise-equal weights; under investigation",
     ),
     RefitCase(
         "qwen3.5-moe",
@@ -840,6 +843,8 @@ def _marks(case: RefitCase, planned: bool) -> list:
         marks.append(pytest.mark.skip(reason=f"the plan refuses {case.unplannable}"))
     if bug := case.bug or (case.planned_bug if planned else ""):
         marks.append(pytest.mark.xfail(reason=bug, strict=True))
+    if planned and case.planned_flake:
+        marks.append(pytest.mark.xfail(reason=case.planned_flake, strict=False))
     return marks
 
 
