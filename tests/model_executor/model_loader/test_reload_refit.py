@@ -77,7 +77,7 @@ NOT_COMPARED = (
     ".was_aot_compile_fn_loaded_from_disk",
     "._ocp_mx_scheme",
     ".impl._workspace_buffer",  # attention backend scratch
-    # fused collectives' multicast addresses and scratch (Muse Spark, Kimi-K3)
+    # fused collectives' multicast addresses and scratch
     "._mailbox",
     "._cuda_result_addr",
     "._c_pointer",
@@ -509,6 +509,7 @@ class RefitCase:
     fallbacks: dict[str, str] = field(default_factory=dict)
     unplannable: str = ""  # why `check_plannable` refuses it; skips the planned run
     planned_bug: str = ""  # a known bug the planned run hits (strict xfail)
+    bug: str = ""  # a known bug both runs hit (strict xfail)
 
     @property
     def tp(self) -> int:
@@ -570,13 +571,14 @@ SM100 = pytest.mark.skipif(
     not current_platform.is_device_capability_family(100),
     reason="NVFP4/MXFP4 MoE kernels need SM100",
 )
-NIGHTLY_SM100 = (*NIGHTLY, SM100)
+# the Hub download and derived B run within the test's timeout
+CUT_CKPT = (*NIGHTLY, CUT_TIMEOUT)
+CUT_CKPT_SM100 = (*CUT_CKPT, SM100)
 MUSE_SPARK = "Inferact/reload-ci-Muse-Spark-Open-816B-A42B-NVFP4-L2E16"
 MUSE_FALLBACKS = {
     r".*\.mlp\.gate\.weight": "its loader reads the destination (aten.mul_)",
     r".*\.self_attn\.[qk]_proj\.weight": "reshape that copies or reinterprets elements",
 }
-# the fused indexer wk/weights_proj storage of DeepSeek-V3.2-style attention
 FUSED_WK_BUG = (
     "load plan labels writes into a fused storage by its first target: indexer "
     "weights_proj is marked as wk (bake.py Targets.by_storage)"
@@ -645,7 +647,7 @@ REFIT_CASES = [
         "fp8",
         "Inferact/reload-ci-DeepSeek-V3.2-L4E32",
         TP2_EP,
-        marks=NIGHTLY,
+        marks=CUT_CKPT,
         planned_bug=FUSED_WK_BUG,
     ),
     RefitCase(
@@ -653,7 +655,7 @@ REFIT_CASES = [
         "nvfp4",
         "Inferact/reload-ci-DeepSeek-V3.2-NVFP4-L4E32",
         TP2_EP,
-        marks=NIGHTLY_SM100,
+        marks=CUT_CKPT_SM100,
         planned_bug=FUSED_WK_BUG,
     ),
     RefitCase(
@@ -661,7 +663,7 @@ REFIT_CASES = [
         "nvfp4",
         "Inferact/reload-ci-GLM-5.3-NVFP4-L4E16",
         TP2_EP,
-        marks=NIGHTLY_SM100,
+        marks=CUT_CKPT_SM100,
         planned_bug=FUSED_WK_BUG,
     ),
     RefitCase(
@@ -670,7 +672,7 @@ REFIT_CASES = [
         "Inferact/reload-ci-GLM-5.3-Flash-L4E16",
         TP2,
         engine=NO_MM,
-        marks=NIGHTLY,
+        marks=CUT_CKPT,
         planned_bug=FUSED_WK_BUG,
     ),
     RefitCase(
@@ -679,7 +681,7 @@ REFIT_CASES = [
         "Inferact/reload-ci-Inkling-NVFP4-L6E16",
         TP2_EP,
         engine=NO_MM,
-        marks=NIGHTLY_SM100,
+        marks=CUT_CKPT_SM100,
         fallbacks={
             r".*\.experts\.w(13|2)_weight(\.scale)?": (
                 "source slice has a step or is not a box"
@@ -696,7 +698,7 @@ REFIT_CASES = [
         "Inferact/reload-ci-Kimi-K3-L4E32",
         TP2_EP,
         engine=dict(NO_MM, trust_remote_code=True),  # its config's auto_map
-        marks=NIGHTLY_SM100,
+        marks=CUT_CKPT_SM100,
         fallbacks={
             r".*\.self_attn\.[qkv]_conv1d\.weight": (
                 "copies into a tensor that is not a checkpoint tensor"
@@ -711,7 +713,7 @@ REFIT_CASES = [
         "nvfp4",
         "Inferact/reload-ci-Qwen3.8-2.4T-A95B-NVFP4-L4E16",
         TP2_EP,
-        marks=NIGHTLY_SM100,
+        marks=CUT_CKPT_SM100,
         fallbacks=GDN_CONV,
     ),
     RefitCase(
@@ -720,7 +722,7 @@ REFIT_CASES = [
         MUSE_SPARK,
         TP2_EP,
         engine=NO_MM,
-        marks=NIGHTLY_SM100,
+        marks=CUT_CKPT_SM100,
         fallbacks=MUSE_FALLBACKS,
     ),
     RefitCase(
@@ -731,14 +733,9 @@ REFIT_CASES = [
         engine=dict(
             NO_MM, kernel_config={**KERNEL_CONFIG, "moe_backend": "deep_gemm_mega_moe"}
         ),
-        marks=(
-            *NIGHTLY_SM100,
-            pytest.mark.xfail(
-                strict=True,
-                reason="MegaMoE expert storage is not kept across direct reloads "
-                "(https://github.com/vllm-project/vllm/pull/69037)",
-            ),
-        ),
+        marks=CUT_CKPT_SM100,
+        bug="MegaMoE expert storage is not kept across direct reloads "
+        "(https://github.com/vllm-project/vllm/pull/69037)",
         fallbacks=MUSE_FALLBACKS,
     ),
     RefitCase(
@@ -748,14 +745,9 @@ REFIT_CASES = [
         TP2_EP,
         # its per-route normalization has no TRT-LLM BF16 MoE path
         engine=dict(kernel_config={**KERNEL_CONFIG, "moe_backend": "triton"}),
-        marks=(
-            *NIGHTLY,
-            pytest.mark.xfail(
-                strict=True,
-                reason="ErgoResidual rebinds its coefficient buffers on reload "
-                "(https://github.com/vllm-project/vllm/pull/72249)",
-            ),
-        ),
+        marks=CUT_CKPT,
+        bug="ErgoResidual rebinds its coefficient buffers on reload "
+        "(https://github.com/vllm-project/vllm/pull/72249)",
         fallbacks={
             r".*\.feed_forward\.expert_output_norm\.scale": (
                 "__getitem__ that copies or reinterprets elements"
@@ -768,36 +760,31 @@ REFIT_CASES = [
         "Inferact/reload-ci-MiniMax-M3.1-Flash-L4E16",
         TP2_EP,
         engine=NO_MM,
-        marks=(
-            *NIGHTLY_SM100,
-            pytest.mark.xfail(
-                strict=True,
-                reason="TRT-LLM NVFP4 experts keep _gemm1_{clamp_limit,beta}_unfolded "
-                "outside kept_constants; reload reallocates them "
-                "(https://github.com/vllm-project/vllm/pull/72546)",
-            ),
-        ),
+        marks=CUT_CKPT_SM100,
+        bug="TRT-LLM NVFP4 experts keep _gemm1_{clamp_limit,beta}_unfolded "
+        "outside kept_constants; reload reallocates them "
+        "(https://github.com/vllm-project/vllm/pull/72546)",
     ),
     RefitCase(
         "deepseek-v4",
         "fp8-mxfp4",
         "Inferact/reload-ci-DeepSeek-V4-Pro-L4E16",
         TP2_EP,
-        marks=NIGHTLY_SM100,
+        marks=CUT_CKPT_SM100,
     ),
     RefitCase(
         "deepseek-v41",
         "fp8-mxfp4",
         "Inferact/reload-ci-DeepSeek-V4.1-Flash-L22E16",
         TP2_EP,
-        marks=NIGHTLY_SM100,
+        marks=CUT_CKPT_SM100,
     ),
     RefitCase(
         "beam",
         "nvfp4",
         "Inferact/reload-ci-Beam-1.0-501B-A23B-NVFP4-L6E32",
         TP2_EP,
-        marks=NIGHTLY_SM100,
+        marks=CUT_CKPT_SM100,
     ),
 ]
 
@@ -839,8 +826,8 @@ def _marks(case: RefitCase, planned: bool) -> list:
         marks.append(pytest.mark.distributed(num_gpus=case.num_gpus))
     if planned and case.unplannable:
         marks.append(pytest.mark.skip(reason=f"the plan refuses {case.unplannable}"))
-    if planned and case.planned_bug:
-        marks.append(pytest.mark.xfail(reason=case.planned_bug, strict=True))
+    if bug := case.bug or (case.planned_bug if planned else ""):
+        marks.append(pytest.mark.xfail(reason=bug, strict=True))
     return marks
 
 

@@ -178,7 +178,7 @@ steps:
   key: weight-reload-refit-2gpu
   automatic_shard: true
   optional: true
-  timeout_in_minutes: 45
+  timeout_in_minutes: 180
   source_file_dependencies: *weight-reload-refit-nightly-deps
   working_dir: "/vllm-workspace/"
   commands:
