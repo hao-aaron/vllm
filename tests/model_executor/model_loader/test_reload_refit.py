@@ -83,6 +83,10 @@ NOT_COMPARED = (
     "._c_pointer",
     "._pointer",
     ".gemm_rs_ar.partial",
+    # DeepSeek-V4.1's replay outputs, Engram staging rows and table addresses
+    "._break_outputs",
+    ".engram.staged_rows",
+    "._view_src",
 )
 SCALARS = (bool, int, float, str, type(None), enum.Enum)
 # engine and model configs (below, also any PreTrainedConfig): same in both
@@ -778,6 +782,14 @@ REFIT_CASES = [
         "Inferact/reload-ci-DeepSeek-V4.1-Flash-L22E16",
         TP2_EP,
         marks=CUT_CKPT_SM100,
+        fallbacks={
+            r"layers\.\d+\.(attn|engram|ffn\.shared_experts)\..*\.scale": (
+                "applies unsqueeze.default to it"
+            ),
+            r"layers\.\d+\.attn\.w(o_a|q_b)\.weight": (
+                "its loader reads the destination (aten.index_select)"
+            ),
+        },
     ),
     RefitCase(
         "beam",
