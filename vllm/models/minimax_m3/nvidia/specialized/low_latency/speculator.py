@@ -17,7 +17,9 @@ class LowLatencyDSpark(DSparkSpeculator):
         return {"fused sampler": bool(getattr(self.model, "_sampler_ran", False))}
 
     def warmup(self) -> None:
+        super().warmup()
         # Collective; after the target's warmup.
-        sampler = getattr(self.model, "sampler", None)
+        self.model.build_fast_path()
+        sampler = self.model.sampler
         if sampler is not None and self.num_speculative_steps:
             sampler.warm_up(int(self.num_speculative_steps))

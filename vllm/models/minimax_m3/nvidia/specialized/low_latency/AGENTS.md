@@ -56,8 +56,8 @@ off (fp8 KV + fp8 index cache), not the recipe's NVFP4 default.
 | --- | --- |
 | `__init__.py` | Declaration: `supports()` and `MODEL_INFO` (import-light: `vllm.models.model_info`, the standard library and `config.py`'s constants) |
 | `config.py` | Row caps, `DecodeConfig` (query length, cache dtypes), `decode_config()`; standard library only at import, since the declaration reads it |
-| `model.py` | `LowLatencyMiniMaxM3`: the general language model plus the executor and peer target logits (built in `process_weights_after_loading()`, warmed up in `warmup()`) |
-| `speculator.py` | `LowLatencyDSpark`: the general DSpark speculator with `draft_model_class` set to the draft below; its `warmup()` compiles the fused sampler |
+| `model.py` | `LowLatencyMiniMaxM3`: the general language model plus the executor and peer target logits (built and warmed up in `warmup()`) |
+| `speculator.py` | `LowLatencyDSpark`: the general DSpark speculator with `draft_model_class` set to the draft below; its `warmup()` builds the draft's fast path (`build_fast_path()`) and compiles the fused sampler |
 | `draft.py` | `LowLatencyMiniMaxM3DSpark`: the general DSpark draft model plus the fused Markov sampler (`sample_sequential`, a draft hook DSpark probes, so it stays on the draft) and the TP-split context projection (`combine_hidden_states`) |
 | `stages.py` | The stage interface: one ABC per stage, with tensor shapes and dtypes; `Stages` (implementations per stage) and `StepStages` (one per stage, for a step) |
 | `stock.py` | Every stage on the ops the stock layers run (the stock-op chain) |

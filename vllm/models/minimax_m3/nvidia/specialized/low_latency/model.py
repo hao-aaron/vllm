@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """The low-latency MiniMax-M3.1 language model: the general class plus a decode
-executor built from the processed weights, run inside FULL decode graphs."""
+executor built in warmup, run inside FULL decode graphs."""
 
 from typing import TYPE_CHECKING, Any
 
@@ -27,14 +27,16 @@ class LowLatencyMiniMaxM3(MiniMaxM3SparseForCausalLM):
     _decode: SpecializedDecode | None = None
     _peer_logits = None
 
-    def process_weights_after_loading(self) -> None:
-        super().process_weights_after_loading()
-        # Built once: no deployment with weight reload routes here. Collective, on
-        # every rank in the same order: the executor, then the peer logits.
+    def warmup(self) -> None:
+        super().warmup()
+        # Collective, once, on every rank in the same order: the executor, the
+        # peer logits, then their warm-ups.
         if self._decode is not None:
             return
-        cfg = decode_config(get_current_vllm_config())
-        self._decode = SpecializedDecode.for_target(self.model, cfg, self.lm_head)
+        vllm_config = get_current_vllm_config()
+        self._decode = SpecializedDecode.for_target(
+            self.model, decode_config(vllm_config), self.lm_head
+        )
         reason = peer_logits_unsupported(self.lm_head, self.logits_processor)
         if reason:
             logger.info("Target logits stay gathered: %s.", reason)
@@ -45,12 +47,7 @@ class LowLatencyMiniMaxM3(MiniMaxM3SparseForCausalLM):
                 MAX_REQUESTS * (1 + MAX_SPECULATIVE_TOKENS),
                 "target_logits",
             )
-
-    def warmup(self) -> None:
-        super().warmup()
-        # Collective: the executor's kernels, then the peer logits.
-        if self._decode is not None:
-            warm_up(self._decode, get_current_vllm_config())
+        warm_up(self._decode, vllm_config)
         if self._peer_logits is not None:
             self._peer_logits.warm_up()
 

@@ -656,7 +656,7 @@ def _patch_norms(model: nn.Module) -> int:
     return count
 
 
-def build_drafter(model: nn.Module, vllm_config: Any) -> FusedMarkovSampler | None:
+def build_drafter(model: nn.Module) -> FusedMarkovSampler:
     """The fused Markov sampler of a MiniMax-M3 DSpark draft model, with its
     hidden-size norms on the row kernel and fused with their MXFP8 quantize."""
     logger.info(

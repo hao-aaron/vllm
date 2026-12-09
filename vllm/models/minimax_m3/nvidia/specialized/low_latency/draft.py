@@ -7,7 +7,6 @@ from typing import Any
 
 import torch
 
-from vllm.config import get_current_vllm_config
 from vllm.logger import init_logger
 from vllm.models.minimax_m3.nvidia.dspark import MiniMaxM3DSparkForCausalLM
 from vllm.models.model import Model
@@ -18,15 +17,15 @@ logger = init_logger(__name__)
 
 
 class LowLatencyMiniMaxM3DSpark(Model, MiniMaxM3DSparkForCausalLM):
-    # Warmed up by the speculator (`LowLatencyDSpark.warmup`).
+    # Built and warmed up by the speculator (`LowLatencyDSpark.warmup`).
     sampler: FusedMarkovSampler | None = None
     _sampler_ran = False
     _context_fc: ShardedContextFc | None = None
 
-    def process_weights_after_loading(self) -> None:
-        super().process_weights_after_loading()
+    def build_fast_path(self) -> None:
+        """The fused sampler, norms and TP-split context projection; once."""
         if self.sampler is None:
-            self.sampler = build_drafter(self, get_current_vllm_config())
+            self.sampler = build_drafter(self)
             self._context_fc = ShardedContextFc(self, super().combine_hidden_states)
 
     def sample_sequential(
