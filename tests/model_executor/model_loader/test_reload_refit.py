@@ -77,6 +77,10 @@ NOT_COMPARED = (
     ".was_aot_compile_fn_loaded_from_disk",
     "._ocp_mx_scheme",
     ".impl._workspace_buffer",  # attention backend scratch
+    # multicast collectives' addresses (Muse Spark's fused norms)
+    "._mailbox",
+    "._cuda_result_addr",
+    "._c_pointers_cache",
 )
 SCALARS = (bool, int, float, str, type(None), enum.Enum)
 # engine and model configs (below, also any PreTrainedConfig): same in both
@@ -363,9 +367,11 @@ def _perturb(t: torch.Tensor, offsets: dict) -> torch.Tensor:
                 offset = torch.tensor(1 + next(step) / 64, dtype=t.dtype).item()
             used.add(offset)
             b = b + offset
-    elif t.is_floating_point() and torch.equal(_raw(b), _raw(t)):
-        # a constant 8-bit float (e.g. a UE8M0 scale): flip its lowest bit
-        b = (t.view(torch.uint8) ^ 1).view(t.dtype)
+    elif t.element_size() == 1 and t.is_floating_point() and _raw(b).equal(_raw(t)):
+        # e.g. a constant UE8M0 scale: flip bit 0, or bit 1 where that is NaN/inf
+        u = t.view(torch.uint8)
+        b = torch.where((u ^ 1).view(t.dtype).float().isfinite(), u ^ 1, u ^ 2)
+        b = b.view(t.dtype)
     return b
 
 
@@ -555,23 +561,24 @@ CUT_QWEN3_MOE = dict(reduce=(2, 16), marks=(CUT_TIMEOUT,))  # top-8
 # cut to sliding and full attention, on the TRT-LLM MXFP4 MoE
 GPT_OSS_CUT = dict(reduce=(2, 8), engine=TRTLLM_MOE)
 NO_MM = {"limit_mm_per_prompt": {"image": 0, "video": 0}}
+# the GDN conv1d loader's `view` is not traced as one
+GDN_CONV = {r".*\.linear_attn\.conv1d\.weight": "applies view.default to it"}
 
-# checkpoints cut ahead of time to their first layers and routed experts (real
-# names, quantization and values), under this root until hosted on the Hub
-CUT_ROOT = os.environ.get("VLLM_RELOAD_CI_CKPTS", "")
-PRECUT = (
-    *NIGHTLY,
-    pytest.mark.skipif(not CUT_ROOT, reason="VLLM_RELOAD_CI_CKPTS is unset"),
-)
 SM100 = pytest.mark.skipif(
     not current_platform.is_device_capability_family(100),
     reason="NVFP4/MXFP4 MoE kernels need SM100",
 )
-PRECUT_SM100 = (*PRECUT, SM100)
-
-
-def _precut(name: str) -> str:
-    return os.path.join(CUT_ROOT, name)
+NIGHTLY_SM100 = (*NIGHTLY, SM100)
+MUSE_SPARK = "Inferact/reload-ci-Muse-Spark-Open-816B-A42B-NVFP4-L2E16"
+MUSE_FALLBACKS = {
+    r".*\.mlp\.gate\.weight": "its loader reads the destination (aten.mul_)",
+    r".*\.self_attn\.[qk]_proj\.weight": "reshape that copies or reinterprets elements",
+}
+# the fused indexer wk/weights_proj storage of DeepSeek-V3.2-style attention
+FUSED_WK_BUG = (
+    "load plan labels writes into a fused storage by its first target: indexer "
+    "weights_proj is marked as wk (bake.py Targets.by_storage)"
+)
 
 
 REFIT_CASES = [
@@ -611,8 +618,7 @@ REFIT_CASES = [
         # the cut downloads 24 GB before the engines start
         marks=(*NIGHTLY, CUT_TIMEOUT),
         reduce=(4, 32),
-        # the GDN conv1d loader's `view` is not traced as one
-        fallbacks={r".*\.linear_attn\.conv1d\.weight": "applies view.default to it"},
+        fallbacks=GDN_CONV,
     ),
     # two GPUs
     RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8, TP2),
@@ -630,97 +636,158 @@ REFIT_CASES = [
     RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8, TP2_EP_EPLB, unplannable="EPLB"),
     RefitCase("qwen3-moe", "fp8-block", f"{QWEN3_MOE}-FP8", TP2_EP, **CUT_QWEN3_MOE),
     RefitCase("gpt-oss", "mxfp4", GPT_OSS, TP2_EP, **GPT_OSS_CUT),
-    # precut, two GPUs
+    # checkpoints cut to their first layers and routed experts, with real names,
+    # quantization and values; two GPUs
     RefitCase(
         "deepseek-v32",
         "fp8",
-        _precut("deepseek-ai--DeepSeek-V3.2-L4-E32"),
+        "Inferact/reload-ci-DeepSeek-V3.2-L4E32",
         TP2_EP,
-        marks=PRECUT,
+        marks=NIGHTLY,
+        planned_bug=FUSED_WK_BUG,
     ),
     RefitCase(
         "deepseek-v32",
         "nvfp4",
-        _precut("nvidia--DeepSeek-V3.2-NVFP4-L4-E32"),
+        "Inferact/reload-ci-DeepSeek-V3.2-NVFP4-L4E32",
         TP2_EP,
-        marks=PRECUT_SM100,
+        marks=NIGHTLY_SM100,
+        planned_bug=FUSED_WK_BUG,
     ),
     RefitCase(
         "glm-moe-dsa",
         "nvfp4",
-        _precut("nvidia--GLM-5.3-NVFP4-L4-E16"),
+        "Inferact/reload-ci-GLM-5.3-NVFP4-L4E16",
         TP2_EP,
-        marks=PRECUT_SM100,
+        marks=NIGHTLY_SM100,
+        planned_bug=FUSED_WK_BUG,
     ),
     RefitCase(
         "glm5-next",
         "fp8",
-        _precut("zai-org--GLM-5.3-Flash-L4-E16"),
+        "Inferact/reload-ci-GLM-5.3-Flash-L4E16",
         TP2,
         engine=NO_MM,
-        marks=PRECUT,
+        marks=NIGHTLY,
+        planned_bug=FUSED_WK_BUG,
     ),
     RefitCase(
         "inkling",
         "nvfp4",
-        _precut("thinkingmachines--Inkling-NVFP4-L6-E16"),
+        "Inferact/reload-ci-Inkling-NVFP4-L6E16",
         TP2_EP,
         engine=NO_MM,
-        marks=PRECUT_SM100,
+        marks=NIGHTLY_SM100,
+        fallbacks={
+            r".*\.experts\.w(13|2)_weight(\.scale)?": (
+                "source slice has a step or is not a box"
+            ),
+            r".*\.experts\.w(13|2)_weight\.input_amax": (
+                "its loader reads tensor values (.item(), bool(), ...)"
+            ),
+            r".*\.experts\.w(13|2)_weight\.scale2": "applies expand.default to it",
+        },
     ),
     RefitCase(
         "kimi-k3",
         "mxfp4",
-        _precut("moonshotai--Kimi-K3-L4-E32"),
+        "Inferact/reload-ci-Kimi-K3-L4E32",
         TP2_EP,
-        engine=NO_MM,
-        marks=PRECUT_SM100,
+        engine=dict(NO_MM, trust_remote_code=True),  # its config's auto_map
+        marks=NIGHTLY_SM100,
     ),
     RefitCase(
         "qwen3.5-moe",
         "nvfp4",
-        _precut("Inferact--Qwen3.8-2.4T-A95B-NVFP4-L4-E16"),
+        "Inferact/reload-ci-Qwen3.8-2.4T-A95B-NVFP4-L4E16",
         TP2_EP,
-        marks=PRECUT_SM100,
+        marks=NIGHTLY_SM100,
+        fallbacks=GDN_CONV,
     ),
     RefitCase(
         "muse-spark",
         "nvfp4",
-        _precut("meta-models--Muse-Spark-Open-816B-A42B-NVFP4-L2-E16"),
+        MUSE_SPARK,
         TP2_EP,
         engine=NO_MM,
-        marks=PRECUT_SM100,
+        marks=NIGHTLY_SM100,
+        fallbacks=MUSE_FALLBACKS,
+    ),
+    RefitCase(
+        "muse-spark",
+        "nvfp4-megamoe",
+        MUSE_SPARK,
+        TP2_EP,
+        engine=dict(
+            NO_MM, kernel_config={**KERNEL_CONFIG, "moe_backend": "deep_gemm_mega_moe"}
+        ),
+        marks=(
+            *NIGHTLY_SM100,
+            pytest.mark.xfail(
+                strict=True,
+                reason="MegaMoE expert storage is not kept across direct reloads "
+                "(https://github.com/vllm-project/vllm/pull/69037)",
+            ),
+        ),
+        fallbacks=MUSE_FALLBACKS,
     ),
     RefitCase(
         "ergo",
         "bf16",
-        _precut("Amazon-FMR--Ergo-bf16-L4-E16"),
+        "Inferact/reload-ci-Ergo-bf16-L4E16",
         TP2_EP,
         # its per-route normalization has no TRT-LLM BF16 MoE path
         engine=dict(kernel_config={**KERNEL_CONFIG, "moe_backend": "triton"}),
-        marks=PRECUT,
+        marks=(
+            *NIGHTLY,
+            pytest.mark.xfail(
+                strict=True,
+                reason="ErgoResidual rebinds its coefficient buffers on reload "
+                "(https://github.com/vllm-project/vllm/pull/72249)",
+            ),
+        ),
+        fallbacks={
+            r".*\.feed_forward\.expert_output_norm\.scale": (
+                "__getitem__ that copies or reinterprets elements"
+            )
+        },
     ),
     RefitCase(
         "minimax-m3",
         "mxfp8-nvfp4",
-        _precut("MiniMaxAI--MiniMax-M3.1-Flash-L4-E16"),
+        "Inferact/reload-ci-MiniMax-M3.1-Flash-L4E16",
         TP2_EP,
         engine=NO_MM,
-        marks=PRECUT_SM100,
+        marks=(
+            *NIGHTLY_SM100,
+            pytest.mark.xfail(
+                strict=True,
+                reason="TRT-LLM NVFP4 experts keep _gemm1_{clamp_limit,beta}_unfolded "
+                "outside kept_constants; reload reallocates them "
+                "(https://github.com/vllm-project/vllm/pull/72546)",
+            ),
+        ),
     ),
     RefitCase(
         "deepseek-v4",
         "fp8-mxfp4",
-        _precut("deepseek-ai--DeepSeek-V4-Pro-L4-E16"),
+        "Inferact/reload-ci-DeepSeek-V4-Pro-L4E16",
         TP2_EP,
-        marks=PRECUT_SM100,
+        marks=NIGHTLY_SM100,
+    ),
+    RefitCase(
+        "deepseek-v41",
+        "fp8-mxfp4",
+        "Inferact/reload-ci-DeepSeek-V4.1-Flash-L22E16",
+        TP2_EP,
+        marks=NIGHTLY_SM100,
     ),
     RefitCase(
         "beam",
         "nvfp4",
-        _precut("reflection--Beam-1.0-501B-A23B-NVFP4-L6-E32"),
+        "Inferact/reload-ci-Beam-1.0-501B-A23B-NVFP4-L6E32",
         TP2_EP,
-        marks=PRECUT_SM100,
+        marks=NIGHTLY_SM100,
     ),
 ]
 
