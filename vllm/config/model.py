@@ -389,13 +389,17 @@ class ModelConfig:
     hip platforms are supported)."""
     specialized_model: str = "auto"
     """Which specialized implementation runs: `auto` (route on the deployment),
-    `off` (always the general model), `require` (fail unless one qualifies), or
-    a specialized directory name to pin."""
-    specialized_choice: str | None = None
-    """Set by routing: module of the chosen specialized directory, "" for the
-    general model, None before routing."""
-    specialized_verified: bool = False
-    """Set once routing has re-checked the choice on the resolved config."""
+    `off` (always the general model), or a specialized directory name, which
+    applies its preset and fails startup if it declines."""
+    model_options: dict[str, Any] = field(default_factory=dict)
+    """Settings for the options classes the family's general models and
+    specialized directories declare in `MODEL_INFO`, e.g. `{"policy": {...}}`."""
+    specialized_candidates: list[str] | None = None
+    """Set by the engine's routing filter: modules of the specialized directories
+    the ranks choose from, in priority order; None before routing."""
+    specialized_choice: str | None = field(default=None, init=False)
+    """Set once the ranks agree: module of the directory every rank runs, "" for
+    the general model; copies made afterwards skip the agreement."""
     sleep_preserve_parameter_names: list[str] = field(default_factory=list)
     """Parameter-name globs to preserve across level-2 sleep.
     Use target globs for frozen Engram table weights and scales omitted by the
@@ -776,8 +780,8 @@ class ModelConfig:
 
         # Backend pooling classes wrap encoders and decoders, so default per model
         if (
-            model_info.is_pooling_model
-            and not model_info.supports_multimodal
+            "pooling" in model_info.tasks
+            and "multimodal" not in model_info.features
             and self.using_transformers_backend()
         ):
             from vllm.model_executor.models.transformers.utils import (
@@ -785,9 +789,7 @@ class ModelConfig:
             )
 
             seq_pooling_type = get_default_seq_pooling_type(self)
-            self._model_info = replace(
-                model_info, default_seq_pooling_type=seq_pooling_type
-            )
+            self._model_info = replace(model_info, seq_pooling=seq_pooling_type)
 
         # Set default tokenizer modes based on model architecture
         if self.tokenizer_mode == "auto":
@@ -841,11 +843,11 @@ class ModelConfig:
                         setattr(self.pooler_config, k, v)
                         pooler_config_sources[k] = "sentence_transformers"
 
-            default_seq_pooling_type = self._model_info.default_seq_pooling_type
+            default_seq_pooling_type = self._model_info.seq_pooling
             if self.pooler_config.seq_pooling_type is None:
                 self.pooler_config.seq_pooling_type = default_seq_pooling_type
                 pooler_config_sources["seq_pooling_type"] = "model_default"
-            default_tok_pooling_type = self._model_info.default_tok_pooling_type
+            default_tok_pooling_type = self._model_info.tok_pooling
             if self.pooler_config.tok_pooling_type is None:
                 self.pooler_config.tok_pooling_type = default_tok_pooling_type
                 pooler_config_sources["tok_pooling_type"] = "model_default"
@@ -877,13 +879,13 @@ class ModelConfig:
             logger.info("Encoder-decoder model detected, disabling mm processor cache.")
 
         # Init multimodal config if needed
-        if self._model_info.supports_multimodal:
+        if "multimodal" in self._model_info.features:
             self.hf_image_processor_config = get_hf_image_processor_config(
                 self.model, hf_token=self.hf_token, revision=self.revision
             )
             if (
                 mm_encoder_tp_mode == "data"
-                and not self._model_info.supports_multimodal_encoder_tp_data
+                and "mm_encoder_tp_data" not in self._model_info.features
             ):
                 logger.warning_once(
                     "This model does not support `--mm-encoder-tp-mode data`. "
@@ -930,7 +932,7 @@ class ModelConfig:
             self.multimodal_config = MultiModalConfig(**mm_config_kwargs)  # type: ignore[arg-type]
 
             pruning_spec = self.multimodal_config.get_video_pruning_spec()
-            supported_pruning = self._model_info.supported_video_pruning_methods
+            supported_pruning = self._model_info.video_pruning_methods
             if (
                 pruning_spec is not None
                 and supported_pruning
@@ -938,7 +940,7 @@ class ModelConfig:
             ):
                 raise ValueError(
                     f"Video pruning method '{pruning_spec[0]}' is not "
-                    f"supported by {self._model_info.architecture} "
+                    f"supported by {self.architecture} "
                     f"(supported methods: {supported_pruning})."
                 )
 
@@ -1143,7 +1145,7 @@ class ModelConfig:
                 mm_device_do_normalize = False
             else:
                 mm_device_do_normalize = (
-                    self._model_info.supports_mm_device_do_normalize
+                    "mm_device_normalize" in self._model_info.features
                 )
                 logger.debug(
                     "mm_device_do_normalize is %s by default.",
@@ -1160,7 +1162,7 @@ class ModelConfig:
 
             if (
                 mm_device_do_normalize
-                and not self._model_info.supports_mm_device_do_normalize
+                and "mm_device_normalize" not in self._model_info.features
             ):
                 logger.warning(
                     "Model does not support mm_device_do_normalize, "
@@ -1215,7 +1217,7 @@ class ModelConfig:
 
     def using_transformers_backend(self) -> bool:
         """Check if the model is using the Transformers modeling backend class."""
-        used_cls = self._model_info.architecture
+        used_cls = self.registry.class_name(self._architecture, self)
         transformers_backend_cls = self._get_transformers_backend_cls()
         return used_cls == transformers_backend_cls
 
@@ -1601,6 +1603,15 @@ class ModelConfig:
         if parallel_config.enable_expert_parallel:
             self._verify_with_expert_parallelism()
 
+        if (
+            parallel_config.enable_eplb
+            and self.runner_type != "draft"
+            and "eplb" not in self._model_info.features
+        ):
+            raise ValueError(
+                f"EPLB is not supported for {self.architecture} ({self.model}): "
+                "its model doesn't declare `eplb`. Run it without --enable-eplb."
+            )
         self.verify_eplb_config(parallel_config)
 
         pipeline_parallel_size = parallel_config.pipeline_parallel_size
@@ -2124,7 +2135,7 @@ class ModelConfig:
 
     @property
     def is_multimodal_raw_input_only_model(self) -> bool:
-        return self._model_info.supports_multimodal_raw_input_only
+        return "mm_raw_only" in self._model_info.inputs
 
     @property
     def supports_multimodal_inputs(self) -> bool:
@@ -2132,7 +2143,7 @@ class ModelConfig:
 
     @property
     def requires_raw_input_tokens(self) -> bool:
-        return self._model_info.requires_raw_input_tokens
+        return "raw_tokens" in self._model_info.inputs
 
     @property
     def score_type(self) -> ScoreType:
@@ -2154,19 +2165,19 @@ class ModelConfig:
 
     @property
     def is_pp_supported(self) -> bool:
-        return self._model_info.supports_pp
+        return "pp" in self._model_info.features
 
     @property
     def is_lora_supported(self) -> bool:
-        return self._model_info.supports_lora
+        return "lora" in self._model_info.features
 
     @property
     def is_attention_free(self) -> bool:
-        return self._model_info.is_attention_free
+        return self._model_info.kind == "attention_free"
 
     @property
     def is_hybrid(self) -> bool:
-        if not self._model_info.is_hybrid:
+        if self._model_info.kind != "hybrid":
             return False
         # Handle granite-4.0-micro case which uses hybrid config but does not
         # actually contain any non-attention layers.
@@ -2181,7 +2192,7 @@ class ModelConfig:
 
     @property
     def supports_kv_cache_grouping(self) -> bool:
-        return self._model_info.supports_kv_cache_grouping
+        return "kv_cache_grouping" in self._model_info.features
 
     @property
     def has_inner_state(self):
@@ -2201,7 +2212,7 @@ class ModelConfig:
 
     @property
     def supports_replayssm(self) -> bool:
-        return self._model_info.supports_replayssm
+        return "replayssm" in self._model_info.features
 
     @property
     def use_mla(self) -> bool:
@@ -2321,7 +2332,7 @@ class ModelConfig:
     def attn_type(self) -> AttnTypeStr:
         """Determine the attention type based on model configuration."""
         if self.pooler_config is not None:
-            seq_pooling_type = self._model_info.default_seq_pooling_type
+            seq_pooling_type = self._model_info.seq_pooling
             if seq_pooling_type == "CLS":
                 return "encoder_only"
             else:

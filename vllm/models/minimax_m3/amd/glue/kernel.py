@@ -50,7 +50,7 @@ MI355X TP4; options measured and left off: rowvec, agdefer, rnorm, prepoll outsi
 mode: 0 = load only (compile), 1 = full residual (every row on every rank), 2 = residual
 sharded by owner rows.
 
-Lamport transport (specialized_decode/mono/lamport.py): a payload is its own flag. The
+Lamport transport (glue/lamport.py): a payload is its own flag. The
 inboxes (peer buffer past the tagged halves, two parities by epoch & 1) hold the
 sentinel 0xFFFF in every half-word until a push lands; a reader re-loads until none of
 the half-words it uses is the sentinel, and the CTA re-arms them after a barrier at its
@@ -59,7 +59,7 @@ Numerics are the tagged build's: the same rank-order sums, the same row-stage la
 layout (outputs bitwise equal to the tagged kernel's).
 
 Sync, tags, the device-side epoch and fail-stop are the upstream M3 monokernel's
-(specialized_decode/mono/sync.py, deepseek_v41 mono/common): every wait (tagged pair,
+(glue/sync.py, common/amd/flydsl): every wait (tagged pair,
 triple or Lamport slot) is bounded by WAIT_TICKS; a timeout sets the error record [1,
 rank, epoch, site] on every rank and every waiter that sees it gives up."""
 
@@ -73,7 +73,7 @@ from flydsl.expr import const_expr, gpu, range_constexpr, rocdl
 from flydsl.expr import math as fmath
 from flydsl.expr.typing import Int32, Int64, T, as_ir_value
 
-from vllm.models.deepseek_v41.amd.mono.common.ops import (
+from vllm.models.common.amd.flydsl.ops import (
     bf2_f32,
     bf16_pair,
     bf16_round,
@@ -88,7 +88,7 @@ from vllm.models.deepseek_v41.amd.mono.common.ops import (
     peer_bases,
     traced,
 )
-from vllm.models.deepseek_v41.amd.mono.common.plan import (
+from vllm.models.common.amd.flydsl.plan import (
     BLOCKS,
     THREADS,
     WAVES,
@@ -96,10 +96,10 @@ from vllm.models.deepseek_v41.amd.mono.common.plan import (
     pair_layout,
     sel,
 )
-from vllm.models.deepseek_v41.amd.mono.common.sync import Addr, Space, preg, sreg
-from vllm.models.minimax_m3.amd.specialized_decode.mono import lamport as lp
-from vllm.models.minimax_m3.amd.specialized_decode.mono import sync as msync
-from vllm.models.minimax_m3.amd.specialized_decode.mono.sync import (
+from vllm.models.common.amd.flydsl.sync import Addr, Space, preg, sreg
+from vllm.models.minimax_m3.amd.glue import lamport as lp
+from vllm.models.minimax_m3.amd.glue import sync as msync
+from vllm.models.minimax_m3.amd.glue.sync import (
     WAIT_TICKS,
     Mailbox,
     cta_sync,
@@ -790,7 +790,7 @@ def stage_rs_reduce(c, task):
 # finished this launch (it needs this rank's next pushes), i.e. after the re-arm stores
 # completed at the kernel boundary. The consumers re-arm at their CTA's end, off the
 # critical path (re-arming twice measured no change). Loads, stores and sentinel helpers
-# of the common Lamport inbox (specialized_decode/mono/lamport.py).
+# of the common Lamport inbox (glue/lamport.py).
 lp_ld32, lp_ld64, lp_st16 = lp.ld32, lp.ld64, lp.st16
 lp_sent, lp_canon, lp_triple_off = lp.sent_mask, lp.canon, lp.triple_off
 

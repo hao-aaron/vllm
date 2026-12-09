@@ -5,9 +5,8 @@
 `LongcatFlashNgramForCausalLM` is LongCat-Flash (MLA dual-attention +
 zero-expert MoE + YaRN) plus an n-gram embedding input layer: each position's
 embedding fuses the token embedding with hashed embeddings of the preceding
-`n` tokens. That per-request token history is isolated in a Model-Runner-V2
-`LongcatNgramModelState` (mirroring `DiffusionGemmaModelState`), so
-`get_model_state_cls` makes the model MRV2-only.
+`n` tokens. That per-request token history lives in the model's Model Runner
+V2 hooks, so the model is MRV2-only.
 """
 
 from collections.abc import Iterable
@@ -25,9 +24,9 @@ from vllm.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
     VocabParallelEmbedding,
 )
+from vllm.models.model import Model
 from vllm.v1.core.sched.output import NewRequestData
 from vllm.v1.worker.gpu.input_batch import InputBatch
-from vllm.v1.worker.gpu.model_states.default import DefaultModelState
 from vllm.v1.worker.gpu.states import RequestState
 
 from .interfaces import SupportsLoRA, SupportsPP
@@ -196,7 +195,7 @@ class FlashNgramModel(FlashModel):
         return loaded
 
 
-class LongcatFlashNgramForCausalLM(nn.Module, SupportsLoRA, SupportsPP):
+class LongcatFlashNgramForCausalLM(Model, SupportsLoRA, SupportsPP):
     """LongCat-Flash-Lite for causal LM (n-gram embedding)."""
 
     # MTP weights are not part of this model.
@@ -212,6 +211,7 @@ class LongcatFlashNgramForCausalLM(nn.Module, SupportsLoRA, SupportsPP):
         config = vllm_config.model_config.hf_config
         self.config = config
         self.quant_config = vllm_config.quant_config
+        self.model_dtype = vllm_config.model_config.dtype
 
         self.model = FlashNgramModel(
             vllm_config=vllm_config, prefix=maybe_prefix(prefix, "model")
@@ -230,10 +230,6 @@ class LongcatFlashNgramForCausalLM(nn.Module, SupportsLoRA, SupportsPP):
             self.model.make_empty_intermediate_tensors
         )
 
-    @staticmethod
-    def get_model_state_cls() -> type["LongcatNgramModelState"]:
-        return LongcatNgramModelState
-
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)
 
@@ -244,7 +240,7 @@ class LongcatFlashNgramForCausalLM(nn.Module, SupportsLoRA, SupportsPP):
         intermediate_tensors=None,
         inputs_embeds: torch.Tensor | None = None,
     ):
-        # inputs_embeds is produced by LongcatNgramModelState.prepare_inputs.
+        # inputs_embeds is produced by prepare_inputs.
         return self.model(input_ids, positions, intermediate_tensors, inputs_embeds)
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
@@ -259,43 +255,30 @@ class LongcatFlashNgramForCausalLM(nn.Module, SupportsLoRA, SupportsPP):
         loader = AutoWeightsLoader(self)
         return loader.load_weights(weights, mapper=self.hf_to_vllm_mapper)
 
-
-class LongcatNgramModelState(DefaultModelState):
     # prepare_inputs builds its own inputs_embeds from n-gram token embeddings.
     supports_prompt_embeds = False
 
-    """Per-request n-gram token history for LongCat-Flash-Lite.
-
-    Maintains a small CPU-side per-slot context (last `n-1` processed tokens)
-    and a persistent `inputs_embeds` buffer. `prepare_inputs` computes the
-    fused n-gram embedding per request into the buffer, handed to the model
-    forward as `inputs_embeds`.
-    """
-
-    def __init__(self, vllm_config, model, encoder_cache, device) -> None:
-        super().__init__(vllm_config, model, encoder_cache, device)
-        config = model.config
-        self.ngram = model.model.ngram_embeddings
-        self.n = int(config.emb_neighbor_num)
-        self.ctx_len = self.n - 1
-        self.eos_id = int(config.eos_token_id)
-
-        # Per-slot left-context: last ``n-1`` processed tokens, EOS negated. A
-        # negative entry (incl. the -1 fill) marks a context boundary that stops
-        # the n-gram walk (matches the kernel's EOS break / fresh-request start).
-        self.token_context = torch.full(
-            (self.max_num_reqs, self.ctx_len), -1, dtype=torch.int32, device=device
+    def warmup(self) -> None:
+        """Per-slot n-gram context (last `n-1` processed tokens, EOS negated;
+        negative entries stop the n-gram walk) and a persistent embeds buffer."""
+        super().warmup()
+        self._ctx_len = int(self.config.emb_neighbor_num) - 1
+        self._eos_id = int(self.config.eos_token_id)
+        self._token_context = torch.full(
+            (self.max_num_reqs, self._ctx_len),
+            -1,
+            dtype=torch.int32,
+            device=self.device,
         )
-
         self._inputs_embeds_buf = torch.zeros(
             self.max_num_tokens,
-            config.hidden_size,
-            dtype=self.dtype,
-            device=device,
+            self.config.hidden_size,
+            dtype=self.model_dtype,
+            device=self.device,
         )
 
     def _neg_eos(self, toks: list[int]) -> list[int]:
-        return [-t if t == self.eos_id else t for t in toks]
+        return [-t if t == self._eos_id else t for t in toks]
 
     def add_request(self, req_index: int, new_req_data: NewRequestData) -> None:
         super().add_request(req_index, new_req_data)  # rope positions
@@ -303,27 +286,34 @@ class LongcatNgramModelState(DefaultModelState):
         # already-processed token tail. Use prefill_token_ids (full processed
         # sequence incl. generated tokens on resume), like DefaultModelState;
         # the prompt alone would be too short when resuming after decode.
-        ctx = [-1] * self.ctx_len
+        ctx = [-1] * self._ctx_len
         ncomp = new_req_data.num_computed_tokens
         if ncomp > 0:
-            lo = max(0, ncomp - self.ctx_len)
+            lo = max(0, ncomp - self._ctx_len)
             toks = self._neg_eos(list(new_req_data.prefill_token_ids[lo:ncomp]))
-            ctx[self.ctx_len - len(toks) :] = toks
-        self.token_context[req_index] = torch.tensor(
-            ctx, dtype=torch.int32, device=self.token_context.device
+            ctx[self._ctx_len - len(toks) :] = toks
+        self._token_context[req_index] = torch.tensor(
+            ctx, dtype=torch.int32, device=self._token_context.device
         )
 
     def prepare_inputs(
-        self, input_batch: InputBatch, req_states: RequestState
+        self,
+        input_batch: InputBatch,
+        req_states: RequestState,
+        scheduled_encoder_inputs: dict[str, list[int]] | None,
     ) -> dict[str, Any]:
-        model_inputs = super().prepare_inputs(input_batch, req_states)  # positions
+        model_inputs = super().prepare_inputs(  # positions
+            input_batch, req_states, scheduled_encoder_inputs
+        )
         num_tokens = input_batch.num_tokens
         num_padded = input_batch.num_tokens_after_padding
         input_ids = input_batch.input_ids[:num_tokens]
         embeds = self._inputs_embeds_buf[:num_padded]
 
         oe_ids = self._compute_oe_ids(input_batch)
-        embeds[:num_tokens].copy_(self.ngram.embed_batched(input_ids, oe_ids))
+        embeds[:num_tokens].copy_(
+            self.model.ngram_embeddings.embed_batched(input_ids, oe_ids)
+        )
         model_inputs["inputs_embeds"] = embeds
         return model_inputs
 
@@ -342,22 +332,22 @@ class LongcatNgramModelState(DefaultModelState):
         current tokens`, EOS-negated) and runs the `ngram_compute_n_gram_ids`
         CUDA kernel for the whole batch, then rolls each slot's context forward.
         """
-        device = self.token_context.device
+        device = self._token_context.device
         num_tokens = input_batch.num_tokens
         num_reqs = input_batch.num_reqs
-        ctx_len = self.ctx_len
+        ctx_len = self._ctx_len
         idx_mapping = input_batch.idx_mapping[:num_reqs].long()
         qsl = input_batch.query_start_loc[: num_reqs + 1].to(torch.int32)
         cur = input_batch.input_ids[:num_tokens].to(torch.int32)
 
-        cur_neg = torch.where(cur == self.eos_id, -cur, cur)
+        cur_neg = torch.where(cur == self._eos_id, -cur, cur)
         req_lens = qsl[1:] - qsl[:-1]
         max_len = int(req_lens.max().item())
         width = ctx_len + max_len
 
         # table[r] = [context(n-1) | current tokens | pad(-1)]
         table = torch.full((num_reqs, width), -1, dtype=torch.int32, device=device)
-        table[:, :ctx_len] = self.token_context[idx_mapping]
+        table[:, :ctx_len] = self._token_context[idx_mapping]
         tok_req = torch.repeat_interleave(
             torch.arange(num_reqs, device=device), req_lens.long()
         )
@@ -371,14 +361,17 @@ class LongcatNgramModelState(DefaultModelState):
         )
         row_indices = torch.arange(num_reqs, dtype=torch.int64, device=device)
         n_gram_ids = torch.empty(
-            num_tokens, self.ngram.num_embedders, dtype=torch.int32, device=device
+            num_tokens,
+            self.model.ngram_embeddings.num_embedders,
+            dtype=torch.int32,
+            device=device,
         )
         ops.ngram_compute_n_gram_ids(
-            self.n,
-            self.ngram.k,
-            self.ngram.ne_weights,
-            self.ngram.ne_mods,
-            self.ngram.exclusive_sizes,
+            self._ctx_len + 1,
+            self.model.ngram_embeddings.k,
+            self.model.ngram_embeddings.ne_weights,
+            self.model.ngram_embeddings.ne_mods,
+            self.model.ngram_embeddings.exclusive_sizes,
             qsl,
             table,
             row_indices,
@@ -391,5 +384,5 @@ class LongcatNgramModelState(DefaultModelState):
             ctx_len, device=device
         ).unsqueeze(0)
         rows = torch.arange(num_reqs, device=device).unsqueeze(1)
-        self.token_context[idx_mapping] = table[rows, gather]
+        self._token_context[idx_mapping] = table[rows, gather]
         return n_gram_ids.long()

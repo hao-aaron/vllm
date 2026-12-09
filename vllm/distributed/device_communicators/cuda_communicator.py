@@ -305,6 +305,12 @@ class CudaCommunicator(DeviceCommunicatorBase):
                 scope="global",
             )
 
+    def has_nvlink_multicast(self) -> bool:
+        # The custom all-reduce's MNNVL buffers exist exactly when NVLink
+        # multicast does.
+        ca = self.ca_comm
+        return ca is not None and bool(ca.mnnvl_lamport_ag_multicast_ptr)
+
     @staticmethod
     def _mori_ep_v2() -> bool:
         config = get_current_vllm_config_or_none()

@@ -4,6 +4,7 @@
 
 from collections.abc import Iterable
 from itertools import islice
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import nn
@@ -12,11 +13,13 @@ from transformers import Qwen4ExpConfig, Qwen4ExpTextConfig
 from vllm.compilation.decorators import support_torch_compile
 from vllm.config import VllmConfig
 from vllm.distributed import get_pp_group
+from vllm.distributed.parallel_state import init_engram_dp_group
 from vllm.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from vllm.model_executor.layers.logits_processor import LogitsProcessor
 from vllm.model_executor.layers.mamba.gdn.qwen_gdn_linear_attn import (
     QwenGatedDeltaNetAttention,
 )
+from vllm.model_executor.layers.mamba.gdn.qwen_gdn_warmup import QwenGDNWarmup
 from vllm.model_executor.layers.mamba.mamba_utils import (
     MambaStateCopyFunc,
     MambaStateCopyFuncCalculator,
@@ -81,6 +84,10 @@ from .low_latency_gemm import enable_qwen4_exp_low_latency_gemm
 from .ops.sequence_parallel import sp_reduce_scatter, sp_shard
 from .ple_layer import Qwen4ExpPLELayer
 from .qsa import Qwen4ExpQSAAttention
+
+if TYPE_CHECKING:
+    from vllm.v1.worker.gpu.input_batch import InputBatch
+    from vllm.v1.worker.gpu.states import RequestState
 
 # Transformers v5.18 renamed `qwen_sparse_attention` to `indexed_attention`
 # TODO: Delete qwen_... once Transformers 5.18.0 is the minimum required version.
@@ -653,7 +660,7 @@ class Qwen4ExpModel(nn.Module):
 
 
 class Qwen4ExpForCausalLM(
-    nn.Module,
+    QwenGDNWarmup,
     HasInnerState,
     SupportsHCSP,
     SupportsLoRA,
@@ -681,6 +688,14 @@ class Qwen4ExpForCausalLM(
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
         super().__init__()
+        engram_config = vllm_config.engram_config
+        # The PLE table is shared over the engram DP group, unless spread over DP.
+        if (
+            engram_config is not None
+            and engram_config.dp_shared_memory
+            and not engram_config.embedding_across_dp
+        ):
+            init_engram_dp_group(vllm_config)
         config: Qwen4ExpTextConfig = vllm_config.model_config.hf_text_config
         self.vllm_config = vllm_config
         self.model_config = vllm_config.model_config
@@ -706,11 +721,112 @@ class Qwen4ExpForCausalLM(
         self.set_moe_parameters(self.model.layers)
         enable_qwen4_exp_low_latency_gemm(self, self.model_config.dtype)
 
-    @staticmethod
-    def get_model_state_cls():
-        from .model_state import Qwen4ExpModelState
+    def warmup(self) -> None:
+        """Allocate the PLE n-gram inputs; captured regions read them at fixed
+        addresses as the active request count changes between replays."""
+        super().warmup()
+        config = self.config
+        self._ple_uses_ngram = bool(config.ple_layer_ids)
+        if not self._ple_uses_ngram:
+            return
+        self._ple_context_len = int(config.ngram_size) - 1
+        if self._ple_context_len <= 0:
+            raise ValueError("N-gram embedding requires context length >= 1.")
+        self._ple_eos_token_id = int(config.eos_token_id)
+        max_num_reqs = self.max_num_reqs
+        device = self.device
+        self._ple_context = torch.full(
+            (max_num_reqs, self._ple_context_len),
+            self._ple_eos_token_id,
+            dtype=torch.int32,
+            device=device,
+        )
+        self._ple_context_offsets = torch.arange(
+            -self._ple_context_len, 0, dtype=torch.int64, device=device
+        )
+        self._ple_query_start_loc = torch.zeros(
+            max_num_reqs + 1, dtype=torch.int32, device=device
+        )
 
-        return Qwen4ExpModelState
+    def _prepare_ngram_context(
+        self, input_batch: "InputBatch", req_states: "RequestState"
+    ) -> torch.Tensor:
+        num_reqs = input_batch.num_reqs
+        context = self._ple_context
+        context.fill_(self._ple_eos_token_id)
+        if num_reqs == 0:
+            return context
+
+        request_indices = input_batch.idx_mapping[:num_reqs].long()
+        context_end = req_states.num_computed_tokens.gpu[request_indices].long()
+        token_indices = context_end.unsqueeze(1) + self._ple_context_offsets
+        valid_tokens = token_indices >= 0
+        token_indices.clamp_min_(0)
+        context_tokens = req_states.all_token_ids.gpu[
+            request_indices.unsqueeze(1), token_indices
+        ]
+        context[:num_reqs].copy_(
+            torch.where(
+                valid_tokens,
+                context_tokens,
+                context_tokens.new_full((), self._ple_eos_token_id),
+            )
+        )
+        return context
+
+    def prepare_inputs(
+        self,
+        input_batch: "InputBatch",
+        req_states: "RequestState",
+        scheduled_encoder_inputs: dict[str, list[int]] | None,
+    ) -> dict[str, Any]:
+        """Add rollback-safe PLE n-gram context to the model inputs."""
+        model_inputs = super().prepare_inputs(
+            input_batch, req_states, scheduled_encoder_inputs
+        )
+        if not self._ple_uses_ngram:
+            return model_inputs
+
+        num_reqs_padded = input_batch.num_reqs_after_padding
+        buffer = self._ple_query_start_loc
+        query_start_loc = buffer[: num_reqs_padded + 1]
+        query_start_loc.copy_(input_batch.query_start_loc[: num_reqs_padded + 1])
+        # Unused capacity must be zero-length requests; the replay searches the
+        # whole buffer at the request count it was captured with.
+        buffer[num_reqs_padded + 1 :].fill_(input_batch.num_tokens)
+        model_inputs.update(
+            query_start_loc=query_start_loc,
+            ngram_context=self._prepare_ngram_context(input_batch, req_states),
+        )
+        return model_inputs
+
+    def prepare_dummy_inputs(self, num_reqs: int, num_tokens: int) -> dict[str, Any]:
+        model_inputs = super().prepare_dummy_inputs(num_reqs, num_tokens)
+        if not self._ple_uses_ngram:
+            return model_inputs
+
+        buffer = self._ple_query_start_loc
+        query_start_loc = buffer[: num_reqs + 1]
+        query_start_loc[0] = 0
+        tokens_per_req, num_extra_tokens = divmod(num_tokens, num_reqs)
+        query_lens = torch.full(
+            (num_reqs,),
+            tokens_per_req,
+            dtype=query_start_loc.dtype,
+            device=query_start_loc.device,
+        )
+        if num_extra_tokens > 0:
+            query_lens[-num_extra_tokens:] += 1
+        torch.cumsum(query_lens, dim=0, out=query_start_loc[1:])
+        buffer[num_reqs + 1 :].fill_(num_tokens)
+
+        ngram_context = self._ple_context
+        ngram_context.fill_(self._ple_eos_token_id)
+        model_inputs.update(
+            query_start_loc=query_start_loc,
+            ngram_context=ngram_context,
+        )
+        return model_inputs
 
     def forward(
         self,
@@ -907,12 +1023,6 @@ class Qwen4ExpForConditionalGeneration(
             "_input_mix_padding",
         ],
     }
-
-    @staticmethod
-    def get_model_state_cls():
-        from .model_state import Qwen4ExpModelState
-
-        return Qwen4ExpModelState
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "model") -> None:
         nn.Module.__init__(self)

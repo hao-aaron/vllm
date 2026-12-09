@@ -87,7 +87,7 @@ features:
       - "--language-model-only"
   low_latency_decode:
     label: "Low-latency decode"
-    description: "Run decode steps on the fused latency_specialized decode path (CuTe DSL kernels on NVIDIA, FlyDSL kernels on MI355X). Fastest at low concurrency; needs FULL decode CUDA graphs. On MI355X it needs speculative decoding and at most 16 decode rows per step; see the AgentX TP8 preset's concurrency-1 and 4 points."
+    description: "Run decode steps on the fused low_latency specialized model (CuTe DSL kernels on NVIDIA, FlyDSL kernels on MI355X). Fastest at low concurrency; needs FULL decode CUDA graphs. On MI355X it needs speculative decoding and at most 16 decode rows per step; see the AgentX TP8 preset's concurrency-1 and 4 points."
     # Qualified at TP8 and TP8 + DCP8 without expert parallelism. On MI355X it
     # also needs speculative decoding, no KV offload connector, max-num-seqs
     # 1, 2, 4 or 8 with max-num-seqs x (1 + draft tokens) <= 16, and an FP32
@@ -104,8 +104,8 @@ features:
       # The fused decode path has CUDA and ROCm kernels only.
       ironwood: unsupported
     args:
-      - "--additional-config"
-      - '{"decode_backend":"latency_specialized"}'
+      - "--specialized-model"
+      - "low_latency"
   nvfp4_kv_cache:
     label: "NVFP4 KV cache"
     description: "Store the MLA latent in NVFP4 instead of FP8 for about 1.5x the KV cache tokens; the indexer keys stay FP8."
@@ -449,7 +449,7 @@ presets:
       - **Concurrency 48: DCP8 with host KV offload, prefill on every step.** 3 draft tokens at `--max-num-seqs 48`. Decode batches are at most 48 × 4 rows, so the sizes 4 to 192 in steps of 4 cover every decode step, and the list continues to 10240, the value of `--max-num-batched-tokens`.
 
       **Serving config.**
-      - **Low-latency decode** (the Low-latency decode feature, on at concurrency 1 and 4) sets `decode_backend: latency_specialized`. On MI355X it runs pure decode steps of up to 16 rows on fused FlyDSL kernels; prefill and mixed steps run the default path. Among other startup checks, it needs: TP8 with no expert, data or pipeline parallelism; AITER on, the `ROCM_AITER_MLA` attention backend and an fp8 (E4M3) KV cache; speculative decoding on; no KV offload connector; `--max-num-seqs` 1, 2, 4 or 8 with `--max-num-seqs` × (1 + draft tokens) ≤ 16; a BF16 KDA `in_proj` (no `--quantization-config`); and an FP32 KDA recurrent state. Without DCP it serves only 3 or 7 draft tokens with `--max-num-seqs` 1 or 2. At concurrency 1 the server log shows the fused path running the sparse MLA attention itself (the one-launch prologue, the indexer's scoring and DSA split-K, 16 splits); under DCP8 at concurrency 4 the MLA layers run vLLM's attention ops and the rest of the layer is fused. The pinned image also turns on this path's low-concurrency speedups by default: the `VLLM_K31_BEAT_*` variables and `VLLM_K3_INDEXER_SAMPLED_TOPK`, plus `VLLM_KIMI_SD_DSA_PROLOGUE_INDEXER` where `VLLM_KIMI_SD_DSA_PROLOGUE` is on (concurrency 1). All of them default to 1, so the preset sets none. Some act only at one request: at concurrency 4 the server log reports the fused Markov draft step off with more than one request. The decode backend used from concurrency 16 ignores them.
+      - **Low-latency decode** (the Low-latency decode feature, on at concurrency 1 and 4) passes `--specialized-model low_latency`. On MI355X it runs pure decode steps of up to 16 rows on fused FlyDSL kernels; prefill and mixed steps run the default path. Among other startup checks, it needs: TP8 with no expert, data or pipeline parallelism; AITER on, the `ROCM_AITER_MLA` attention backend and an fp8 (E4M3) KV cache; speculative decoding on; no KV offload connector; `--max-num-seqs` 1, 2, 4 or 8 with `--max-num-seqs` × (1 + draft tokens) ≤ 16; a BF16 KDA `in_proj` (no `--quantization-config`); and an FP32 KDA recurrent state. Without DCP it serves only 3 or 7 draft tokens with `--max-num-seqs` 1 or 2. At concurrency 1 the server log shows the fused path running the sparse MLA attention itself (the one-launch prologue, the indexer's scoring and DSA split-K, 16 splits); under DCP8 at concurrency 4 the MLA layers run vLLM's attention ops and the rest of the layer is fused. The pinned image also turns on this path's low-concurrency speedups by default: the `VLLM_K31_BEAT_*` variables and `VLLM_K3_INDEXER_SAMPLED_TOPK`, plus `VLLM_KIMI_SD_DSA_PROLOGUE_INDEXER` where `VLLM_KIMI_SD_DSA_PROLOGUE` is on (concurrency 1). All of them default to 1, so the preset sets none. Some act only at one request: at concurrency 4 the server log reports the fused Markov draft step off with more than one request. The decode backend used from concurrency 16 ignores them.
       - **CUDA graphs.** K3.1 has no `torch.compile` submodule, so vLLM resolves `FULL_AND_PIECEWISE` to `FULL_DECODE_ONLY` and captures decode only. Breakable graphs (`VLLM_USE_BREAKABLE_CUDAGRAPH=1`, from the AMD profile) are what let the points from concurrency 16 capture the prefill sizes too. They cost graph memory, which comes out of the KV cache, so keep the capture list to the sizes the workload uses. Concurrency 1 and 4 capture decode sizes only and set it to 0.
       - **`--max-num-batched-tokens` 16384 (10240 at concurrency 32 and 48).** With prefix caching, the hybrid KV manager ends every non-final prefill chunk on a block boundary; the server log reports a KV block of 9216 tokens under DCP8 and 1280 without DCP (`kv lcm block sizes`).
       - **`--gpu-memory-utilization` 0.90 (0.91 at concurrency 32 and 48) and `VLLM_ROCM_MEM_HEADROOM_GIB=8`.** Kernel scratch is allocated outside this budget, so leave headroom. The memory profile also misses some DCP prefill transients, so the headroom variable caps torch's allocator 8 GiB below free memory (`Allocator headroom: ... headroom 8.0 GiB` in the server log).
@@ -709,8 +709,8 @@ presets:
       - "float32"
       - "--use-replayssm"
       - "--no-enable-flashinfer-autotune"
-      - "--additional-config"
-      - '{"decode_backend":"latency_specialized"}'
+      - "--specialized-model"
+      - "low_latency"
       - "--prefill-schedule-interval"
       - "8"
       - "--max-num-batched-tokens"
@@ -765,7 +765,7 @@ presets:
     runbook: |
       The concurrency 48 and 64 points of InferenceX's B300 vLLM AgentX lane (SemiAnalysisAI/InferenceX#4871, `agentic-ep.yaml`), measured only on the image digest the preset pins, with the preview draft `Inferact/Kimi-K3.1-Pro-DSpark-preview`. It is [AgentX TP8 + DCP8](#preset-b300_agentx) with routed experts on expert parallelism, and changes the following:
       - **Routed experts EP8 on MegaMoE.** Attention stays TP8 + DCP8; the Tensor + Expert Parallel strategy adds `--enable-expert-parallel` and `--moe-backend deep_gemm_mega_moe`. The lane keeps the default all-to-all backend, so the preset drops the strategy's `--all2all-backend`.
-      - **Low-latency decode at every decode batch.** The specialized decode also runs this hybrid layout (TP8 attention, routed experts EP over every rank) on MegaMoE, with `VLLM_ENABLE_GEMM_RS=0`. The Low-latency decode toggle is offered only without expert parallelism, so the preset sets `--additional-config '{"decode_backend":"latency_specialized"}'` itself.
+      - **Low-latency decode at every decode batch.** The specialized decode also runs this hybrid layout (TP8 attention, routed experts EP over every rank) on MegaMoE, with `VLLM_ENABLE_GEMM_RS=0`. The Low-latency decode toggle is offered only without expert parallelism, so the preset sets `--specialized-model low_latency` itself.
       - **`--prefill-schedule-interval 8`.** Prefill is admitted once every 8 engine steps, so the specialized decode serves the pure decode steps in between.
       - **Points.** `--max-num-seqs` equals the concurrency, and FULL_DECODE_ONLY graphs capture 5 rows (1 + 4 draft tokens) per request up to it. `--gpu-memory-utilization` is 0.97 at both points.
       - With `VLLM_KIMI_K3_SHARD_SP_SHARED_EXPERT=0`, sequence-parallel MoE replicates the shared expert on every rank, which costs weight memory on each GPU.
@@ -918,8 +918,8 @@ presets:
         args:
           - "--gpu-memory-utilization"
           - "0.95"
-          - "--additional-config"
-          - '{"decode_backend":"latency_specialized"}'
+          - "--specialized-model"
+          - "low_latency"
           - "--use-replayssm"
           - "--max-num-seqs"
           - "64"
@@ -1027,7 +1027,7 @@ presets:
 
       **Serving config.**
       - **Prefill:** TP8 + DCP8 with `--enable-expert-parallel` and `--moe-backend deep_gemm_mega_moe`, `--max-num-seqs 32`, `--gpu-memory-utilization 0.97` and `--enforce-eager`. `--max-async-kv-loads-per-step 4` starts up to four Mooncake store loads per engine step, and `--long-prefill-token-threshold 4096` chunks prompts with more than 4096 new tokens so that one long prompt does not hold back the others. `VLLM_ENABLE_GEMM_RS=1` turns on the fused GEMM + reduce-scatter. `DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT` and `DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT` set Dynamo's admission limits for the prefill engine to 1024 requests each.
-      - **Decode:** TP8 + DCP8 without expert parallelism, with `VLLM_ENABLE_GEMM_RS=0` and `--max-async-kv-loads-per-step 2`. `--additional-config '{"decode_backend":"latency_specialized"}'` runs pure decode steps on the fused low-latency path; the Low-latency decode toggle is not offered under PD, so the preset sets the flag in the decode args. `--use-replayssm` makes KDA verification replay the accepted prefix instead of keeping one recurrent state per draft token. The decode `--compilation-config` sets only the capture sizes (multiples of 1 + draft tokens per request) and replaces the PD strategy's `FULL_DECODE_ONLY`, so the CUDA graph mode is vLLM's default, as in the lane. From 264 clients, decode admits up to 128 requests at `--gpu-memory-utilization 0.98` and captures up to 640 rows.
+      - **Decode:** TP8 + DCP8 without expert parallelism, with `VLLM_ENABLE_GEMM_RS=0` and `--max-async-kv-loads-per-step 2`. `--specialized-model low_latency` runs pure decode steps on the fused low-latency path; the Low-latency decode toggle is not offered under PD, so the preset sets the flag in the decode args. `--use-replayssm` makes KDA verification replay the accepted prefix instead of keeping one recurrent state per draft token. The decode `--compilation-config` sets only the capture sizes (multiples of 1 + draft tokens per request) and replaces the PD strategy's `FULL_DECODE_ONLY`, so the CUDA graph mode is vLLM's default, as in the lane. From 264 clients, decode admits up to 128 requests at `--gpu-memory-utilization 0.98` and captures up to 640 rows.
       - **Both roles:** FP8 MLA KV cache with an MXFP4 indexer key cache (`indexer_kv_dtype`); FP32 KDA conv and recurrent state (`--mamba-cache-dtype float32 --mamba-ssm-cache-dtype float32`), as the K3.1 precision policy requires; the A2A DCP backend and the direct DCP all-to-all and gather paths (`VLLM_USE_DIRECT_DCP_*`); prefix caching with `--prefix-match-unit` set to the block size of the draft's sliding-window KV group, 1408 with 4 draft tokens and 1536 at 1 client with 7 (with any other unit, vLLM turns off partial prefix-cache hits for the whole hybrid KV cache, and next-turn Mooncake store hits drop); `--no-enable-flashinfer-autotune` and `--stream-interval 10`. Both roles pin `--cp-kv-cache-interleave-size 1`: left unset, NIXL P/D raises the DCP KV interleave after the specialized decode has read it.
       - **Spec decoding** (on in this preset) uses the K3.1 DSpark draft [`Inferact/Kimi-K3.1-Pro-DSpark`](https://huggingface.co/Inferact/Kimi-K3.1-Pro-DSpark) at revision `e4e6e626` (5 GQA layers, 2,048-token sliding window), with probabilistic drafting and block rejection: 7 draft tokens at 1 client, 4 from 20 clients up.
       - **Collectives and kernels:** FlashInfer all-reduce stays on (`VLLM_ALLREDUCE_USE_FLASHINFER=1`); NCCL symmetric memory and the sharded sequence-parallel shared expert stay off (`VLLM_USE_NCCL_SYMM_MEM=0`, `VLLM_KIMI_K3_SHARD_SP_SHARED_EXPERT=0`), and so do TOKENSPEED_MLA's FP16 partials (`TOKENSPEED_MLA_FP16_PARTIALS=0`). NCCL runs only inside a node (`NCCL_MNNVL_ENABLE=0`, `NCCL_NVLS_ENABLE=1`, `NCCL_CUMEM_ENABLE=1`, `NCCL_P2P_LEVEL=NVL`, `NCCL_NET_PLUGIN=none`, `NCCL_TUNER_PLUGIN=ofi`).
@@ -1276,8 +1276,8 @@ presets:
         parallelism: tp
         nodes: 2
         args:
-          - "--additional-config"
-          - '{"decode_backend":"latency_specialized"}'
+          - "--specialized-model"
+          - "low_latency"
           - "--use-replayssm"
           - "--max-num-seqs"
           - "64"
@@ -1326,7 +1326,7 @@ presets:
 
       **Serving config.**
       - **Prefill:** TP8 + DCP8 with `--enable-expert-parallel` and `--moe-backend deep_gemm_mega_moe`, `--max-num-seqs 32`, and `FULL_AND_PIECEWISE` CUDA graphs for 4 to 8192 tokens. `--kernel-config '{"sparse_indexer_topk_backend":"deep_select"}'` runs the sparse indexer's top-k on the DeepSelect kernels instead of the image's default chain. `VLLM_ENABLE_GEMM_RS=1` turns on the fused GEMM + reduce-scatter. `DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT` and `DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT` set Dynamo's admission limits for the prefill engine to 1024 requests each.
-      - **Decode:** TP8 + DCP8 without expert parallelism, with `VLLM_ENABLE_GEMM_RS=0`. `--additional-config '{"decode_backend":"latency_specialized"}'` runs pure decode steps on the fused low-latency path; the Low-latency decode toggle is not offered under PD, so the preset sets the flag in the decode args. `--use-replayssm` makes KDA verification replay the accepted prefix instead of keeping one recurrent state per draft token. The decode `--compilation-config` sets only the capture sizes (multiples of 5 rows: 1 + 4 draft tokens per request) and replaces the PD strategy's `FULL_DECODE_ONLY`, so the CUDA graph mode is vLLM's default, as in the lane.
+      - **Decode:** TP8 + DCP8 without expert parallelism, with `VLLM_ENABLE_GEMM_RS=0`. `--specialized-model low_latency` runs pure decode steps on the fused low-latency path; the Low-latency decode toggle is not offered under PD, so the preset sets the flag in the decode args. `--use-replayssm` makes KDA verification replay the accepted prefix instead of keeping one recurrent state per draft token. The decode `--compilation-config` sets only the capture sizes (multiples of 5 rows: 1 + 4 draft tokens per request) and replaces the PD strategy's `FULL_DECODE_ONLY`, so the CUDA graph mode is vLLM's default, as in the lane.
       - **Both roles:** FP8 MLA KV cache with an MXFP4 indexer key cache (`indexer_kv_dtype`) and BF16 indexer logits (`indexer_logits_dtype`; K3.1 defaults to FP32); FP32 KDA conv and recurrent state (`--mamba-cache-dtype float32 --mamba-ssm-cache-dtype float32`), as the K3.1 precision policy requires; the A2A DCP backend and the direct DCP all-to-all and gather paths (`VLLM_USE_DIRECT_DCP_*`); prefix caching with `--prefix-match-unit 128`; `--gpu-memory-utilization 0.95`, `--enable-cumem-allocator`, `--no-enable-flashinfer-autotune` and `--stream-interval 10`. Both roles pin `--cp-kv-cache-interleave-size 1`: left unset, NIXL P/D raises the DCP KV interleave after the specialized decode has read it.
       - **Spec decoding** (on in this preset) uses the K3.1 DSpark draft [`Inferact/Kimi-K3.1-Pro-DSpark-preview`](https://huggingface.co/Inferact/Kimi-K3.1-Pro-DSpark-preview) with 4 tokens, probabilistic drafting and block rejection.
       - **Collectives and kernels:** FlashInfer all-reduce stays on (`VLLM_ALLREDUCE_USE_FLASHINFER=1`); NCCL symmetric memory and the sharded sequence-parallel shared expert stay off (`VLLM_USE_NCCL_SYMM_MEM=0`, `VLLM_KIMI_K3_SHARD_SP_SHARED_EXPERT=0`), and so do TOKENSPEED_MLA's FP16 partials (`TOKENSPEED_MLA_FP16_PARTIALS=0`). NCCL runs over the NVLink domain (`NCCL_MNNVL_ENABLE=1`, `NCCL_NVLS_ENABLE=1`, `NCCL_CUMEM_ENABLE=1`, `NCCL_P2P_LEVEL=NVL`) without a network plugin (`NCCL_NET_PLUGIN=none`).
@@ -1443,8 +1443,8 @@ presets:
           - "deep_gemm_mega_moe"
           - "--gpu-memory-utilization"
           - "0.92"
-          - "--additional-config"
-          - '{"decode_backend":"latency_specialized"}'
+          - "--specialized-model"
+          - "low_latency"
           - "--use-replayssm"
           - "--max-num-seqs"
           - "256"
@@ -1628,8 +1628,8 @@ presets:
         args:
           - "--kv-cache-memory-bytes"
           - "64475268096"
-          - "--additional-config"
-          - '{"decode_backend":"latency_specialized"}'
+          - "--specialized-model"
+          - "low_latency"
           - "--use-replayssm"
           - "--max-num-batched-tokens"
           - "160"
@@ -1652,7 +1652,7 @@ presets:
       **Serving config.**
       - **Both roles:** `--max-num-seqs 32` per data-parallel rank and `--block-size 16384`: the image does not pick a power-of-two attention block size at TP1 by itself, so the lane pins the same size on both roles. `--kv-cache-memory-bytes` sizes the KV cache per rank explicitly (61926160384 bytes on prefill, 64475268096 on decode): the size vLLM reported it could use on this image, minus 3 GiB. Size it to your own image and memory budget; the explicit size replaces the KV sizing from `--gpu-memory-utilization 0.95`.
       - **Prefill:** `--max-num-batched-tokens 2048` with `--long-prefill-token-threshold 512 --long-prefill-token-threshold-adaptive`, so one long prompt does not fill a rank's step, and `FULL_AND_PIECEWISE` CUDA graphs for 4 to 2048 tokens. `VLLM_ENABLE_GEMM_RS=1` and Dynamo's admission limits (1024) as in the TP8 + DCP8 PD preset.
-      - **Decode:** the low-latency decode backend (`--additional-config '{"decode_backend":"latency_specialized"}'`) with `--use-replayssm`, `--max-num-batched-tokens 160`, and CUDA graphs for 5 to 160 rows in steps of 5 (32 requests × (1 + 4 draft tokens)) in vLLM's default graph mode, which the decode `--compilation-config` keeps by replacing the PD strategy's `FULL_DECODE_ONLY`. `VLLM_ENABLE_GEMM_RS=0`.
+      - **Decode:** the low-latency decode backend (`--specialized-model low_latency`) with `--use-replayssm`, `--max-num-batched-tokens 160`, and CUDA graphs for 5 to 160 rows in steps of 5 (32 requests × (1 + 4 draft tokens)) in vLLM's default graph mode, which the decode `--compilation-config` keeps by replacing the PD strategy's `FULL_DECODE_ONLY`. `VLLM_ENABLE_GEMM_RS=0`.
       - Everything else (precision, kernels, collectives, KV transfer, timeouts, tool-call and reasoning parsers, connector options) is as in the [TP8 + DCP8 PD preset](#preset-gb300_agentx_pd), except three settings this lane does not set: the BF16 indexer logits, the prefill `--kernel-config` and the 60 s store lookup timeout. The lane's env also keeps the direct DCP paths (`VLLM_USE_DIRECT_DCP_*=1`), which have no effect without DCP. All workers start with `VLLM_WORKER_MULTIPROC_METHOD=spawn`, and each tray's GPUs are pinned with `CUDA_VISIBLE_DEVICES`, as the rendered commands do. The data-parallel RPC ports are the builder's placeholders; the lane used 13355 for prefill and 13345 for decode.
 
       Start the services as for the [TP8 + DCP8 PD preset](#preset-gb300_agentx_pd), and the frontend with that preset's env but with one-second session affinity, as the lane runs it; the same benchmark-only settings are left out.
@@ -1761,8 +1761,8 @@ presets:
           - "97710505984"
           - "--max-async-kv-loads-per-step"
           - "2"
-          - "--additional-config"
-          - '{"decode_backend":"latency_specialized"}'
+          - "--specialized-model"
+          - "low_latency"
           - "--use-replayssm"
           - "--max-num-batched-tokens"
           - "160"
@@ -2091,7 +2091,7 @@ guide: |
   defaults), and TP8 or TP8 + DCP8. The feature toggle is offered only without expert
   parallelism; the B300 AgentX preset with routed experts EP8 on MegaMoE
   ([concurrency 48 and 64](#preset-b300_agentx_ep)) sets
-  the same `decode_backend` in its own args.
+  the same `--specialized-model low_latency` in its own args.
 
   On MI355X the same switch selects fused FlyDSL decode kernels. They cover only pure decode
   steps of up to 16 rows, so among other checks they also need speculative decoding,

@@ -1,79 +1,66 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Pass-through ModelState for a specialized `Model`: the general model's state
-class, with the model's own hooks run after each default."""
+"""Core's automatic wrapper dispatching to a `vllm.models.model.Model`'s hooks."""
 
 import functools
 from typing import Any
 
-import torch
-
-from vllm.config.compilation import CUDAGraphMode
-from vllm.logger import init_logger
+from vllm.models.model import FACTS, HOOKS, LIFECYCLE, Model, overridden
 from vllm.v1.worker.gpu.model_states.interface import ModelState
 
-logger = init_logger(__name__)
 
-_REPORT_AT = frozenset({10, 100, 1000, 10_000})
+def _forward(owner: str, name: str):
+    def hook(self, *args: Any, **kwargs: Any) -> Any:
+        return getattr(getattr(self, owner), name)(*args, **kwargs)
+
+    hook.__name__ = hook.__qualname__ = name
+    return hook
+
+
+def _fact(base: type, owner: str, name: str) -> property:
+    """Reads the model's value once bound; the kind's own value is kept for the
+    model's super()."""
+    key = f"_kind_{name}"
+
+    def get(self) -> Any:
+        model = getattr(self, owner)
+        if model is None:
+            return self.__dict__.get(key, getattr(base, name))
+        return getattr(model, name)
+
+    def set(self, value: Any) -> None:
+        self.__dict__[key] = value
+
+    return property(get, set)
 
 
 @functools.cache
-def adapter_for(base: type[ModelState]) -> type[ModelState]:
-    class SpecializedModelState(base):  # type: ignore[valid-type,misc]
-        def __init__(self, vllm_config, model, encoder_cache, device):
-            super().__init__(vllm_config, model, encoder_cache, device)
-            from vllm.specialized.model import Model
+def dispatching(
+    base: type[ModelState],
+    outer_cls: type[Model] | None,
+    inner_cls: type[Model] | None = None,
+) -> type[ModelState]:
+    """`base` with each hook and fact routed to the outer model if it overrides
+    it, else to its language model (`inner_cls`) if that overrides it."""
+    attrs: dict[str, Any] = {}
+    for n in HOOKS + LIFECYCLE + FACTS:
+        if outer_cls is not None and overridden(outer_cls, n):
+            owner = "outer_model"
+        elif inner_cls is not None and overridden(inner_cls, n):
+            owner = "inner_model"
+        else:
+            continue
+        attrs[n] = _fact(base, owner, n) if n in FACTS else _forward(owner, n)
+    # Models not yet bound read the kind's facts until bind().
+    attrs["outer_model"] = attrs["inner_model"] = None
 
-            if not isinstance(model, Model):  # a wrapper over a specialized LM
-                model = model.get_language_model()
-            self.specialized = model
-            model.warmup()
+    def bind(self, outer: Model | None, inner: Model | None, kind: type) -> None:
+        self.outer_model, self.inner_model = outer, inner
+        # Each model's super() calls reach the kind's own implementation.
+        for m in (outer, inner):
+            if m is not None:
+                m.__dict__["_core"] = (self, kind)
 
-        def initialize_kv_cache(self, kv_cache_config, block_tables):
-            super().initialize_kv_cache(kv_cache_config, block_tables)
-            self.specialized.init_kv_cache(kv_cache_config, block_tables)
-
-        def add_request(self, req_index, new_req_data):
-            super().add_request(req_index, new_req_data)
-            self.specialized.add_request(req_index, new_req_data)
-
-        def remove_request(self, req_id):
-            super().remove_request(req_id)
-            self.specialized.remove_request(req_id)
-
-        def capture_inner_cudagraphs(self, *args: Any, **kwargs: Any) -> None:
-            super().capture_inner_cudagraphs(*args, **kwargs)
-            self.specialized.capture_inner_graphs(*args, **kwargs)
-
-        def prepare_attn(self, input_batch, cudagraph_mode, *args, **kwargs):
-            out = super().prepare_attn(input_batch, cudagraph_mode, *args, **kwargs)
-            if not kwargs.get("for_capture", False):
-                self._step_path = self.specialized.step_path(
-                    cudagraph_mode == CUDAGraphMode.FULL,
-                    input_batch.num_tokens_after_padding,
-                )
-            return out
-
-        def postprocess_state(self, *args, **kwargs):
-            super().postprocess_state(*args, **kwargs)
-            # Only real steps reach here; dummy and capture runs do not.
-            path = getattr(self, "_step_path", None)
-            if path is None:
-                return
-            self._step_path = None
-            model = self.specialized
-            model.count(path)
-            counts = model.path_counts()
-            steps = sum(counts.values())
-            if steps in _REPORT_AT or steps % 100_000 == 0:
-                logger.info("Specialized paths after %d steps: %s", steps, counts)
-
-        def compute_sample_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
-            logits = self.specialized.sample_logits(hidden_states)
-            if logits is None:
-                return super().compute_sample_logits(hidden_states)
-            return logits
-
-    SpecializedModelState.__name__ = f"Specialized{base.__name__}"
-    SpecializedModelState.__qualname__ = SpecializedModelState.__name__
-    return SpecializedModelState
+    attrs["bind"] = bind
+    name = (outer_cls or inner_cls).__name__  # type: ignore[union-attr]
+    return type(f"{name}State", (base,), attrs)

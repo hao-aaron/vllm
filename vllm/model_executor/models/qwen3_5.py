@@ -48,6 +48,7 @@ from vllm.model_executor.layers.logits_processor import LogitsProcessor
 from vllm.model_executor.layers.mamba.gdn.qwen_gdn_linear_attn import (
     QwenGatedDeltaNetAttention,
 )
+from vllm.model_executor.layers.mamba.gdn.qwen_gdn_warmup import QwenGDNWarmup
 from vllm.model_executor.layers.mamba.mamba_utils import (
     MambaStateCopyFunc,
     MambaStateCopyFuncCalculator,
@@ -444,11 +445,13 @@ class Qwen3_5ForCausalLMBase(
         return positions.unsqueeze(0).expand(3, -1), 0
 
 
-class Qwen3_5ForCausalLM(Qwen3_5ForCausalLMBase):
+class Qwen3_5ForCausalLM(QwenGDNWarmup, Qwen3_5ForCausalLMBase):
     pass
 
 
-class Qwen3_5MoeForCausalLM(Qwen3_5ForCausalLMBase, QwenNextMixtureOfExperts):
+class Qwen3_5MoeForCausalLM(
+    QwenGDNWarmup, Qwen3_5ForCausalLMBase, QwenNextMixtureOfExperts
+):
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__(vllm_config=vllm_config, prefix=prefix)
 

@@ -4,7 +4,7 @@
 
 Once the last KV-source layer has written every row's KV, it and the layers past
 it (which own only SWA KV) run on each request's last `window` rows only.
-`DeepseekV41ModelState` prepares those rows as a sub-batch with attention
+`DeepseekV41StepState` prepares those rows as a sub-batch with attention
 metadata and a forward context of its own, like a microbatch;
 `DecoderReplayLayers` gathers the layer inputs by its rows, runs the layers
 under that context and scatters the outputs back to batch rows. FULL graphs and

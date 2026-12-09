@@ -1558,9 +1558,6 @@ def test_models_fse_init(
     if model_type == "glm5_next":
         from vllm.models.glm5next.common import model as glm5_next_model
 
-        # The default decode backend checks the whole deployment config; only
-        # the shared-expert wiring is under test here.
-        vllm_config.additional_config = {"decode_backend": "stock"}
         for attention in ("Glm5NextLinearAttention", "Glm5NextMLAAttention"):
             monkeypatch.setattr(glm5_next_model, attention, _StubGlm5NextAttention)
         # The gate allows fusion only at TP4/TP8 on gfx950, and this test

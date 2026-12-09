@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Step5 on ROCm: compressed sparse attention (CSA) and an FP32 residual."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 import torch
 from torch import nn
@@ -47,6 +47,7 @@ from vllm.model_executor.models.utils import (
     maybe_prefix,
     skip_spec_layers,
 )
+from vllm.models.model import Model
 from vllm.platforms import current_platform
 from vllm.platforms.rocm import get_cdna_version, on_gfx1250
 from vllm.sequence import IntermediateTensors
@@ -60,6 +61,7 @@ from vllm.v1.attention.backends.rocm_aiter_unified_attn import (
 from ..common.config import get_step5_sparse_config
 from ..common.csa_tail_ring import Step5CSATailRing
 from ..common.ops.indexer_norm_rope import indexer_norm_rope
+from ..common.warmup import run_scored_prefill_warmup
 from .checks import validate_parallel_geometry, verify_kv_transfer_compatibility
 from .csa_attention import step5_csa_attention
 from .csa_cache import Step5CSASummaryCacheLayer
@@ -699,7 +701,7 @@ class Step5Model(nn.Module):
         return load_step5_weights(self, skip_spec_layers(weights, self.config))
 
 
-class Step5ForCausalLM(nn.Module, SupportsPP, MixtureOfExperts):
+class Step5ForCausalLM(Model, SupportsPP, MixtureOfExperts):
     packed_modules_mapping = {
         "qkv_proj": ["q_proj", "k_proj", "v_proj"],
         "gate_up_proj": ["gate_proj", "up_proj"],
@@ -715,6 +717,7 @@ class Step5ForCausalLM(nn.Module, SupportsPP, MixtureOfExperts):
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
         super().__init__()
+        self.vllm_config = vllm_config
         config = vllm_config.model_config.hf_config
         self.model = Step5Model(
             vllm_config=vllm_config, prefix=maybe_prefix(prefix, "model")
@@ -760,6 +763,13 @@ class Step5ForCausalLM(nn.Module, SupportsPP, MixtureOfExperts):
         inputs_embeds: torch.Tensor | None = None,
     ) -> torch.Tensor | IntermediateTensors:
         return self.model(input_ids, positions, intermediate_tensors, inputs_embeds)
+
+    def warmup_kernels(self, run: Callable[..., bool]) -> None:
+        super().warmup_kernels(run)
+        for module in self.modules():
+            if isinstance(module, Step5Attention) and module.indexer is not None:
+                run_scored_prefill_warmup(run, self.vllm_config, module.indexer.topk)
+                return
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
         return self.logits_processor(self.lm_head, self.model.norm(hidden_states))

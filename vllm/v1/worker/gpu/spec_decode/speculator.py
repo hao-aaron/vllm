@@ -133,6 +133,11 @@ class BaseSpeculator(ABC):
         """Prepare draft-side watermarking before `propose`. No-op by default."""
         return
 
+    def warmup(self) -> None:
+        """Once after the target model's `warmup()`, before memory profiling.
+        No-op by default."""
+        return
+
     def add_request(self, req_index: int, new_req_data: NewRequestData) -> None:
         """A new or resumed request was assigned request-state slot
         `req_index`, e.g. to reset per-slot state. No-op by default."""
@@ -166,6 +171,8 @@ class DraftModelSpeculator(BaseSpeculator):
     # Draft prefill runs on the target's batch, so it can reuse the target
     # forward's attention metadata. Otherwise the drafter rebuilds it.
     can_reuse_target_attn_metadata: bool = True
+    # Built instead of the draft architecture's general class; a subclass of it.
+    draft_model_class: type[nn.Module] | None = None
 
     def __init__(self, vllm_config: VllmConfig, device: torch.device):
         assert vllm_config.speculative_config is not None

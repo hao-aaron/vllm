@@ -751,14 +751,17 @@ def test_dummy_inputs_embeds_holds_random_input_id_embeddings(multimodal):
     encoder_cache = EncoderCache() if multimodal else None
     state = DefaultModelState(vllm_config, model, encoder_cache, torch.device("cpu"))
     input_ids = torch.tensor([3, 7, 7, 1, 30])
+    # A dummy step: no scheduled encoder inputs.
+    batch = SimpleNamespace(input_ids=input_ids, num_tokens_after_padding=5)
 
     with torch.inference_mode():
-        inputs_embeds = state.dummy_inputs_embeds(6, input_ids)
+        inputs_embeds = state.prepare_inputs(batch, None, None)["inputs_embeds"]
         expected = model.embed_input_ids(input_ids)
 
-    assert inputs_embeds.shape == (6, model_config.get_inputs_embeds_size())
-    torch.testing.assert_close(inputs_embeds[:5], expected)
-    torch.testing.assert_close(state.dummy_inputs_embeds(5), expected)
+    assert inputs_embeds.shape == (5, model_config.get_inputs_embeds_size())
+    torch.testing.assert_close(inputs_embeds, expected)
+    dummy = state.prepare_dummy_inputs(1, 5)["inputs_embeds"]
+    torch.testing.assert_close(dummy, expected)
 
 
 def test_speculator_request_hooks():

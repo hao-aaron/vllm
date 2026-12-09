@@ -44,6 +44,7 @@ from vllm.model_executor.layers.logits_processor import LogitsProcessor
 from vllm.model_executor.layers.mamba.gdn.qwen_gdn_linear_attn import (
     QwenGatedDeltaNetAttention,
 )
+from vllm.model_executor.layers.mamba.gdn.qwen_gdn_warmup import QwenGDNWarmup
 from vllm.model_executor.layers.mamba.mamba_utils import (
     MambaStateCopyFunc,
     MambaStateCopyFuncCalculator,
@@ -833,7 +834,7 @@ class QwenNextMixtureOfExperts(MixtureOfExperts):
 
 
 class Qwen3NextForCausalLM(
-    nn.Module,
+    QwenGDNWarmup,
     HasInnerState,
     SupportsLoRA,
     SupportsPP,

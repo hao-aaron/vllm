@@ -11,12 +11,10 @@ import torch.nn as nn
 
 from vllm.compilation.decorators import ignore_torch_compile
 from vllm.config import CompilationMode, VllmConfig
-from vllm.distributed import get_tensor_model_parallel_world_size
 from vllm.logger import init_logger
 from vllm.model_executor.layers.linear import (
     ColumnParallelLinear,
     ReplicatedLinear,
-    UnquantizedLinearMethod,
 )
 from vllm.model_executor.layers.logits_processor import LogitsProcessor
 from vllm.model_executor.layers.vocab_parallel_embedding import (
@@ -44,75 +42,22 @@ from vllm.models.muse_spark.nvidia.model import (
     MuseSparkDecoderLayer,
     gather_columns,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.runtime import decode_backend
 from vllm.platforms import current_platform
 from vllm.transformers_utils.configs.muse_spark import MuseSparkDSparkConfig
 
 if TYPE_CHECKING:
-    from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.draft.context import (  # noqa: E501
+    from vllm.models.muse_spark.nvidia.fused.cutedsl.draft.context import (
         ContextNorms,
     )
-    from vllm.models.muse_spark.nvidia.specialized_decode.runtime.draft import (
+    from vllm.models.muse_spark.nvidia.fused.runtime.draft import (
         ContextKV,
         DraftDecode,
     )
-    from vllm.models.muse_spark.nvidia.specialized_decode.runtime.markov import (
-        MarkovSampler,
-    )
-    from vllm.models.muse_spark.nvidia.specialized_decode.runtime.markov_chain import (  # noqa: E501
+    from vllm.models.muse_spark.nvidia.fused.runtime.markov_chain import (
         MarkovChain,
     )
-    from vllm.v1.worker.gpu.spec_decode.dspark.speculator import DSparkSpeculator
 
 logger = init_logger(__name__)
-
-
-def _use_column_parallel_fc(enabled: bool, hidden_size: int, tp_size: int) -> bool:
-    """Whether to try the column-parallel draft fc, which the specialized
-    decode (`enabled`) selects."""
-    if not enabled:
-        return False
-    if tp_size == 1 or hidden_size % tp_size != 0:
-        logger.warning_once(
-            "The column-parallel DSpark draft fc needs a tensor parallel size "
-            "above 1 that divides the draft hidden size %d (got %d); using the "
-            "replicated DSpark draft fc.",
-            hidden_size,
-            tp_size,
-        )
-        return False
-    return True
-
-
-def _keep_column_parallel_fc(fc: ColumnParallelLinear) -> bool:
-    """Whether the built column-parallel fc is unquantized, the only tested case."""
-    if not isinstance(fc.quant_method, UnquantizedLinearMethod):
-        logger.warning_once(
-            "The column-parallel DSpark draft fc supports only an unquantized "
-            "draft fc (got %s); using the replicated DSpark draft fc.",
-            type(fc.quant_method).__name__,
-        )
-        return False
-    logger.info_once("Using the column-parallel DSpark draft fc.", scope="process")
-    return True
-
-
-def _uses_specialized_decode(vllm_config: VllmConfig) -> bool:
-    """Whether the deployment selects the Muse Spark specialized decode
-    (`additional_config={"decode_backend": "latency_specialized"}`) for the
-    draft."""
-    return decode_backend(vllm_config) == "latency_specialized"
-
-
-def _draft_logits_values(speculator: "DSparkSpeculator") -> torch.Tensor | None:
-    """The speculator's draft logits cache, [max_num_reqs, steps, vocab], or
-    None. Replicated: the speculator shards it only for a draft without the
-    `sample_sequential` hook."""
-    cache = speculator.draft_logits
-    if cache is None:
-        return None
-    assert cache.row_mapping is None
-    return cache.values
 
 
 class MuseSparkDSparkDecoderLayer(MuseSparkDecoderLayer):
@@ -157,6 +102,8 @@ class MuseSparkDSparkDecoderLayer(MuseSparkDecoderLayer):
 class MuseSparkDSparkModel(DFlashQwen3Model):
     """Muse draft backbone with independently cached context K/V."""
 
+    markov_head_cls: type[DSparkMarkovHead] = DSparkMarkovHead
+
     def __init__(
         self,
         *,
@@ -200,35 +147,9 @@ class MuseSparkDSparkModel(DFlashQwen3Model):
         )
         self.has_separate_mask_embedding = False
         fc_input_size = config.target_hidden_size * len(self.target_layer_ids)
-        self.fc: ReplicatedLinear | ColumnParallelLinear
-        specialized = _uses_specialized_decode(vllm_config)
-        column_parallel_fc = _use_column_parallel_fc(
-            specialized,
-            config.hidden_size,
-            get_tensor_model_parallel_world_size(),
+        self.fc: ReplicatedLinear | ColumnParallelLinear = self._make_fc(
+            vllm_config, fc_input_size, maybe_prefix(prefix, "fc")
         )
-        if column_parallel_fc:
-            self.fc = ColumnParallelLinear(
-                input_size=fc_input_size,
-                output_size=config.hidden_size,
-                bias=False,
-                gather_output=False,
-                params_dtype=vllm_config.model_config.dtype,
-                quant_config=self.quant_config,
-                prefix=maybe_prefix(prefix, "fc"),
-                return_bias=False,
-            )
-            column_parallel_fc = _keep_column_parallel_fc(self.fc)
-        if not column_parallel_fc:
-            self.fc = ReplicatedLinear(
-                input_size=fc_input_size,
-                output_size=config.hidden_size,
-                bias=False,
-                params_dtype=vllm_config.model_config.dtype,
-                quant_config=self.quant_config,
-                prefix=maybe_prefix(prefix, "fc"),
-                return_bias=False,
-            )
         self.hidden_norm = MuseSparkRMSNorm(
             config.hidden_size,
             eps=config.rms_norm_eps,
@@ -248,14 +169,7 @@ class MuseSparkDSparkModel(DFlashQwen3Model):
             has_weight=config.norm_affine,
             zero_centered_gamma=config.norm_zero_centered_gamma,
         )
-        markov_head_cls: type[DSparkMarkovHead] = DSparkMarkovHead
-        if specialized:
-            from vllm.models.muse_spark.nvidia.specialized_decode.runtime import (
-                markov,
-            )
-
-            markov_head_cls = markov.VocabParallelMarkovHead
-        self.markov_head = markov_head_cls(
+        self.markov_head = self.markov_head_cls(
             config.vocab_size,
             config.draft_vocab_size,
             config.markov_rank,
@@ -273,14 +187,24 @@ class MuseSparkDSparkModel(DFlashQwen3Model):
                 bias=True,
                 with_markov=config.confidence_head_with_markov,
             )
-        # Under the specialized decode, the draft's fused forward, built once
-        # the weights are loaded (process_weights_after_loading).
-        self.specialized_decode = specialized
-        self.specialized_draft: DraftDecode | None = None
         self._fused_draft_norms: DraftDecode | None = None
         self._fused_context_norms: ContextNorms | None = None
         self._fused_context_kv: ContextKV | None = None
         self._compilation_mode = vllm_config.compilation_config.mode
+
+    def _make_fc(
+        self, vllm_config: VllmConfig, input_size: int, prefix: str
+    ) -> ReplicatedLinear | ColumnParallelLinear:
+        """The draft fc: replicated on every TP rank."""
+        return ReplicatedLinear(
+            input_size=input_size,
+            output_size=self.config.hidden_size,
+            bias=False,
+            params_dtype=vllm_config.model_config.dtype,
+            quant_config=self.quant_config,
+            prefix=prefix,
+            return_bias=False,
+        )
 
     def _build_fused_kv_buffers(self) -> None:
         layers_attn = [layer.self_attn for layer in self.layers]
@@ -306,13 +230,16 @@ class MuseSparkDSparkModel(DFlashQwen3Model):
                 or attn.qk_norm.variance_epsilon != self._rms_norm_eps
             ):
                 raise ValueError("Muse Spark DSpark layers must share KV geometry")
+        self._fuse_context_kv()
+
+    def _fuse_context_kv(self) -> None:
+        """The fused context norms and KV store on SM100-family GPUs, eager."""
         if (
             current_platform.is_cuda()
             and current_platform.is_device_capability_family(100)
             and self._compilation_mode == CompilationMode.NONE
-            and not self.specialized_decode
         ):
-            from vllm.models.muse_spark.nvidia.specialized_decode.runtime.draft import (
+            from vllm.models.muse_spark.nvidia.fused.runtime.draft import (
                 build_context_norms,
                 plan_context_kv,
             )
@@ -330,8 +257,6 @@ class MuseSparkDSparkModel(DFlashQwen3Model):
                 logger.debug("DSpark context KV store remains unfused: %s", reason)
 
     def context_kv_modules(self) -> list[nn.Module]:
-        if self.specialized_draft is not None:
-            return [self]  # its fused context K/V chain may read any weight
         return [self.fc, self.hidden_norm, *self._context_pre_norms, *self._attn_layers]
 
     def _project_muse_context_kv(self, context_states: torch.Tensor) -> torch.Tensor:
@@ -359,12 +284,6 @@ class MuseSparkDSparkModel(DFlashQwen3Model):
         context_positions: torch.Tensor,
         context_slot_mapping: torch.Tensor | list[torch.Tensor | None] | None = None,
     ) -> None:
-        if self.specialized_draft is not None and (
-            self.specialized_draft.store_context_kv(
-                context_states, context_positions, context_slot_mapping
-            )
-        ):
-            return
         if self._fused_context_kv is not None and self._fused_context_kv.store(
             context_states, context_positions, context_slot_mapping
         ):
@@ -427,8 +346,6 @@ class MuseSparkDSparkModel(DFlashQwen3Model):
         hidden_states = (
             self.embed_input_ids(input_ids) if input_embeds is None else input_embeds
         )
-        if self.specialized_draft is not None:
-            return self.specialized_draft.run(positions, hidden_states)
         if (
             self._fused_draft_norms is not None
             and hidden_states.ndim == 2
@@ -450,6 +367,7 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
     """Muse DSpark head with the target's output-distribution transform."""
 
     has_own_lm_head = True
+    model_cls: type[MuseSparkDSparkModel] = MuseSparkDSparkModel
 
     hf_to_vllm_mapper = WeightsMapper(
         orig_to_new_stacked={
@@ -468,7 +386,7 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
         self.draft_model_config = vllm_config.speculative_config.draft_model_config
         self.config = self.draft_model_config.hf_config
         target_layer_num = vllm_config.model_config.get_total_num_hidden_layers()
-        self.model = MuseSparkDSparkModel(
+        self.model = self.model_cls(
             vllm_config=vllm_config,
             prefix=maybe_prefix(prefix, "model"),
             start_layer_id=target_layer_num,
@@ -496,21 +414,8 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
         else:
             self.output_multiplier = 1.0
         self.output_soft_cap_temp = self.config.output_soft_cap_temp
-        topk = getattr(self.config, "dspark_draft_topk", None)
-        if self.model.specialized_decode and topk is not None:
-            # The speculator's top-k loop never calls sample_sequential.
-            raise ValueError(
-                "The Muse Spark specialized decode runs the fused DSpark Markov "
-                "loop, which does not run here: dspark_draft_topk is set"
-            )
-        # The fused Markov loop under the specialized decode (sample_sequential).
-        self._markov_sampler: MarkovSampler | None = None
         self._ordinary_markov_chain: MarkovChain | None = None
         self._ordinary_markov_chain_initialized = False
-        if self.model.specialized_decode:
-            # The hook exists only here: without it the speculator may
-            # batch-shard the draft logits and the sequential sampling.
-            self.sample_sequential = self._sample_sequential_fused
 
     def apply_output_logit_transform(self, logits: torch.Tensor) -> torch.Tensor:
         logits = logits.float() * self.output_multiplier
@@ -535,14 +440,13 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
         Returns each step's Markov embedding, `[rows, steps, rank]`, or None
         when the speculator must run its own loop."""
         if (
-            self.model.specialized_decode
-            or self.model._compilation_mode != CompilationMode.NONE
+            self.model._compilation_mode != CompilationMode.NONE
             or not current_platform.is_cuda()
             or not current_platform.is_device_capability_family(100)
         ):
             return None
         if not self._ordinary_markov_chain_initialized:
-            from .specialized_decode.runtime.markov_chain import build_markov_chain
+            from .fused.runtime.markov_chain import build_markov_chain
 
             self._ordinary_markov_chain = build_markov_chain(self, speculator)
             self._ordinary_markov_chain_initialized = True
@@ -573,58 +477,6 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
         the transform must override this too.
         """
         return self.output_multiplier, self.output_soft_cap_temp
-
-    def _sample_sequential_fused(
-        self,
-        speculator: "DSparkSpeculator",
-        num_reqs: int,
-        head_hidden: torch.Tensor,
-    ) -> bool:
-        """The `sample_sequential` hook under the specialized decode, which
-        DSparkSpeculator._sample_sequential asks first: the fused Markov
-        sampling loop samples the drafts, and this returns True."""
-        if self._markov_sampler is None:
-            # Built on the first call (the memory-profiling run), from the
-            # speculator's sampling state.
-            self._markov_sampler = self._build_markov_sampler(speculator)
-        draft_logits = _draft_logits_values(speculator)
-        assert draft_logits is not None
-        self._markov_sampler.sample(
-            num_reqs,
-            head_hidden,
-            sample_indices=speculator.sample_indices,
-            sample_idx_mapping=speculator.sample_idx_mapping,
-            sample_pos=speculator.sample_pos,
-            input_ids=speculator.input_buffers.input_ids,
-            anchor_idx=speculator._anchor_idx,
-            seeds=speculator.seeds,
-            temperature=speculator.temperature,
-            draft_tokens=speculator.draft_tokens,
-            draft_logits=draft_logits,
-        )
-        return True
-
-    def _build_markov_sampler(self, speculator: "DSparkSpeculator") -> "MarkovSampler":
-        if speculator.use_confidence_head or speculator.use_acceptance_estimator:
-            raise ValueError(
-                "The Muse Spark specialized decode's fused DSpark Markov loop "
-                "computes neither the confidence head's outputs nor the "
-                "acceptance estimates: it does not run with adaptive verification."
-            )
-        from vllm.models.muse_spark.nvidia.specialized_decode.runtime.markov import (
-            build_markov_sampler,
-        )
-
-        return build_markov_sampler(
-            self,
-            draft_logits=_draft_logits_values(speculator),
-            draft_topk=speculator._draft_topk,
-            watermarked=speculator.draft_watermarker is not None,
-            use_fp64_gumbel=speculator.use_fp64_gumbel,
-            sample_from_anchor=speculator.sample_from_anchor,
-            max_num_reqs=speculator.max_num_reqs,
-            num_steps=speculator.num_speculative_steps,
-        )
 
     def compute_draft_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
         # Identical full-vocabulary heads may be shared with an FP32 target head.
@@ -663,30 +515,19 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
         )
 
     def process_weights_after_loading(self) -> None:
-        if self.model.specialized_draft is not None or self._markov_sampler is not None:
-            # Runs again after a weight reload; the captured draft steps read
-            # the kernels' constants and buffers built from the loaded weights.
-            raise RuntimeError(
-                "The Muse Spark specialized decode does not support reloading "
-                "the DSpark draft's weights"
-            )
         # Builds the stacked K/V weights that the fused context chain reads.
         super().process_weights_after_loading()
         materialize_residual_path_constants(self.model)
-        if self.model.specialized_decode:
-            from vllm.models.muse_spark.nvidia.specialized_decode.runtime.draft import (
-                build_draft_decode,
-            )
+        self._fuse_draft_layers()
 
-            self.model.specialized_draft = build_draft_decode(
-                self.model, self.model._compilation_mode
-            )
-        elif (
+    def _fuse_draft_layers(self) -> None:
+        """The fused draft norms on SM100-family GPUs, eager."""
+        if (
             current_platform.is_cuda()
             and current_platform.is_device_capability_family(100)
             and self.model._compilation_mode == CompilationMode.NONE
         ):
-            from vllm.models.muse_spark.nvidia.specialized_decode.runtime.draft import (
+            from vllm.models.muse_spark.nvidia.fused.runtime.draft import (
                 build_draft_norms,
             )
 

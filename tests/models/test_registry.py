@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+import dataclasses
+import inspect
 import warnings
 
 import pytest
@@ -20,13 +22,45 @@ from vllm.model_executor.models.registry import (
     _SPECULATIVE_DECODING_MODELS,
     _TEXT_GENERATION_MODELS,
     ModelRegistry,
-    _LazyRegisteredModel,
     _ModelRegistry,
+    infer_model_info,
 )
+from vllm.models.model import HOOKS, LIFECYCLE, Model, overridden
 from vllm.platforms import current_platform
+from vllm.v1.worker.gpu.model_states.interface import ModelState
 
 from ..utils import create_new_process_for_each_test
 from .registry import HF_EXAMPLE_MODELS
+
+# Wrappers whose language model is built from the checkpoint config and is MoE
+# there (EPLB reaches it through get_language_model()), so the class can't show it.
+_EPLB_VIA_LANGUAGE_MODEL = {
+    "DeepseekOCRForCausalLM",
+    "DeepseekOCR2ForCausalLM",
+    "DeepseekV4ForConditionalGeneration",
+    "DeepseekVLV2ForCausalLM",
+    "Dots3NoteForCausalLM",
+    "Gemma4ForConditionalGeneration",
+    "Gemma4UnifiedForConditionalGeneration",
+    "Glm4vMoeForConditionalGeneration",
+    "InternS1ForConditionalGeneration",
+    "InternVLChatModel",
+    "KimiK25ForConditionalGeneration",
+    "KimiK31ForConditionalGeneration",
+    "KimiK3ForConditionalGeneration",
+    "KimiVLForConditionalGeneration",
+    "MiMoV2OmniForCausalLM",
+    "NemotronH_Nano_Omni_Reasoning_V3",
+    "NemotronH_Omni_Reasoning_V3",
+    "NemotronH_Super_Omni_Reasoning_V3",
+    "Ovis2_6_MoeForCausalLM",
+    "Qwen3OmniMoeForConditionalGeneration",
+    "Step5ForConditionalGeneration",
+    "UnlimitedOCRForCausalLM",
+}
+
+# Wrappers that intentionally override a hook their language model overrides.
+_WRAPPER_HOOK_OVERRIDES: dict[str, list[str]] = {}
 
 
 @pytest.mark.parametrize("model_arch", ModelRegistry.get_supported_archs())
@@ -75,6 +109,38 @@ def test_registry_imports(model_arch):
     model_cls = ModelRegistry._try_load_model_cls(model_arch)
     assert model_cls is not None
 
+    # The declaration in the registry table matches the class, both ways (the
+    # indexer's "auto" dtype has no class attribute to check against).
+    declared = ModelRegistry._try_inspect_model_cls(model_arch)
+    inferred = infer_model_info(model_cls)
+    if model_arch in _EPLB_VIA_LANGUAGE_MODEL:
+        assert "eplb" not in inferred.features, "infers eplb now; drop it from the set"
+        inferred = dataclasses.replace(inferred, features=inferred.features | {"eplb"})
+    assert dataclasses.replace(declared, indexer_kv_dtype=None) == inferred
+
+    # A wrapper and the language model it builds don't both override a hook
+    # (core would call only the wrapper's).
+    inner = getattr(model_cls, "language_model_cls", None)
+    if isinstance(inner, type):
+        both = [
+            h
+            for h in HOOKS + LIFECYCLE
+            if overridden(model_cls, h) and overridden(inner, h)
+        ]
+        assert both == _WRAPPER_HOOK_OVERRIDES.get(model_arch, []), both
+
+    # Every hook override takes core's arguments as core passes them: required
+    # ones by position, defaulted ones by keyword (a stale one fails at runtime).
+    models = [c for c in (model_cls, inner) if isinstance(c, type)]
+    for cls in [c for c in models if issubclass(c, Model)]:
+        for h in [h for h in HOOKS + LIFECYCLE if overridden(cls, h)]:
+            core = getattr(ModelState, h, None) or getattr(Model, h)
+            params = inspect.signature(core).parameters.values()
+            inspect.signature(getattr(cls, h)).bind(
+                *[p.name for p in params if p.default is p.empty],
+                **{p.name: p.name for p in params if p.default is not p.empty},
+            )
+
     if model_arch in _SPECULATIVE_DECODING_MODELS:
         return  # Ignore these models which do not have a unified format
 
@@ -109,7 +175,7 @@ def test_registry_model_property(model_arch, is_mm, score_type):
     model_info = ModelRegistry._try_inspect_model_cls(model_arch)
     assert model_info is not None
 
-    assert model_info.supports_multimodal is is_mm
+    assert ("multimodal" in model_info.features) is is_mm
     assert model_info.score_type == score_type
 
 
@@ -124,7 +190,7 @@ def test_registry_is_pp(model_arch, is_pp):
     model_info = ModelRegistry._try_inspect_model_cls(model_arch)
     assert model_info is not None
 
-    assert model_info.supports_pp is is_pp
+    assert ("pp" in model_info.features) is is_pp
 
 
 @pytest.mark.parametrize(
@@ -140,7 +206,7 @@ def test_registry_supports_hc_sp(model_arch, supported):
     """HC SP is opt-in for each model implementation, including MTP."""
     model_info = ModelRegistry._try_inspect_model_cls(model_arch)
     assert model_info is not None
-    assert model_info.supports_hc_sp is supported
+    assert ("hc_sp" in model_info.features) is supported
 
 
 @pytest.mark.parametrize(
@@ -169,7 +235,7 @@ def test_registry_may_use_target_embed(model_arch, may_use):
 )
 def test_registry_inspect_does_not_init_cuda(model_arch):
     """Inspecting a model must not import it: these architectures initialize
-    CUDA at import time, so the inspection path has to stay out-of-process."""
+    CUDA at import time, and inspection reads only the declaration."""
     if not current_platform.is_cuda_alike():
         pytest.skip("Requires a CUDA-like platform")
 
@@ -204,68 +270,21 @@ def test_registry_inspect_does_not_init_cuda(model_arch):
 def test_registry_supports_replayssm(model_arch, supported):
     model_info = ModelRegistry._try_inspect_model_cls(model_arch)
     assert model_info is not None
-    assert model_info.supports_replayssm is supported
+    assert ("replayssm" in model_info.features) is supported
 
 
-def test_lazy_modelinfo_package_hash_includes_submodules(tmp_path):
-    package_dir = tmp_path / "model_package"
-    package_dir.mkdir()
-    init_file = package_dir / "__init__.py"
-    init_file.write_text("from .model import Model\n", encoding="utf-8")
-    model_file = package_dir / "model.py"
-    model_file.write_text("class Model: pass\n", encoding="utf-8")
-
-    first_hash = _LazyRegisteredModel._get_modelinfo_module_hash(init_file)
-
-    model_file.write_text("class Model:\n    supports_pp = True\n", encoding="utf-8")
-    second_hash = _LazyRegisteredModel._get_modelinfo_module_hash(init_file)
-
-    assert first_hash != second_hash
-
-
-def test_lazy_modelinfo_package_attempts_cache_load(monkeypatch):
-    cached_model_info = object()
-    loaded_hashes = []
-
-    def fake_load_cache(self, module_hash):
-        loaded_hashes.append(module_hash)
-        return cached_model_info
-
-    monkeypatch.setattr(
-        _LazyRegisteredModel,
-        "_load_modelinfo_from_cache",
-        fake_load_cache,
+def test_register_model_infers_model_info():
+    """Without model_info, a class's facts are inferred from it, also when it
+    replaces a declared architecture; a lazy string is inferred on lookup."""
+    registry = _ModelRegistry(
+        {"OPTForCausalLM": ModelRegistry.models["OPTForCausalLM"]}
     )
-    monkeypatch.setattr(
-        "vllm.model_executor.models.registry._run_in_subprocess",
-        lambda _: pytest.fail("Package-backed model should use the cache path"),
+    registry.register_model("OPTForCausalLM", torch.nn.Identity)
+    assert registry._try_inspect_model_cls("OPTForCausalLM") == infer_model_info(
+        torch.nn.Identity
     )
-
-    registered_model = _LazyRegisteredModel(
-        module_name="vllm.model_executor.models.transformers",
-        class_name="TransformersForCausalLM",
-    )
-
-    result = registered_model.inspect_model_cls()
-
-    assert result is cached_model_info
-    assert len(loaded_hashes) == 1
-    assert loaded_hashes[0]
-
-
-def test_fill_model_info_cache(monkeypatch, tmp_path):
-    """After one fill, inspecting a model reads the cache instead of starting a
-    subprocess."""
-    monkeypatch.setenv("VLLM_CACHE_ROOT", str(tmp_path))
-    arch = "LlamaForCausalLM"
-    registry = _ModelRegistry({arch: ModelRegistry.models[arch]})
-    registry.fill_model_info_cache()
-
-    monkeypatch.setattr(
-        "vllm.model_executor.models.registry._run_in_subprocess",
-        lambda _: pytest.fail("Model info should come from the filled cache"),
-    )
-    assert registry.models[arch].inspect_model_cls().is_text_generation_model
+    registry.register_model("MyNewForCausalLM", "torch.nn:Identity")
+    assert registry._try_inspect_model_cls("MyNewForCausalLM").tasks == set()
 
 
 def test_hf_registry_coverage():

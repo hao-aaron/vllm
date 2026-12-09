@@ -20,7 +20,7 @@ import functools
 import gc
 import time
 from collections.abc import Iterable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import replace
 from typing import Any, NamedTuple
@@ -69,6 +69,7 @@ from vllm.model_executor.offloader import (
     set_offloader,
 )
 from vllm.model_executor.warmup.jit_warmup import JitWarmupRegistry
+from vllm.models._routing import agree as agree_specialized_choice
 from vllm.multimodal import MULTIMODAL_REGISTRY
 from vllm.multimodal.encoder_budget import (
     MultiModalBudget,
@@ -207,6 +208,9 @@ logger = init_logger(__name__)
 
 class GPUModelRunner(LoRAModelRunnerMixin):
     def __init__(self, vllm_config: VllmConfig, device: torch.device):
+        # Every rank agrees on the specialized choice before anything (the
+        # speculator, the model class) is built from it; collective.
+        agree_specialized_choice(vllm_config)
         self.vllm_config = vllm_config
         self.model_config = vllm_config.model_config
         self.cache_config = vllm_config.cache_config
@@ -455,6 +459,11 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         self.model_state = init_model_state(
             self.vllm_config, self.model, self.encoder_cache, self.device
         )
+        with set_current_vllm_config(self.vllm_config):
+            self.model_state.warmup()
+            if self.speculator is not None:
+                with self.draft_context():
+                    self.speculator.warmup()
         if self.pp_handler is not None:
             self.pp_handler.relay_positions = (
                 self.model_state.positions_depend_on_encoder
@@ -789,6 +798,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             is_breakable_cudagraph_enabled(self.vllm_config.compilation_config)
             or has_compiled_submodule(self.model)
         )
+        agreed_graph_mode = self.compilation_config.cudagraph_mode
         if self.adaptive_verification is not None:
             self.compilation_config.cudagraph_mode = resolve_adaptive_cudagraph_mode(
                 self.compilation_config.cudagraph_mode,
@@ -803,6 +813,10 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             is_profiling=is_profiling,
             piecewise_capture_available=piecewise_capture_available,
         )
+        if self.compilation_config.cudagraph_mode != agreed_graph_mode:
+            from vllm.models._routing import recheck
+
+            recheck(self.vllm_config, "the CUDA graph mode")
         self.cudagraph_manager = ModelCudaGraphManager(
             self.vllm_config,
             self.device,
@@ -1048,7 +1062,9 @@ class GPUModelRunner(LoRAModelRunnerMixin):
     @torch.inference_mode()
     def _dummy_sampler_run(self, hidden_states: torch.Tensor) -> None:
         assert self.sampler is not None
-        if self.model_state.dummy_sampler_run(self.sampler, hidden_states):
+        profile_run = getattr(self.sampler, "profile_run", None)
+        if profile_run is not None:
+            profile_run(hidden_states)
             return
         num_reqs = hidden_states.shape[0]
         logits = self.model.compute_logits(hidden_states)
@@ -1738,7 +1754,11 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             logits = logits[:, : self.vocab_size]
         else:
             sample_hidden_states = hidden_states[input_batch.logits_indices]
-            logits = self.model_state.compute_sample_logits(sample_hidden_states)
+            # A custom sampler may take hidden states and project them itself.
+            if getattr(self.sampler, "takes_hidden_states", False):
+                logits = sample_hidden_states
+            else:
+                logits = self.model.compute_logits(sample_hidden_states)
 
         # A diffusion prefill has no logit rows even when a bitmask row
         # arrived for it.
@@ -2063,20 +2083,12 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             )
 
         input_ids = input_batch.input_ids
-        inputs_embeds = None
-        ec_connector_output = None
-        if self.uses_inputs_embeds and self.is_first_pp_rank:
-            # Prepare inputs_embeds (MM encoder outputs and/or prompt_embeds
-            # overlay). Only first PP rank prepares them.
-            if dummy_run:
-                # Obtain embeddings of correct shape for compiled model. The
-                # model reads these instead of input_ids, so embed the random ids.
-                inputs_embeds = self.model_state.dummy_inputs_embeds(
-                    input_batch.num_tokens_after_padding,
-                    input_ids if randomize_inputs else None,
-                )
-            else:
-                scheduled_encoder_inputs = scheduler_output.scheduled_encoder_inputs
+        ec_context: Any = nullcontext()
+        scheduled_encoder_inputs = None
+        if not dummy_run:
+            scheduled_encoder_inputs = scheduler_output.scheduled_encoder_inputs
+            if self.uses_inputs_embeds and self.is_first_pp_rank:
+                # MM encoder outputs and/or the prompt_embeds overlay.
                 if self.supports_mm_inputs and self.lora_config is not None:
                     set_active_mm_loras(
                         model=self.model,
@@ -2086,23 +2098,23 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                         lora_state=self.lora_state,
                         scheduled_encoder_inputs=scheduled_encoder_inputs,
                     )
-                with self.ec_connector.maybe_get_output(
-                    scheduler_output
-                ) as ec_connector_output:
-                    inputs_embeds = self.model_state.prepare_inputs_embeds(
-                        scheduled_encoder_inputs, input_batch, self.req_states
-                    )
-            if inputs_embeds is not None and not requires_raw_input_tokens(self.model):
-                input_ids = None
+                ec_context = self.ec_connector.maybe_get_output(scheduler_output)
+        with ec_context as ec_connector_output:
+            extra_inputs = self.model_state.prepare_inputs(
+                input_batch, self.req_states, scheduled_encoder_inputs
+            )
+        inputs_embeds = extra_inputs.get("inputs_embeds")
+        if inputs_embeds is not None and not requires_raw_input_tokens(self.model):
+            input_ids = None
 
         model_inputs = {
             "input_ids": input_ids,
             "positions": input_batch.positions,
-            "inputs_embeds": inputs_embeds,
+            "inputs_embeds": None,
             "intermediate_tensors": None,
             # NOTE: Values returned by `prepare_inputs` will override the default
             # values above.
-            **self.model_state.prepare_inputs(input_batch, self.req_states),
+            **extra_inputs,
         }
         if not self.is_first_pp_rank:
             # Update for non-first PP ranks.

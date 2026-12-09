@@ -73,8 +73,10 @@ def test_bench_forward_muse_synthetic_routing(tmp_path, routing):
     (tmp_path / "config.json").write_text(json.dumps(config))
     entrypoint = (
         "from vllm.model_executor.models import ModelRegistry; "
+        "from vllm.models.model_info import ModelInfo; "
         "ModelRegistry.register_model('MuseSparkForCausalLM', "
-        "'vllm.models.muse_spark.nvidia.model:MuseSparkForCausalLM'); "
+        "'vllm.models.muse_spark.nvidia.model:MuseSparkForCausalLM', "
+        "ModelInfo(features={'lora', 'pp'}, may_use_target_embed=True)); "
         "from vllm.entrypoints.cli.main import main; main()"
     )
     output = tmp_path / "results.json"

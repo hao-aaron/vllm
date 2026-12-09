@@ -4,7 +4,7 @@
 
 import copy
 import typing
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import regex as re
@@ -81,6 +81,7 @@ from vllm.models.common.ops.sequence_parallel import (
     sp_reduce_scatter,
     sp_shard,
 )
+from vllm.models.model import Model
 from vllm.platforms import current_platform
 from vllm.sequence import IntermediateTensors
 from vllm.v1.attention.backend import AttentionBackend, AttentionType
@@ -90,6 +91,7 @@ from ..common.config import (
     checkpoint_has_step5_sparse_config,
     get_step5_sparse_config,
 )
+from ..common.warmup import run_scored_prefill_warmup
 from .layernorm import (
     Step5IndexerLayerNorm,
     Step5RMSNorm,
@@ -2352,7 +2354,7 @@ class Step5Model(nn.Module):
         return loaded_params
 
 
-class Step5ForCausalLM(nn.Module, SupportsPP, MixtureOfExperts, SupportsLoRA):
+class Step5ForCausalLM(Model, SupportsPP, MixtureOfExperts, SupportsLoRA):
     # Required so quantization exclude lists match fused module prefixes.
     packed_modules_mapping = STEP5_PACKED_MODULES_MAPPING
 
@@ -2429,6 +2431,29 @@ class Step5ForCausalLM(nn.Module, SupportsPP, MixtureOfExperts, SupportsLoRA):
         inputs_embeds: torch.Tensor | None = None,
     ):
         return self.model(input_ids, positions, intermediate_tensors, inputs_embeds)
+
+    def warmup_kernels(self, run: Callable[..., bool]) -> None:
+        super().warmup_kernels(run)
+        from .sparse_attention import Step5DSAAttentionImpl
+
+        impl = next(
+            (
+                m.impl
+                for m in self.modules()
+                if isinstance(getattr(m, "impl", None), Step5DSAAttentionImpl)
+            ),
+            None,
+        )
+        if impl is None or impl.adapter is None:
+            return
+        if not run_scored_prefill_warmup(run, self.vllm_config, impl.sparse_topk):
+            return
+        impl.adapter.warmup_prefill_scoring(
+            impl.max_num_regions,
+            impl.sparse_topk,
+            impl.indexer_heads if impl.indexer_heads * 2 == 8 else 0,
+            self.device,
+        )
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
         if self.fp32_residual_connection:

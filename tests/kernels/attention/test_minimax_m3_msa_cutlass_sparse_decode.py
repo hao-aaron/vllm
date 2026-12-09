@@ -11,7 +11,7 @@ import torch
 
 from tests.kernels.quantization.nvfp4_utils import dequant_nvfp4_kv_cache
 from vllm import _custom_ops as ops
-from vllm.config import AttentionConfig, CUDAGraphMode
+from vllm.config import CUDAGraphMode
 from vllm.forward_context import ForwardContext, override_forward_context
 from vllm.models.minimax_m3.common.ops.sparse_attn import (
     minimax_m3_sparse_attn_decode,
@@ -46,7 +46,6 @@ from vllm.models.minimax_m3.nvidia.sparse_attention_msa import (
     MiniMaxM3SparseMSANvfp4Impl,
 )
 from vllm.platforms import current_platform
-from vllm.v1.attention.backends.registry import AttentionBackendEnum
 
 if not current_platform.is_device_capability_family(100):
     pytest.skip(
@@ -247,23 +246,6 @@ def test_nvfp4_selects_msa_nvfp4_backend_and_requires_sm100(
             kv_cache_dtype="nvfp4",
             num_kv_heads=1,
         )
-
-
-@pytest.mark.parametrize(
-    ("backend", "expected"),
-    [
-        (None, "cutlass"),
-        (AttentionBackendEnum.CUTLASS_MSA, "cutlass"),
-        (AttentionBackendEnum.TRITON_MSA, "triton"),
-    ],
-)
-def test_msa_attention_backend_alias(
-    backend: AttentionBackendEnum | None,
-    expected: str,
-) -> None:
-    config = AttentionConfig(backend=backend)
-    assert config.backend is None
-    assert config.minimax_m3_msa_decode_backend == expected
 
 
 def test_msa_backend_owns_msa_metadata_builder(

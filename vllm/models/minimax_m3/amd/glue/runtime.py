@@ -18,7 +18,7 @@ ranks keep or drop the path together):
   layer taking MXFP8 attention input and the installed AITER has the fused
   all-reduce + RMSNorm + MXFP8 quant, the post-MoE all-reduce hands that layer
   its quantized input (an Mxfp8Carry).
-* `output_step` (MiniMaxM3ModelState.postprocess_state, every sampled step,
+* `output_step` (MiniMaxM3SparseForCausalLM.postprocess_state, every sampled step,
   eager or replayed): the periodic collective epoch reset."""
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ class StepPlan(NamedTuple):
 
 
 def _tp_agree(ok: bool, group) -> bool:
-    from vllm.models.deepseek_v41.amd.mono.common.peer_memory import tp_agree
+    from vllm.models.common.amd.flydsl.peer_memory import tp_agree
 
     return tp_agree(ok, group.cpu_group)
 

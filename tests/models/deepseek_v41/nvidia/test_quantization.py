@@ -173,7 +173,7 @@ def test_gemv_linear_dispatch(monkeypatch, rows):
     """Decode steps of up to GEMV_MAX_ROWS rows take the GEMV on the packed
     FP8 copy, larger ones cuBLAS on the BF16 copy; both compute the product
     of the load-time dequantized weights."""
-    from vllm.models.deepseek_v41.nvidia.specialized_decode.ampere import gemv
+    from vllm.models.deepseek_v41.nvidia.ampere import gemv
 
     n, k = 576, 1024
     layer = _mxfp8_layer(n, k, seed=rows)

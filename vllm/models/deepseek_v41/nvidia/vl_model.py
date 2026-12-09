@@ -23,6 +23,7 @@ import torch
 from torch import nn
 
 from vllm.distributed import get_tensor_model_parallel_world_size
+from vllm.distributed.parallel_state import init_engram_dp_group
 from vllm.model_executor.models.interfaces import (
     MultiModalEmbeddings,
     SupportsEagle3,
@@ -44,6 +45,7 @@ from vllm.models.deepseek_v4.common.vision import (
     encode_images,
     run_dp_sharded_vision_tower,
 )
+from vllm.models.model import Model
 from vllm.multimodal import MULTIMODAL_REGISTRY
 from vllm.utils.tensor_schema import TensorSchema, TensorShape
 
@@ -55,7 +57,6 @@ from ..common.mm_preprocess import (
     num_image_tokens,
 )
 from ..common.vl_cudagraph import DeepseekV4VLEncoderCudaGraphMixin
-from ..decoder_replay_layers import DecoderReplayLayers
 from .model import (
     DeepseekV41LLMForCausalLM,
     _linear_scale_param_name,
@@ -119,7 +120,7 @@ def _make_deepseek_v4_vl_weights_mapper(
     dummy_inputs=DeepseekV4VLDummyInputsBuilder,
 )
 class DeepseekV41ForCausalLM(
-    nn.Module,
+    Model,
     DeepseekV4VLEncoderCudaGraphMixin,
     SupportsMultiModal,
     SupportsEncoderCudaGraph,
@@ -147,6 +148,9 @@ class DeepseekV41ForCausalLM(
     # The MTP draft head is not LoRA-adapted.
     lora_skip_prefixes = ["mtp."]
 
+    # The text model this wrapper builds; a specialized directory swaps it.
+    language_model_cls: type[DeepseekV41LLMForCausalLM] = DeepseekV41LLMForCausalLM
+
     # The MoE router needs raw token ids to detect image-span tokens
     # (all carrying image_token_id, see common/mm_preprocess.py) and apply
     # bias_vl.
@@ -160,6 +164,8 @@ class DeepseekV41ForCausalLM(
 
     def __init__(self, *, vllm_config, prefix: str = "") -> None:
         super().__init__()
+        # Before the language model builds its Engram layers.
+        init_engram_dp_group(vllm_config)
         model_config = vllm_config.model_config
         config = model_config.hf_config
         self.config = config
@@ -187,7 +193,7 @@ class DeepseekV41ForCausalLM(
                 self.vision.enable_mm_device_normalize()
 
         with self._mark_language_model(vllm_config):
-            self.language_model = DeepseekV41LLMForCausalLM(
+            self.language_model = self.language_model_cls(
                 vllm_config=vllm_config,
                 prefix=maybe_prefix(prefix, "language_model"),
             )
@@ -288,17 +294,6 @@ class DeepseekV41ForCausalLM(
             multimodal_embeddings=multimodal_embeddings,
             is_multimodal=is_multimodal,
         )
-
-    def get_model_state_cls(self):
-        return self.language_model.get_model_state_cls()
-
-    @property
-    def token_lookback_depth(self) -> int:
-        return self.language_model.token_lookback_depth
-
-    @property
-    def decoder_replay_layers(self) -> DecoderReplayLayers | None:
-        return self.language_model.decoder_replay_layers
 
     def forward(
         self,

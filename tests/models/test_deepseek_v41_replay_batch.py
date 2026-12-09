@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""The decoder-side SWA bounded replay batch DeepseekV41ModelState prepares."""
+"""The decoder-side SWA bounded replay batch DeepseekV41StepState prepares."""
 
 from dataclasses import replace
 from types import SimpleNamespace
@@ -20,7 +20,7 @@ from vllm.model_executor.layers.fused_moe.routed_experts_capturer import (
     RoutedExpertsCapturer,
 )
 from vllm.models.deepseek_v41.decoder_replay_layers import DecoderReplayLayers
-from vllm.models.deepseek_v41.nvidia.model_state import DeepseekV41ModelState
+from vllm.models.deepseek_v41.nvidia.model_state import DeepseekV41StepState
 from vllm.sampling_params import SamplingParams
 from vllm.v1.worker.gpu.cudagraph_utils import BatchExecutionDescriptor
 from vllm.v1.worker.gpu.input_batch import InputBatch, InputBuffers
@@ -56,9 +56,19 @@ PREFILLING = [False, True, True]
 REPLAY_ROWS = [0, *range(301 - WINDOW, 301), *range(301, 401)]
 
 
+def _step_state(cfg, model):
+    """The model's step state over a real DefaultModelState."""
+    core = DefaultModelState(cfg, model, None, DEVICE)
+    model.vllm_config, model.device = cfg, DEVICE
+    model.max_num_reqs, model.max_num_tokens = core.max_num_reqs, core.max_num_tokens
+    return DeepseekV41StepState(
+        model, lambda n, *a, **kw: getattr(DefaultModelState, n)(core, *a, **kw)
+    )
+
+
 @pytest.fixture
 def state(monkeypatch, request):
-    """A DeepseekV41ModelState whose attention builds are recorded, not run."""
+    """A DeepseekV41StepState whose attention builds are recorded, not run."""
     cfg = MagicMock()
     cfg.model_config.enable_prompt_embeds = False
     cfg.model_config.uses_mrope = False
@@ -91,7 +101,7 @@ def state(monkeypatch, request):
         return {"swa": build.attn_metadata, "swa_first": build.attn_metadata}
 
     monkeypatch.setattr(DefaultModelState, "prepare_attn", prepare_attn)
-    state = DeepseekV41ModelState(cfg, model, None, DEVICE)
+    state = _step_state(cfg, model)
     state.builds = builds  # type: ignore[attr-defined]
     return state
 
@@ -545,7 +555,7 @@ def test_zero_prefix_window_warms_gather_and_skips_pad(monkeypatch):
         return {"swa": kw["model_specific_attn_metadata"]}
 
     monkeypatch.setattr(DefaultModelState, "prepare_attn", prepare_attn)
-    state = DeepseekV41ModelState(cfg, model, None, DEVICE)
+    state = _step_state(cfg, model)
     state._replay_start_np[0] = 16
     batch = _input_batch([8], [24], [True])
     state.prepare_attn(

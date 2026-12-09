@@ -7,18 +7,18 @@ from typing import Any
 import torch
 
 from vllm.config.compilation import CUDAGraphMode
+from vllm.models.model import Model
 from vllm.v1.core.sched.output import NewRequestData
 from vllm.v1.core.sched.prefix_lm_scheduler import prefix_lm_len
 from vllm.v1.kv_cache_interface import AttentionSpec, KVCacheConfig
 from vllm.v1.worker.gpu.attn_utils import build_attn_metadata
 from vllm.v1.worker.gpu.input_batch import InputBatch
-from vllm.v1.worker.gpu.model_states.mamba_hybrid import MambaHybridModelState
 from vllm.v1.worker.utils import AttentionGroup
 
 from .qwen3_5 import Qwen3_5ForConditionalGeneration
 
 
-class Qwen3_5SlotDecisionModelState(MambaHybridModelState):
+class Qwen3_5ForSlotDecision(Qwen3_5ForConditionalGeneration, Model):
     """Makes a PrefixLM request's prefix and question its bidirectional ranges."""
 
     def __init__(self, *args, **kwargs) -> None:
@@ -51,13 +51,13 @@ class Qwen3_5SlotDecisionModelState(MambaHybridModelState):
         slot_mappings: torch.Tensor,
         attn_groups: list[list[AttentionGroup]],
         kv_cache_config: KVCacheConfig,
-        *args,
-        **kwargs,
+        for_capture: bool = False,
+        ubatch_idx: int = 0,
     ) -> dict[str, Any]:
         ranges = self._block_ranges(input_batch)
         # A FULL graph runs one-token queries, which the ranges leave causal.
         ranged = ranges is not None and cudagraph_mode != CUDAGraphMode.FULL
-        # With ranges, this state builds the full-attention groups.
+        # With ranges, this model builds the full-attention groups.
         own = [
             ranged and isinstance(group.distinct_specs[0], AttentionSpec)
             for group in kv_cache_config.kv_cache_groups
@@ -69,8 +69,8 @@ class Qwen3_5SlotDecisionModelState(MambaHybridModelState):
             slot_mappings,
             [[] if o else g for o, g in zip(own, attn_groups)],
             kv_cache_config,
-            *args,
-            **kwargs,
+            for_capture,
+            ubatch_idx,
         )
         if not ranged:
             return attn_metadata
@@ -119,9 +119,3 @@ class Qwen3_5SlotDecisionModelState(MambaHybridModelState):
                 )
             ranges[i] = blocks
         return ranges or None
-
-
-class Qwen3_5ForSlotDecision(Qwen3_5ForConditionalGeneration):
-    @staticmethod
-    def get_model_state_cls() -> type[Qwen3_5SlotDecisionModelState]:
-        return Qwen3_5SlotDecisionModelState

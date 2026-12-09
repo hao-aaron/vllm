@@ -634,13 +634,18 @@ def test_lookback_window_reproduces_single_instance(capture):
 @pytest.mark.parametrize("pcp", [False, True])
 def test_v2_model_state_gathers_lookback_window(pcp):
     """The window is gathered on device from the runner's token history."""
-    from vllm.models.deepseek_v41.nvidia.model_state import DeepseekV41ModelState
+    from vllm.models.deepseek_v41.nvidia.model_state import DeepseekV41StepState
+    from vllm.v1.worker.gpu.model_states.default import DefaultModelState
 
     depth, max_num_reqs, max_model_len = 3, 6, 16
-    state = DeepseekV41ModelState.__new__(DeepseekV41ModelState)
-    state.rope_state = None
-    state.supports_mm_inputs = False
-    state.prompt_embeds_state = None
+    core = SimpleNamespace(
+        rope_state=None,
+        supports_mm_inputs=False,
+        uses_inputs_embeds=False,
+        prompt_embeds_state=None,
+    )
+    state = DeepseekV41StepState.__new__(DeepseekV41StepState)
+    state._default = lambda n, *a, **kw: getattr(DefaultModelState, n)(core, *a, **kw)
     state.lookback_token_ids = torch.full(
         (max_num_reqs, depth), -1, dtype=torch.int32, device="cuda"
     )
@@ -663,7 +668,7 @@ def test_v2_model_state_gathers_lookback_window(pcp):
         query_start_loc=torch.arange(5 if pcp else 4, dtype=torch.int32, device="cuda"),
         positions=torch.tensor([8, 0, 6, 5] if pcp else [8, 0, 6], device="cuda"),
     )
-    window = state.prepare_inputs(input_batch, req_states)["lookback_token_ids"]
+    window = state.prepare_inputs(input_batch, req_states, None)["lookback_token_ids"]
     assert window is not None
     expected = [
         [22, 21, 16],
