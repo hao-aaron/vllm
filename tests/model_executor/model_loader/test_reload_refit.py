@@ -77,10 +77,12 @@ NOT_COMPARED = (
     ".was_aot_compile_fn_loaded_from_disk",
     "._ocp_mx_scheme",
     ".impl._workspace_buffer",  # attention backend scratch
-    # multicast collectives' addresses (Muse Spark's fused norms)
+    # fused collectives' multicast addresses and scratch (Muse Spark, Kimi-K3)
     "._mailbox",
     "._cuda_result_addr",
-    "._c_pointers_cache",
+    "._c_pointer",
+    "._pointer",
+    ".gemm_rs_ar.partial",
 )
 SCALARS = (bool, int, float, str, type(None), enum.Enum)
 # engine and model configs (below, also any PreTrainedConfig): same in both
@@ -695,6 +697,14 @@ REFIT_CASES = [
         TP2_EP,
         engine=dict(NO_MM, trust_remote_code=True),  # its config's auto_map
         marks=NIGHTLY_SM100,
+        fallbacks={
+            r".*\.self_attn\.[qkv]_conv1d\.weight": (
+                "copies into a tensor that is not a checkpoint tensor"
+            ),
+            r".*\.self_attn\.o_norm\.weight": (
+                "its loader reads the destination (aten.copy_)"
+            ),
+        },
     ),
     RefitCase(
         "qwen3.5-moe",
