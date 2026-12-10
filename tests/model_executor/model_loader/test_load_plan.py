@@ -922,11 +922,15 @@ def test_plan_outside_a_direct_reload_is_refused():
         plan_loads(model, _metadata(shapes))
 
 
-def test_eplb_is_refused():
+@pytest.mark.parametrize("via", ["moe_config", "eplb_state"])
+def test_eplb_is_refused(via):
     make, shapes = _single(None)
     model = _cold_start(make, _checkpoint(shapes, 0))
-    parallel = SimpleNamespace(enable_eplb=True)
-    model.layer.moe_config = SimpleNamespace(moe_parallel_config=parallel)
+    if via == "moe_config":
+        parallel = SimpleNamespace(enable_eplb=True)
+        model.layer.moe_config = SimpleNamespace(moe_parallel_config=parallel)
+    else:  # MegaMoE experts
+        model.layer.eplb_state = SimpleNamespace(logical_to_physical_map=torch.zeros(1))
     start_reload(model)
     with pytest.raises(RuntimeError, match="EPLB"):
         plan_loads(model, _metadata(shapes))
