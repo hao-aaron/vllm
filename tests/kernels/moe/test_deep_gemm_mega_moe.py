@@ -148,7 +148,15 @@ def test_deep_gemm_mega_moe_capture_precedes_eplb(monkeypatch):
 
 
 @requires_sm90_mega_moe_on_sm90
-def test_deep_gemm_mega_moe_weight_loader_uses_ep_expert_ownership():
+@pytest.mark.parametrize(
+    "logical_to_physical,remote,local",
+    [(None, 1, 2), ([[0], [2], [1], [3]], 2, 1)],
+    # after EPLB, logical 1 moved into this rank's slot 0 and 2 off the rank
+    ids=["initial", "eplb-moved"],
+)
+def test_deep_gemm_mega_moe_weight_loader_uses_ep_expert_ownership(
+    logical_to_physical, remote, local
+):
     experts = _make_experts(
         num_experts=4,
         num_local_experts=2,
@@ -157,6 +165,8 @@ def test_deep_gemm_mega_moe_weight_loader_uses_ep_expert_ownership():
         hidden_size=128,
         intermediate_size=128,
     )
+    if logical_to_physical is not None:
+        experts.eplb_state.logical_to_physical_map = torch.tensor(logical_to_physical)
 
     nonlocal_weight = torch.ones(128, 64, dtype=torch.uint8)
     assert (
@@ -165,7 +175,7 @@ def test_deep_gemm_mega_moe_weight_loader_uses_ep_expert_ownership():
             nonlocal_weight,
             "experts.w13_weight",
             shard_id="w1",
-            expert_id=1,
+            expert_id=remote,
             return_success=True,
         )
         is False
@@ -181,7 +191,7 @@ def test_deep_gemm_mega_moe_weight_loader_uses_ep_expert_ownership():
         w1,
         "experts.w13_weight",
         shard_id="w1",
-        expert_id=2,
+        expert_id=local,
         return_success=True,
     )
     assert experts.weight_loader(
@@ -189,7 +199,7 @@ def test_deep_gemm_mega_moe_weight_loader_uses_ep_expert_ownership():
         w3,
         "experts.w13_weight",
         shard_id="w3",
-        expert_id=2,
+        expert_id=local,
         return_success=True,
     )
     assert experts.weight_loader(
@@ -197,7 +207,7 @@ def test_deep_gemm_mega_moe_weight_loader_uses_ep_expert_ownership():
         w2,
         "experts.w2_weight",
         shard_id="w2",
-        expert_id=2,
+        expert_id=local,
         return_success=True,
     )
 

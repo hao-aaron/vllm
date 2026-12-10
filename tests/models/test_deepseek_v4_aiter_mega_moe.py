@@ -120,20 +120,29 @@ def test_experts_load_into_local_slots(monkeypatch):
 
 
 @pytest.mark.cpu_test
-def test_eplb_redundant_slots_load_their_logical_expert(monkeypatch):
+@pytest.mark.parametrize(
+    "logical_to_physical,slots",
+    [(None, [3, 0, 1]), ([[3, 5], [0, -1], [1, 4], [2, -1]], [0, 2, 0])],
+    ids=["initial", "eplb-moved"],
+)
+def test_eplb_redundant_slots_load_their_logical_expert(
+    monkeypatch, logical_to_physical, slots
+):
     # 4 logical + 2 redundant physical experts over 2 ranks: rank 1 holds
     # physical 3, 4, 5, i.e. logical 3, 0, 1 under EPLB's initial placement.
     experts = _make_experts(
         monkeypatch, ep_rank=1, ep_size=2, num_experts=6, num_logical_experts=4
     )
+    if logical_to_physical is not None:
+        experts.eplb_state.logical_to_physical_map = torch.tensor(logical_to_physical)
     param = experts.w2_weight
     for expert in range(4):
         weight = torch.full((HIDDEN, INTER // 2), expert, dtype=torch.uint8)
         loaded = experts.weight_loader(
             param, weight, "w2_weight", "w2", expert, return_success=True
         )
-        assert loaded == (expert in (0, 1, 3))
-    assert [int(param.data[slot, 0, 0]) for slot in range(3)] == [3, 0, 1]
+        assert loaded == (expert in slots)
+    assert [int(param.data[slot, 0, 0]) for slot in range(3)] == slots
 
 
 @pytest.mark.cpu_test
