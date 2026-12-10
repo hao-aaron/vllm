@@ -632,18 +632,8 @@ REFIT_CASES = [
     ),
     # two GPUs
     RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8, TP2),
-    *(
-        RefitCase(
-            "deepseek-v3",
-            "fp8",
-            DEEPSEEK_V3_FP8,
-            parallel,
-            planned_bug="DeepseekV2Model.load_weights reports other EP ranks' experts "
-            "as loaded; finish requires them "
-            "(https://github.com/vllm-project/vllm/pull/72955)",
-        )
-        for parallel in (TP2_EP, DP2_EP)
-    ),
+    RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8, TP2_EP),
+    RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8, DP2_EP),
     RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8, TP2_EP_EPLB, unplannable="EPLB"),
     RefitCase("qwen3-moe", "fp8-block", f"{QWEN3_MOE}-FP8", TP2_EP, **CUT_QWEN3_MOE),
     RefitCase("gpt-oss", "mxfp4", GPT_OSS, TP2_EP, **GPT_OSS_CUT),
