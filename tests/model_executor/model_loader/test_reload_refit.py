@@ -745,8 +745,6 @@ REFIT_CASES = [
         # its per-route normalization has no TRT-LLM BF16 MoE path
         engine=dict(kernel_config={**KERNEL_CONFIG, "moe_backend": "triton"}),
         marks=CUT_CKPT,
-        bug="ErgoResidual rebinds its coefficient buffers on reload "
-        "(https://github.com/vllm-project/vllm/pull/73175)",
         fallbacks={
             r".*\.feed_forward\.expert_output_norm\.scale": (
                 "__getitem__ that copies or reinterprets elements"
