@@ -631,9 +631,11 @@ def make(NR, swa, maxk=VLLM_MAX_KEYS, nq=NQ, qcm=0, kvcm=None):
     )
 
 
+# This file's hash, in the JIT cache key (specialized-lint: import-time ok).
 with open(__file__, "rb") as _f:
     import hashlib as _hl
 
+    # specialized-lint: import-time ok
     _SRC_HASH = _hl.sha1(_f.read()).hexdigest()[:12]
 
 

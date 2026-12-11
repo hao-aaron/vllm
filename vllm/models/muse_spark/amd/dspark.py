@@ -11,7 +11,6 @@ import torch.nn as nn
 from vllm.compilation.decorators import support_torch_compile
 from vllm.config import VllmConfig
 from vllm.distributed import get_tensor_model_parallel_world_size
-from vllm.logger import init_logger
 from vllm.model_executor.layers.linear import LinearBase, ReplicatedLinear
 from vllm.model_executor.layers.logits_processor import LogitsProcessor
 from vllm.model_executor.layers.quantization.online.lm_head import (
@@ -37,8 +36,6 @@ from vllm.model_executor.models.utils import (
 )
 from vllm.model_executor.utils import refill_derived
 from vllm.models.muse_spark.amd.model import MuseSparkDecoderLayer
-from vllm.models.muse_spark.amd.mono.drafter import maybe_attach_drafter
-from vllm.models.muse_spark.amd.ops import fused_markov
 from vllm.models.muse_spark.amd.ops.fused_markov_sampling import (
     MuseSparkFusedMarkov,
     use_fused_markov_sampling,
@@ -48,8 +45,6 @@ from vllm.models.muse_spark.common.layers import (
     materialize_residual_path_constants,
 )
 from vllm.transformers_utils.configs.muse_spark import MuseSparkDSparkConfig
-
-logger = init_logger(__name__)
 
 
 class MuseSparkDSparkDecoderLayer(MuseSparkDecoderLayer):
@@ -133,17 +128,6 @@ class MuseSparkDSparkModel(DFlashQwen3Model):
         draft_config = copy(vllm_config)
         draft_config.model_config = vllm_config.speculative_config.draft_model_config
         draft_config.quant_config = self.quant_config
-
-        extra = vllm_config.additional_config
-        if vllm_config.kernel_config.monokernel or (
-            isinstance(extra, dict)
-            and extra.get("decode_backend") == "latency_specialized"
-        ):
-            logger.warning_once(
-                "The Muse Spark specialized decode (monokernel) is not supported "
-                "on ROCm for the DSpark draft; the draft keeps its stock layers "
-                "and Markov loop."
-            )
 
         self.embed_tokens = VocabParallelEmbedding(
             config.vocab_size,
@@ -343,8 +327,6 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
         nn.Module.__init__(self)
         assert vllm_config.speculative_config is not None
         self.vllm_config = vllm_config
-        # The draft-layer kernels under --monokernel (ROCm), set after loading.
-        self.mono = None
         self.draft_model_config = vllm_config.speculative_config.draft_model_config
         self.config = self.draft_model_config.hf_config
         target_layer_num = vllm_config.model_config.get_total_num_hidden_layers()
@@ -387,30 +369,9 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
         else:
             self.output_multiplier = 1.0
         self.output_soft_cap_temp = self.config.output_soft_cap_temp
-        # With --monokernel on ROCm, a Markov round of the speculator's
-        # sequential sampling is one launch. Batch-sharded sampling keeps its
-        # own sharded loop.
-        if (
-            vllm_config.kernel_config.monokernel
-            and not vllm_config.parallel_config.enable_batch_sharded_sampling
-        ):
-            self.sample_sequential = fused_markov.sample_sequential  # type: ignore[assignment]
         if use_fused_markov_sampling(vllm_config):
             fused = MuseSparkFusedMarkov(self)
             self.sample_sequential = fused.sample  # type: ignore[assignment]
-
-    def forward(  # type: ignore[override]
-        self,
-        input_ids: torch.Tensor,
-        positions: torch.Tensor,
-        inputs_embeds: torch.Tensor | None = None,
-    ) -> torch.Tensor:
-        # Ahead of the draft model's compiled __call__: the kernels or stock.
-        if self.mono is not None:
-            out = self.mono.try_forward(self.model, input_ids, positions, inputs_embeds)
-            if out is not None:
-                return out
-        return super().forward(input_ids, positions, inputs_embeds)
 
     def apply_output_logit_transform(self, logits: torch.Tensor) -> torch.Tensor:
         logits = logits.float() * self.output_multiplier
@@ -456,7 +417,6 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
     def process_weights_after_loading(self) -> None:
         super().process_weights_after_loading()
         materialize_residual_path_constants(self.model)
-        maybe_attach_drafter(self)
         if hasattr(self, "sample_sequential"):
             # The fused rounds sample in draft ids, so they need d2t = 0.
             self.d2t_is_identity = not self.draft_id_to_target_id.any().item()

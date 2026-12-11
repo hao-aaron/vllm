@@ -95,10 +95,11 @@ steps:
   - tests/models/test_muse_spark_logits_local.py
   - tests/models/test_muse_spark_rocm_shared_rope.py
   - tests/models/test_muse_spark_rocm_fused_markov_sampling.py
-  - tests/models/test_muse_spark_rocm_mono.py
+  - tests/models/muse_spark/amd/tiny.py
+  - tests/models/muse_spark/amd/specialized/mono/test_decoder.py
   - tests/models/test_muse_spark_fp32_rope.py
-  - tests/kernels/models/amd/test_muse_spark_fused_markov.py
-  - tests/models/test_muse_spark_rocm_drafter.py
+  - tests/models/muse_spark/amd/specialized/mono/test_fused_markov.py
+  - tests/models/muse_spark/amd/specialized/mono/test_drafter.py
   - tests/models/hy_v4/test_dfly_config.py
   - tests/models/hy_v4/test_hy_v4_mrope.py
   - tests/models/hy_v4_flash/
@@ -124,10 +125,10 @@ steps:
       tests/models/test_muse_spark_logits_local.py
       tests/models/test_muse_spark_rocm_shared_rope.py
       tests/models/test_muse_spark_rocm_fused_markov_sampling.py
-      tests/models/test_muse_spark_rocm_mono.py
+      tests/models/muse_spark/amd/specialized/mono/test_decoder.py
       tests/models/test_muse_spark_fp32_rope.py
-      tests/kernels/models/amd/test_muse_spark_fused_markov.py
-      tests/models/test_muse_spark_rocm_drafter.py
+      tests/models/muse_spark/amd/specialized/mono/test_fused_markov.py
+      tests/models/muse_spark/amd/specialized/mono/test_drafter.py
       tests/models/hy_v4/test_dfly_config.py
       tests/models/hy_v4/test_hy_v4_mrope.py
       tests/models/hy_v4_flash/test_sm120_sink.py
@@ -200,10 +201,11 @@ steps:
       - tests/models/test_muse_spark_logits_local.py
       - tests/models/test_muse_spark_rocm_shared_rope.py
       - tests/models/test_muse_spark_rocm_fused_markov_sampling.py
-      - tests/models/test_muse_spark_rocm_mono.py
+      - tests/models/muse_spark/amd/tiny.py
+      - tests/models/muse_spark/amd/specialized/mono/test_decoder.py
       - tests/models/test_muse_spark_fp32_rope.py
-      - tests/kernels/models/amd/test_muse_spark_fused_markov.py
-      - tests/models/test_muse_spark_rocm_drafter.py
+      - tests/models/muse_spark/amd/specialized/mono/test_fused_markov.py
+      - tests/models/muse_spark/amd/specialized/mono/test_drafter.py
       - tests/models/test_muse_spark_rocm_ulysses_sp.py
       - tests/models/test_muse_spark_rocm_fp8_dense.py
       - tests/models/test_muse_spark_rocm_draft_fp8.py
@@ -232,10 +234,10 @@ steps:
         tests/models/test_muse_spark_logits_local.py
         tests/models/test_muse_spark_rocm_shared_rope.py
         tests/models/test_muse_spark_rocm_fused_markov_sampling.py
-        tests/models/test_muse_spark_rocm_mono.py
+        tests/models/muse_spark/amd/specialized/mono/test_decoder.py
         tests/models/test_muse_spark_fp32_rope.py
-        tests/kernels/models/amd/test_muse_spark_fused_markov.py
-        tests/models/test_muse_spark_rocm_drafter.py
+        tests/models/muse_spark/amd/specialized/mono/test_fused_markov.py
+        tests/models/muse_spark/amd/specialized/mono/test_drafter.py
         tests/models/test_muse_spark_rocm_ulysses_sp.py
         tests/models/test_muse_spark_rocm_fp8_dense.py
         tests/models/test_muse_spark_rocm_draft_fp8.py

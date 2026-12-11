@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""FlyDSL decode monokernel for Muse Spark on MI355X (`--monokernel`)."""
+"""Builds the target's monokernel in warmup(); routing already checked the
+deployment, this checks the loaded layers."""
 
-import importlib
 import os
 from pathlib import Path
+from typing import Any
 
 import torch
 import torch.distributed as dist
@@ -12,19 +13,14 @@ from torch import nn
 
 from vllm.distributed import get_tp_group
 from vllm.logger import init_logger
-from vllm.platforms import current_platform
 
 from .decoder import (
     FIRST_LAYER,
     LAST_LAYER,
-    NUM_CUS,
     MonoDims,
     MonoKernels,
     MuseSparkMono,
-    _routed_experts,
     built_buckets,
-    config_refusals,
-    deployment_refusals,
     fused_attention_layers,
     layer_refusals,
 )
@@ -46,57 +42,23 @@ def _ensure_writable_flydsl_cache() -> None:
 def _load_kernels() -> tuple[MonoKernels | None, str | None]:
     _ensure_writable_flydsl_cache()
     try:
-        modules = {
-            name: importlib.import_module(f"{__name__}.kernels.{name}")
-            for name in ("k3", "k5", "k5m", "attn_frag")
-        }
+        from .kernels import attn_frag, k3, k5, k5m
     except ImportError as e:
         return None, f"needs FlyDSL and AITER's FlyDSL helpers ({e})"
-    return MonoKernels(**modules), None
+    return MonoKernels(k3=k3, k5=k5, k5m=k5m, attn_frag=attn_frag), None
 
 
-def static_refusals(lm: nn.Module, tp_rank: int, tp_size: int) -> list[str]:
-    """Every reason this deployment cannot run the monokernel; empty = supported."""
-    if not current_platform.is_rocm():
-        return ["not ROCm"]
-    from vllm.platforms.rocm import on_gfx950
+def build_mono(model: nn.Module, vllm_config: Any) -> MuseSparkMono:
+    """The monokernel over `model` (MuseSparkModel), whose weights are final.
 
-    reasons = [] if on_gfx950() else ["not gfx950"]
-    cus = torch.cuda.get_device_properties(
-        torch.accelerator.current_device_index()
-    ).multi_processor_count
-    if cus != NUM_CUS:
-        reasons.append(f"{cus} CUs (kernel: {NUM_CUS})")
-    text_config = lm.vllm_config.model_config.hf_text_config
-    reasons += config_refusals(text_config)
-    if reasons:
-        return reasons
-    experts = _routed_experts(lm.model.layers[FIRST_LAYER])
-    moe_parallel = getattr(
-        getattr(experts, "moe_config", None), "moe_parallel_config", None
-    )
-    reasons = deployment_refusals(lm.vllm_config, tp_rank, tp_size, moe_parallel)
-    return reasons or layer_refusals(
-        lm.model, MonoDims.from_config(text_config, tp_size)
-    )
-
-
-def maybe_attach_mono(lm: nn.Module) -> None:
-    """Attach the monokernel to `lm.model` after the weights are final.
-
-    Collective over the TP group: every rank calls it. A deployment that any
-    rank cannot run raises on every rank, with every reason of this rank.
+    Collective over the TP group: a loaded layer any rank cannot run raises on
+    every rank, with every reason of this rank.
     """
-    if not lm.vllm_config.kernel_config.monokernel:
-        return
-    model = lm.model
-    if model.mono is not None:
-        model.mono.refresh_weights(model)
-        return
     group = get_tp_group()
     rank, world_size = group.rank_in_group, group.world_size
-    text_config = lm.vllm_config.model_config.hf_text_config
-    reasons = static_refusals(lm, rank, world_size)
+    text_config = vllm_config.model_config.hf_text_config
+    dims = MonoDims.from_config(text_config, world_size)
+    reasons = layer_refusals(model, dims)
     kernels = None
     if not reasons:
         kernels, missing = _load_kernels()
@@ -106,12 +68,12 @@ def maybe_attach_mono(lm: nn.Module) -> None:
     dist.all_reduce(verdict, op=dist.ReduceOp.MIN, group=group.cpu_group)
     if int(verdict.item()) == 0:
         raise ValueError(
-            "--monokernel: Muse Spark cannot run the monokernel: "
+            "Muse Spark mono cannot run the loaded model: "
             + ("; ".join(reasons) or "a peer rank refused the deployment")
         )
     assert kernels is not None
-    buckets = built_buckets(lm.vllm_config.scheduler_config.max_num_seqs)
-    max_model_len = lm.vllm_config.model_config.max_model_len
+    buckets = built_buckets(vllm_config.scheduler_config.max_num_seqs)
+    max_model_len = vllm_config.model_config.max_model_len
     fused = fused_attention_layers(
         model.layers, max_model_len, kernels.attn_frag.VLLM_MAX_KEYS
     )
@@ -122,13 +84,13 @@ def maybe_attach_mono(lm: nn.Module) -> None:
             max_model_len,
             kernels.attn_frag.VLLM_MAX_KEYS,
         )
-    model.mono = MuseSparkMono(
+    mono = MuseSparkMono(
         model,
         kernels,
         rank=rank,
         group=group.cpu_group,
         device=torch.device("cuda", torch.accelerator.current_device_index()),
-        dims=MonoDims.from_config(text_config, world_size),
+        dims=dims,
         buckets=buckets,
         fused_attention=fused,
     )
@@ -141,6 +103,4 @@ def maybe_attach_mono(lm: nn.Module) -> None:
         buckets[-1],
         ",".join(map(str, buckets)),
     )
-
-
-__all__ = ["MuseSparkMono", "maybe_attach_mono"]
+    return mono

@@ -4,7 +4,7 @@
 
 See README.md. Every rank must take the same path (the kernel waits on its
 peers), so the decision uses only rank-invariant data: the static deployment
-checked at attach, the batch shape and the attention metadata counts.
+checked by routing and at build, the batch shape and the attention metadata counts.
 """
 
 import dataclasses
@@ -20,25 +20,22 @@ from vllm.config import CUDAGraphMode
 from vllm.forward_context import get_forward_context
 from vllm.logger import init_logger
 from vllm.model_executor.layers.attention.attention import get_attention_context
+from vllm.models.muse_spark.amd.muse_moe_runner import MuseSparkQuarkOCPMXFusedMoE
 from vllm.models.muse_spark.common.layers import (
     MuseSparkNormPreservingResidualConnection,
     MuseSparkRMSNormWithInputScale,
     norm_then_gated_residual,
 )
 
-from ..muse_moe_runner import MuseSparkQuarkOCPMXFusedMoE
 from .peer import PeerBuffer
+from .shape import KERNEL_CONFIG, KV_BLOCK_SIZE, ROWS_PER_REQUEST
 
 logger = init_logger(__name__)
 
 FIRST_LAYER = 1
 LAST_LAYER = 60
-ROWS_PER_REQUEST = 8
 K3_ROWS = (8, 16)
 K5_ROWS = (32, 64, 96, 128)
-WORLD_SIZE = 8
-NUM_CUS = 256
-KV_BLOCK_SIZE = 16
 HEALTH_POLL_INTERVAL = 64
 # Attention types whose verify attention runs inside the launch, per build.
 # Other builds and layer 1 run vLLM's attention op.
@@ -53,21 +50,6 @@ def register_health_check(key: int, check: Callable[[], None]) -> None:
 
 
 # The model shape the K3 build is specialized for.
-KERNEL_CONFIG: dict[str, float] = {
-    "hidden_size": 8192,
-    "moe_hidden_size": 4096,
-    "moe_intermediate_size": 4096,
-    "num_local_experts": 256,
-    "num_experts_per_tok": 8,
-    "head_dim": 64,
-    "num_attention_heads": 128,
-    "num_key_value_heads": 16,
-    "num_hidden_layers": 62,
-    "routed_scaling_factor": 1.0,
-    "rms_norm_eps": 1e-5,
-    "post_norm_eps": 1e-8,
-    "residual_gate_temperature": 0.3,
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,69 +205,6 @@ def collect_layer_weights(
         w_qkvg=nxt.self_attn.qkv_proj.weight.detach(),
         next_rope=nxt.self_attn.rotary_emb is not None,
     )
-
-
-def config_refusals(config: Any) -> list[str]:
-    reasons = []
-    for name, want in KERNEL_CONFIG.items():
-        got = getattr(config, name, None)
-        if not isinstance(got, (int, float)) or abs(got - want) > 1e-12 * max(
-            1.0, abs(want)
-        ):
-            reasons.append(f"config.{name}={got} (kernel: {want})")
-    return reasons
-
-
-def deployment_refusals(
-    vllm_config: Any, tp_rank: int, tp_size: int, moe_parallel: Any
-) -> list[str]:
-    """Parallel layout and server features the monokernel does not support."""
-    reasons = []
-    parallel = vllm_config.parallel_config
-    if tp_size != WORLD_SIZE:
-        reasons.append(f"tensor_parallel_size={tp_size} (kernel: {WORLD_SIZE})")
-    for name in (
-        "pipeline_parallel_size",
-        "data_parallel_size",
-        "decode_context_parallel_size",
-        "prefill_context_parallel_size",
-    ):
-        if getattr(parallel, name, 1) != 1:
-            reasons.append(f"{name}={getattr(parallel, name)}")
-    if not parallel.enable_expert_parallel:
-        reasons.append("expert parallelism off (needs --enable-expert-parallel)")
-    if parallel.enable_eplb:
-        reasons.append("EPLB on")
-    if parallel.expert_placement_strategy != "linear":
-        reasons.append(f"expert placement {parallel.expert_placement_strategy}")
-    if moe_parallel is None or not moe_parallel.use_ep:
-        reasons.append("MoE layers not expert parallel")
-    elif moe_parallel.ep_size != tp_size or moe_parallel.ep_rank != tp_rank:
-        reasons.append(
-            f"EP rank {moe_parallel.ep_rank}/{moe_parallel.ep_size} "
-            f"!= TP rank {tp_rank}/{tp_size}"
-        )
-    spec = vllm_config.speculative_config
-    if spec is None or spec.num_speculative_tokens != ROWS_PER_REQUEST - 1:
-        reasons.append(
-            f"needs speculative decoding with {ROWS_PER_REQUEST - 1} draft tokens"
-        )
-    if vllm_config.lora_config is not None:
-        reasons.append("LoRA on")
-    if vllm_config.model_config.enable_sleep_mode:
-        reasons.append("sleep mode on")
-    if vllm_config.weight_transfer_config is not None:
-        reasons.append("weight transfer on")
-    if vllm_config.kv_transfer_config is not None:
-        reasons.append("KV connector on")
-    cache = vllm_config.cache_config
-    if getattr(cache, "kv_offloading_size", None):
-        reasons.append("KV offloading on")
-    if cache.cache_dtype not in ("auto", "bfloat16"):
-        reasons.append(f"kv_cache_dtype={cache.cache_dtype} (kernel: bf16)")
-    if vllm_config.model_config.dtype != torch.bfloat16:
-        reasons.append(f"model dtype {vllm_config.model_config.dtype}")
-    return reasons
 
 
 def _shape(t: torch.Tensor | None) -> tuple[int, ...] | None:
@@ -949,7 +868,7 @@ class MuseSparkMono:
         y = layers[0](positions, x)
         if 1 in aux_layers:
             aux_hidden_states.append(norm_then_gated_residual(y))
-        from ..model import norm_residual_then_norm  # model.py imports this package
+        from vllm.models.muse_spark.amd.model import norm_residual_then_norm
 
         attn = layers[FIRST_LAYER].self_attn
         attn_input, stream = norm_residual_then_norm(

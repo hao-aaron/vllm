@@ -8,7 +8,7 @@
 #
 # New monokernel steps belong here. Not everything is here yet: the generic AMD
 # models step still runs test_dsv41_mono_decode.py, test_dsv4_mono_decode.py and
-# test_muse_spark_rocm_mono.py, and test-amd.yaml carries its own nightly
+# muse_spark/amd/specialized/mono/test_decoder.py, and test-amd.yaml carries its own nightly
 # MiniMax and DeepSeek-V4.1 mono steps. Each moves separately, with its own
 # before/after measurement.
 #

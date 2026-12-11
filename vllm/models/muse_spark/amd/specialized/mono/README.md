@@ -1,6 +1,6 @@
 # Muse Spark decode monokernel (MI355X, FlyDSL)
 
-`--monokernel` for `MuseSparkForCausalLM` on MI355X: decoder layers 1-60 of
+`--specialized-model mono` for Muse Spark on MI355X: decoder layers 1-60 of
 a speculative verify step run as persistent FlyDSL launches, from one layer's
 attention output to the next layer's q, o-gate and KV insert. vLLM's own
 attention op runs between the launches, except where a launch runs the
@@ -9,9 +9,9 @@ cover run vLLM's stock path.
 
 ## Scope
 
-- Deployment (checked at startup; a deployment that cannot run the kernels
-  raises): gfx950 with 256 CUs, tensor parallel size 8 with
-  `--enable-expert-parallel` (linear placement, 32 experts a rank, no EPLB),
+- Deployment (`supports()` in `__init__.py`, checked by routing; the loaded
+  layers are checked when `warmup()` builds the kernels): gfx950 with 256
+  CUs, tensor parallel size 8 with `--enable-expert-parallel` (linear placement, 32 experts a rank, no EPLB),
   no PP / DP / DCP / PCP, Quark OCP-MXFP4 W4A4 experts on `AITER_MXFP4_MXFP4`
   (shuffled weights and scales), the fused QK-norm / RoPE / KV insert,
   `ROCM_AITER_FA` with a bf16 KV cache in the LBHNC layout (block size 16),
@@ -77,6 +77,6 @@ op. 40-128 rows keep vLLM's op.
 
 The kernels keep the MoE activations in bf16 (MXFP4 weights x bf16
 activations). The stock W4A4 path quantizes the expert inputs and the SwiGLU
-output to MXFP4, so `--monokernel` outputs differ from the stock path (and
+output to MXFP4, so the mono outputs differ from the stock path (and
 prefill, which runs stock, uses W4A4). Other differences are reduction order
 (router, GEMVs, all-reduces in rank order) and the bf16 norm multipliers.

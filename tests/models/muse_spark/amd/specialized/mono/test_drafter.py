@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Host side of the Muse Spark DSpark draft-layer kernels (`--monokernel`).
+"""Host side of the Muse Spark DSpark draft-layer kernels.
 
 The guards run on the DSpark checkpoint config. The FlyDSL build (kernels/draft.py)
 exists only for the TP8 checkpoint shape, so the step tests run a tiny real
@@ -20,16 +20,18 @@ from typing import Any
 import pytest
 import torch
 
-from tests.models.test_muse_spark_rocm_mono import (
-    TINY_TEXT,
-    _checkpoint_config,
+from tests.models.muse_spark.amd.specialized.mono.test_decoder import (
     _device_view,
     _vllm_config,
+)
+from tests.models.muse_spark.amd.tiny import (
+    TINY_TEXT,
+    _checkpoint_config,
     requires_gfx950,
 )
 from vllm.config import CUDAGraphMode, set_current_vllm_config
 from vllm.model_executor.layers.attention.attention import get_attention_context
-from vllm.models.muse_spark.amd.mono.drafter import (
+from vllm.models.muse_spark.amd.specialized.mono.drafter import (
     DSparkDrafter,
     draft_config_refusals,
     draft_dims,
@@ -159,7 +161,7 @@ def test_config_guard_accepts_only_the_checkpoint_shape() -> None:
 def test_draft_kernel_layouts_fit_the_build() -> None:
     """CPU only: the launch table and the regions of kernels/draft.py."""
     pytest.importorskip("flydsl")
-    from vllm.models.muse_spark.amd.mono.kernels import draft
+    from vllm.models.muse_spark.amd.specialized.mono.kernels import draft
 
     assert draft.T_G < draft.TAB_ROWS and draft.G_PEER + 8 <= draft.TAB_WORDS
     for S in (8, 16):
@@ -195,7 +197,7 @@ def tiny_draft(tmp_path_factory):
         ensure_model_parallel_initialized,
         init_distributed_environment,
     )
-    from vllm.models.muse_spark.amd.dspark import MuseSparkDSparkForCausalLM
+    from vllm.models.muse_spark.amd.specialized.mono.draft import MonoMuseSparkDSpark
     from vllm.utils.torch_utils import set_default_torch_dtype
     from vllm.v1.kv_cache_interface import AttentionSpec
     from vllm.v1.worker.workspace import init_workspace_manager
@@ -227,7 +229,7 @@ def tiny_draft(tmp_path_factory):
             ensure_model_parallel_initialized(1, 1)
             init_workspace_manager(device)
             with set_default_torch_dtype(torch.bfloat16), device:
-                lm = MuseSparkDSparkForCausalLM(vllm_config=vllm_config)
+                lm = MonoMuseSparkDSpark(vllm_config=vllm_config)
             generator = torch.Generator(device=device).manual_seed(0)
             with torch.no_grad():
                 for _name, p in lm.named_parameters():
@@ -238,7 +240,7 @@ def tiny_draft(tmp_path_factory):
                             * scale
                         )
             lm.process_weights_after_loading()
-            assert lm.mono is None  # --monokernel off in this config
+            assert lm.mono is None  # attached by the speculator's warmup
             spec = AttentionSpec(
                 block_size=16,
                 num_kv_heads=TINY_DSPARK["num_key_value_heads"],
@@ -470,7 +472,7 @@ def _run_drafter(tiny: TinyDraft, step: DraftStep, **kw):
     from vllm.distributed import get_tp_group
 
     kernel = _StockDraftKernel(tiny)
-    from vllm.models.muse_spark.amd.mono.kernels import attn_frag
+    from vllm.models.muse_spark.amd.specialized.mono.kernels import attn_frag
 
     tiny.lm.mono = DSparkDrafter(
         tiny.model,
@@ -515,7 +517,7 @@ def test_draft_step_matches_the_stock_layers(tiny_draft, num_reqs, groups) -> No
 def test_second_step_reuses_the_descriptor_table(tiny_draft) -> None:
     pytest.importorskip("flydsl")
     from vllm.distributed import get_tp_group
-    from vllm.models.muse_spark.amd.mono.kernels import attn_frag
+    from vllm.models.muse_spark.amd.specialized.mono.kernels import attn_frag
 
     step = DraftStep(tiny_draft, [QUERY_ROWS], seed=11)
     stock = step.run(tiny_draft)

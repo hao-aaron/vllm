@@ -11277,7 +11277,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/muse_spark/amd/mono/drafter.py": [
+    "vllm/models/muse_spark/amd/specialized/mono/drafter.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 8,
@@ -11285,7 +11285,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/muse_spark/amd/mono/kernels/draft.py": [
+    "vllm/models/muse_spark/amd/specialized/mono/kernels/draft.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 22,
@@ -11311,7 +11311,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/muse_spark/amd/mono/kernels/k3.py": [
+    "vllm/models/muse_spark/amd/specialized/mono/kernels/k3.py": [
       {
         "rule": "not-iterable",
         "startColumn": 22,
@@ -11355,7 +11355,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/muse_spark/amd/mono/kernels/k5.py": [
+    "vllm/models/muse_spark/amd/specialized/mono/kernels/k5.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 20,

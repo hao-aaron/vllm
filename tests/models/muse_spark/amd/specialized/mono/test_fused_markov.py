@@ -153,7 +153,7 @@ def _speculator(temp, seed, greedy=False, fp64=False, exact=False):
 
 
 def _run_both(s, num_reqs):
-    from vllm.models.muse_spark.amd.ops import fused_markov
+    from vllm.models.muse_spark.amd.specialized.mono import fused_markov
     from vllm.v1.worker.gpu.spec_decode.dspark.speculator import DSparkSpeculator
 
     hidden = torch.zeros(MAX_REQS * N_SPEC, 8, device="cuda")
@@ -237,7 +237,7 @@ def test_fused_markov_greedy_drafts(num_reqs):
 
 
 def test_fused_markov_falls_back():
-    from vllm.models.muse_spark.amd.ops import fused_markov
+    from vllm.models.muse_spark.amd.specialized.mono import fused_markov
 
     s = _speculator(1.0, seed=3)
     hidden = torch.zeros(MAX_REQS * N_SPEC, 8, device="cuda")

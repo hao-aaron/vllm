@@ -3151,7 +3151,7 @@ steps:
   - vllm/v1/attention/ops/dcp.py
   - tests/distributed/test_dcp_a2a.py
   - tests/distributed/test_muse_spark_decode_moe.py
-  - tests/models/test_muse_spark_rocm_mono.py
+  - tests/models/muse_spark/amd/tiny.py
   - vllm/models/muse_spark/amd/
   - tests/models/test_muse_spark_rocm_ulysses_sp.py
   - tests/models/test_muse_spark_rocm_fp8_dense.py

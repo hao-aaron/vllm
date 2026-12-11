@@ -429,8 +429,129 @@ TABLE += [
 
 # MUSE-Spark on ROCm.
 MUSE_AMD = "vllm.models.muse_spark" + AMD
+FAMILY_BASE[MUSE_AMD] = (
+    dict(
+        hf_config=NS(
+            **importlib.import_module(
+                "vllm.models.muse_spark.amd.specialized.mono.shape"
+            ).KERNEL_CONFIG
+        ),
+        kv_cache_dtype="bfloat16",
+        block_size=16,
+        tp=8,
+        ep=8,
+        speculation="dspark",
+        num_speculative_tokens=7,
+    ),
+    {"parallel_config.expert_placement_strategy": "linear"},
+)
 TABLE += [
-    # (MUSE_AMD, label, overrides, settings overrides, pinned, expected),
+    (MUSE_AMD, "auto", {}, {}, False, "general: off by default"),
+    (MUSE_AMD, "pinned", {}, {}, True, "mono"),
+    (MUSE_AMD, "mi300x", {"arch": "gfx942"}, {}, True, "general: arch"),
+    (MUSE_AMD, "tp4", {"tp": 4, "ep": 4}, {}, True, "general: tp is 4"),
+    (MUSE_AMD, "no ep", {"ep": 1}, {}, True, "general: --enable-expert-parallel"),
+    (MUSE_AMD, "dp2", {"dp": 2, "ep": 16}, {}, True, "general: dp is 2"),
+    (
+        MUSE_AMD,
+        "pp2",
+        {"pp": 2, "features": frozenset({"pp"})},
+        {},
+        True,
+        "general: features ['pp']",
+    ),
+    (MUSE_AMD, "dcp2", {"dcp": 2}, {}, True, "general: dcp is 2"),
+    (MUSE_AMD, "block 64", {"block_size": 64}, {}, True, "general: block_size is 64"),
+    (MUSE_AMD, "fp16", {"dtype": "float16"}, {}, True, "general: dtype"),
+    (
+        MUSE_AMD,
+        "fp8 kv",
+        {"kv_cache_dtype": "fp8"},
+        {},
+        True,
+        "general: kv_cache_dtype",
+    ),
+    (
+        MUSE_AMD,
+        "triton attention",
+        {"attention_backend": "TRITON_ATTN"},
+        {},
+        True,
+        "general: attention_backend",
+    ),
+    (
+        MUSE_AMD,
+        "dspark3",
+        {"num_speculative_tokens": 3},
+        {},
+        True,
+        "general: num_speculative_tokens",
+    ),
+    (
+        MUSE_AMD,
+        "no spec",
+        {"speculation": None, "num_speculative_tokens": 0},
+        {},
+        True,
+        "general: num_speculative_tokens",
+    ),
+    (
+        MUSE_AMD,
+        "partitioned gpu",
+        {"compute_units": 32},
+        {},
+        True,
+        "general: compute_units",
+    ),
+    (MUSE_AMD, "no flydsl", {"libraries": {}}, {}, True, "general: flydsl"),
+    (
+        MUSE_AMD,
+        "other geometry",
+        {"hf_config": NS(hidden_size=4096)},
+        {},
+        True,
+        "general: hidden_size",
+    ),
+    (
+        MUSE_AMD,
+        "round robin",
+        {},
+        {"parallel_config.expert_placement_strategy": "round_robin"},
+        True,
+        "general: expert placement",
+    ),
+    (
+        MUSE_AMD,
+        "multimodal",
+        {"features": frozenset({"multimodal", "prompt_embeds"})},
+        {},
+        True,
+        "mono",
+    ),
+    (
+        MUSE_AMD,
+        "lora",
+        {"features": frozenset({"lora"})},
+        {},
+        True,
+        "general: features ['lora']",
+    ),
+    (
+        MUSE_AMD,
+        "eplb",
+        {"features": frozenset({"eplb"})},
+        {},
+        True,
+        "general: features ['eplb']",
+    ),
+    (
+        MUSE_AMD,
+        "weight reload",
+        {"features": frozenset({"weight_reload"})},
+        {},
+        True,
+        "general: features ['weight_reload']",
+    ),
 ]
 
 # Mistral Large 4 on ROCm.

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Host side of the Muse Spark monokernel (`--monokernel`).
+"""Host side of the Muse Spark mono decode monokernel.
 
 The guards run on real vLLM configs and on a tiny real Muse Spark model
 (Quark MXFP4 experts, ROCm AITER FA, a bf16 LBHNC KV cache). The FlyDSL
@@ -19,22 +19,25 @@ from typing import Any
 import pytest
 import torch
 
+from tests.models.muse_spark.amd.tiny import (
+    DSPARK_TARGETS,
+    TINY_TEXT,
+    _checkpoint_config,
+    requires_gfx950,
+)
 from vllm.config import (
     AttentionConfig,
     CacheConfig,
     CUDAGraphMode,
-    LoRAConfig,
     ModelConfig,
     ParallelConfig,
     SpeculativeConfig,
     VllmConfig,
-    WeightTransferConfig,
     set_current_vllm_config,
 )
 from vllm.model_executor.layers.attention.attention import get_attention_context
-from vllm.model_executor.layers.fused_moe.config import FusedMoEParallelConfig
 from vllm.models.muse_spark.amd.model import norm_residual_then_norm
-from vllm.models.muse_spark.amd.mono.decoder import (
+from vllm.models.muse_spark.amd.specialized.mono.decoder import (
     FIRST_LAYER,
     LAST_LAYER,
     MonoDims,
@@ -43,163 +46,16 @@ from vllm.models.muse_spark.amd.mono.decoder import (
     bucket_of,
     built_buckets,
     collect_layer_weights,
-    config_refusals,
-    deployment_refusals,
     fused_attention_layers,
     kv_cache_refusal,
     layer_refusals,
 )
-from vllm.platforms import current_platform
-from vllm.transformers_utils.configs.muse_spark import MuseSparkTextConfig
 
 # The GPU tests share one tiny model and its single-rank parallel state.
 pytestmark = pytest.mark.skip_global_cleanup
 
-NUM_LAYERS = 62
 ROWS_PER_REQUEST = 8
 
-# The text config of Muse-Spark-Open-816B-A42B (the shape the kernels build).
-CHECKPOINT_TEXT: dict[str, Any] = {
-    "model_type": "muse_spark_text",
-    "attention_bias": False,
-    "bos_token_id": 0,
-    "eos_token_id": 1,
-    "pad_token_id": 2,
-    "final_logit_softcapping": 20.0,
-    "head_dim": 64,
-    "hidden_act": "silu",
-    "hidden_size": 8192,
-    "intermediate_size": 16384,
-    "max_position_embeddings": 1048576,
-    "moe_hidden_size": 4096,
-    "moe_intermediate_size": 4096,
-    "num_attention_heads": 128,
-    "num_experts_per_tok": 8,
-    "num_hidden_layers": NUM_LAYERS,
-    "num_key_value_heads": 16,
-    "num_local_experts": 256,
-    "num_shared_experts": 0,
-    "output_multiplier": 0.17677669529663687,
-    "post_norm_eps": 1e-08,
-    "qk_scale_factor": 5.4730064863875,
-    "residual_gate_temperature": 0.3,
-    "rms_norm_eps": 1e-05,
-    "rope_parameters": {"rope_theta": 500000.0, "rope_type": "default"},
-    "routed_scaling_factor": 1.0,
-    "sliding_window": 2048,
-    "tie_word_embeddings": False,
-    "vocab_size": 202048,
-    # Full attention (and no RoPE) every 4th layer from layer 1.
-    "layer_types": [
-        "full_attention" if i % 4 == 1 else "sliding_attention"
-        for i in range(NUM_LAYERS)
-    ],
-    "layer_rope_theta": [0 if i % 4 == 1 else 500000.0 for i in range(NUM_LAYERS)],
-    "mlp_layer_types": ["sparse"] * NUM_LAYERS,
-}
-# One TP rank of the checkpoint's layout at TP = EP = 1.
-TINY_TEXT = CHECKPOINT_TEXT | {
-    "hidden_size": 512,
-    "intermediate_size": 512,
-    "moe_hidden_size": 256,
-    "moe_intermediate_size": 256,
-    "num_attention_heads": 16,
-    "num_key_value_heads": 2,
-    "num_local_experts": 8,
-    "vocab_size": 512,
-    "max_position_embeddings": 4096,
-}
-_MX_FP4 = {
-    "dtype": "fp4",
-    "qscheme": "per_group",
-    "ch_axis": -1,
-    "group_size": 32,
-    "round_method": "half_even",
-    "scale_type": "float",
-    "scale_format": "e8m0",
-    "scale_calculation_mode": "even",
-    "observer_cls": "PerBlockMXObserver",
-    "is_scale_quant": False,
-}
-
-
-def _quark_exclude(num_experts: int) -> list[str]:
-    """The checkpoint's exclusions: everything but the experts of layers 1-60."""
-    names = ["lm_head"]
-    for i in range(NUM_LAYERS):
-        layer = f"model.language_model.layers.{i}"
-        names += [f"{layer}.self_attn.{p}_proj" for p in ("q", "k", "v", "o", "gate")]
-        names += [f"{layer}.mlp.{p}" for p in ("gate", "pre_expert_proj")]
-        names.append(f"{layer}.mlp.post_expert_proj")
-        if i in (0, NUM_LAYERS - 1):
-            names += [
-                f"{layer}.mlp.experts.{e}.{p}_proj"
-                for e in range(num_experts)
-                for p in ("gate", "up", "down")
-            ]
-    return names
-
-
-def _checkpoint_config(text: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "architectures": ["MuseSparkForConditionalGeneration"],
-        "model_type": "muse_spark",
-        "dtype": "bfloat16",
-        "image_token_id": 500,
-        "audio_token_id": 501,
-        "video_token_id": 502,
-        "projector_hidden_act": "gelu",
-        "projector_hidden_size": 64,
-        "out_hidden_size": 256,
-        "text_config": text,
-        "vision_config": {
-            "model_type": "muse_spark_vision",
-            "hidden_act": "gelu",
-            "hidden_size": 64,
-            "intermediate_size": 128,
-            "layer_norm_eps": 1e-05,
-            "layer_types": ["full_attention"],
-            "max_position_embeddings": 64,
-            "merge_size": 2,
-            "num_attention_heads": 2,
-            "num_hidden_layers": 1,
-            "patch_size": 14,
-            "patch_temporal": 2,
-            "pos_emb_height": 4,
-            "pos_emb_width": 4,
-            "rope_parameters": {"rope_theta": 10000, "rope_type": "axial"},
-        },
-        "audio_config": {
-            "model_type": "muse_spark_audio",
-            "conv_kernel_size": 7,
-            "depths": [1],
-            "hidden_act": "gelu",
-            "hidden_sizes": [64],
-            "mlp_ratio": 4.0,
-            "num_hidden_layers": 1,
-            "out_hidden_size": text["hidden_size"],
-            "patch_sizes": [16],
-            "rms_norm_eps": 1e-06,
-        },
-        "quantization_config": {
-            "quant_method": "quark",
-            "global_quant_config": {
-                "input_tensors": _MX_FP4 | {"is_dynamic": True},
-                "weight": _MX_FP4 | {"is_dynamic": False},
-                "output_tensors": None,
-                "bias": None,
-            },
-            "exclude": _quark_exclude(text["num_local_experts"]),
-            "layer_quant_config": {},
-            "layer_type_quant_config": {},
-            "kv_cache_quant_config": {},
-            "export": {"kv_cache_group": [], "pack_method": "reorder"},
-        },
-    }
-
-
-# The target_layer_ids of Muse-Spark-Open-DSpark.
-DSPARK_TARGETS = [13, 29, 45, 57, 61]
 DSPARK = {
     "model_type": "muse_spark_dspark",
     "num_hidden_layers": 2,
@@ -287,76 +143,7 @@ def test_kv_cache_guard_accepts_only_dense_bf16_lbhnc() -> None:
     assert kv_cache_refusal(torch.empty(0, dtype=torch.bfloat16), 2) == "kv:unbound"
 
 
-def test_config_guard_accepts_only_the_checkpoint_shape() -> None:
-    assert config_refusals(MuseSparkTextConfig(**CHECKPOINT_TEXT)) == []
-    assert config_refusals(MuseSparkTextConfig(**TINY_TEXT)) == [
-        "config.hidden_size=512 (kernel: 8192)",
-        "config.moe_hidden_size=256 (kernel: 4096)",
-        "config.moe_intermediate_size=256 (kernel: 4096)",
-        "config.num_local_experts=8 (kernel: 256)",
-        "config.num_attention_heads=16 (kernel: 128)",
-        "config.num_key_value_heads=2 (kernel: 16)",
-    ]
-
-
-def _moe_parallel(use_ep: bool = True, ep_size: int = 8, ep_rank: int = 3):
-    return FusedMoEParallelConfig(
-        tp_size=1 if use_ep else ep_size,
-        pcp_size=1,
-        dp_size=1,
-        ep_size=ep_size if use_ep else 1,
-        tp_rank=0,
-        pcp_rank=0,
-        dp_rank=0,
-        ep_rank=ep_rank if use_ep else 0,
-        sp_size=1,
-        use_ep=use_ep,
-        all2all_backend="allgather_reducescatter",
-        enable_eplb=False,
-    )
-
-
-def test_deployment_guard_accepts_only_tep8_with_dspark(checkpoints) -> None:
-    tiny, dspark = checkpoints / "tiny", checkpoints / "dspark"
-    tep8 = _vllm_config(tiny, dspark, tp=8)
-    assert deployment_refusals(tep8, 3, 8, _moe_parallel()) == []
-
-    tp4 = _vllm_config(tiny, dspark, tp=4, expert_placement_strategy="round_robin")
-    tp4.parallel_config.enable_expert_parallel = False
-    assert deployment_refusals(tp4, 3, 4, _moe_parallel(use_ep=False)) == [
-        "tensor_parallel_size=4 (kernel: 8)",
-        "expert parallelism off (needs --enable-expert-parallel)",
-        "expert placement round_robin",
-        "MoE layers not expert parallel",
-    ]
-
-    no_draft = _vllm_config(tiny, tp=8, cache_dtype="fp8")
-    no_draft.lora_config = LoRAConfig()
-    no_draft.model_config.enable_sleep_mode = True
-    no_draft.weight_transfer_config = WeightTransferConfig()
-    assert deployment_refusals(no_draft, 3, 8, _moe_parallel()) == [
-        "needs speculative decoding with 7 draft tokens",
-        "LoRA on",
-        "sleep mode on",
-        "weight transfer on",
-        "kv_cache_dtype=fp8 (kernel: bf16)",
-    ]
-
-
 # ------------------------------------------------- the tiny model on one GPU
-
-
-def _on_gfx950() -> bool:
-    if not (current_platform.is_rocm() and torch.cuda.is_available()):
-        return False
-    from vllm.platforms.rocm import on_gfx950
-
-    return on_gfx950()
-
-
-requires_gfx950 = pytest.mark.skipif(
-    not _on_gfx950(), reason="Muse Spark on ROCm needs AITER's gfx950 kernels"
-)
 
 
 @dataclasses.dataclass(slots=True)
@@ -386,7 +173,7 @@ def tiny_model(checkpoints):
     )
     from vllm.model_executor.model_loader.dummy_loader import DummyModelLoader
     from vllm.model_executor.model_loader.utils import process_weights_after_loading
-    from vllm.models.muse_spark.amd.multimodal import MuseSparkForConditionalGeneration
+    from vllm.models.muse_spark.amd.specialized.mono.model import MonoMuseSparkOmni
     from vllm.utils.torch_utils import set_default_torch_dtype
     from vllm.v1.kv_cache_interface import AttentionSpec
     from vllm.v1.worker.workspace import init_workspace_manager
@@ -412,7 +199,7 @@ def tiny_model(checkpoints):
             ensure_model_parallel_initialized(1, 1)
             init_workspace_manager(device)
             with set_default_torch_dtype(torch.bfloat16), device:
-                lm = MuseSparkForConditionalGeneration(vllm_config=vllm_config)
+                lm = MonoMuseSparkOmni(vllm_config=vllm_config)
             # A preceding CPU test may have populated the shared RoPE cache.
             lm.to(device)
             model_config = vllm_config.model_config

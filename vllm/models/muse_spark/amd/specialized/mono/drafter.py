@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Muse Spark's DSpark draft layers as one FlyDSL launch a step (`--monokernel`).
+"""Muse Spark's DSpark draft layers as one FlyDSL launch a step.
 
 A draft step of 1 or 2 requests (7 query rows each) runs the 5 layers and the final
 norm of `MuseSparkDSparkModel` as one launch of `kernels/draft.py` (builds
@@ -33,15 +33,14 @@ from vllm.models.muse_spark.common.layers import (
 
 from .decoder import (
     HEALTH_POLL_INTERVAL,
-    NUM_CUS,
     SLIDING_WINDOW,
-    WORLD_SIZE,
     MonoDims,
     _FusedAttention,
     kv_cache_refusal,
     register_health_check,
 )
 from .peer import PeerBuffer
+from .shape import NUM_CUS, WORLD_SIZE
 
 logger = init_logger(__name__)
 
@@ -499,17 +498,15 @@ def static_refusals(lm: nn.Module, tp_size: int) -> list[str]:
     return reasons or draft_layer_refusals(lm.model, draft_dims(lm.config, tp_size))
 
 
-def maybe_attach_drafter(lm: nn.Module) -> None:
-    """Attach the draft kernels to `lm` (MuseSparkDSparkForCausalLM) after loading.
+def attach_drafter(lm: nn.Module) -> None:
+    """Attach the draft kernels to `lm` (MonoMuseSparkDSpark) over its final weights.
 
     Collective over the TP group: every rank calls it. A deployment that any rank
     cannot run keeps the stock draft layers on every rank (logged).
     """
-    if not lm.vllm_config.kernel_config.monokernel:
-        return
     from vllm.distributed import get_tp_group
 
-    from . import _ensure_writable_flydsl_cache
+    from .attach import _ensure_writable_flydsl_cache
 
     if lm.mono is not None:
         lm.mono.close()
@@ -552,4 +549,4 @@ def maybe_attach_drafter(lm: nn.Module) -> None:
     )
 
 
-__all__ = ["DSparkDrafter", "maybe_attach_drafter"]
+__all__ = ["DSparkDrafter", "attach_drafter"]

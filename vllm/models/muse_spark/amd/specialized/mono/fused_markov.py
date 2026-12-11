@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""The Muse Spark DSpark Markov rounds with one launch a round (--monokernel).
+"""The Muse Spark DSpark Markov rounds with one launch a round.
 
 DSparkSpeculator._sample_sequential runs many small kernels in each of the 7
 draft rounds: the Markov embedding of the previous token, the bias GEMV over
@@ -26,9 +26,9 @@ bit. This changes only which tokens the draft proposes: the rejection sampler
 verifies every draft token against the target's distribution. The other steps
 are bitwise the same as vLLM's loop.
 
-MuseSparkDSparkForCausalLM sets this module's `sample_sequential` as its
-own with --monokernel on ROCm. tests/kernels/models/amd/
-test_muse_spark_fused_markov.py compares it with vLLM's loop.
+MonoMuseSparkDSpark (draft.py) sets this module's `sample_sequential` as its
+own. test_fused_markov.py in this directory's tests compares it with vLLM's
+loop.
 """
 
 import numpy as np
