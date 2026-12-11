@@ -2,11 +2,17 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """`Model`, the interface core calls on every model."""
 
+import dataclasses
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import torch
 import torch.nn as nn
+
+if TYPE_CHECKING:
+    from vllm.config import VllmConfig
+
+T = TypeVar("T")
 
 # Per-step hooks, with `ModelState`'s names and signatures. Each default runs
 # core's state for the model's kind (default, hybrid, encoder-decoder,
@@ -151,3 +157,11 @@ def language_model_of(model: nn.Module) -> nn.Module:
         return model.get_language_model()  # type: ignore[operator]
     except (AttributeError, NotImplementedError):
         return model
+
+
+def options(vllm_config: "VllmConfig", cls: type[T]) -> T:
+    """An instance of the options dataclass `cls`, filled from the
+    `--model-options` keys it declares; startup already rejected unknown keys."""
+    given = vllm_config.model_config.model_options or {}
+    names = {f.name for f in dataclasses.fields(cls)}  # ty: ignore[invalid-argument-type]
+    return cls(**{k: v for k, v in given.items() if k in names})

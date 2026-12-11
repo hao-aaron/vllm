@@ -33,7 +33,7 @@ def _write(root: Path, rel: str, text: str) -> None:
         ("vllm/models/deepseek_v4/common/model.py", True),
         ("vllm/v1/core/sched/scheduler.py", True),
         ("tests/test_foo.py", False),
-        ("vllm/models/glm5next/nvidia/specialized_decode/primitives.py", False),
+        ("vllm/models/glm5next/nvidia/specialized/low_latency/gemm.py", False),
         ("vllm/models/mistral/mistral_large4/amd/specialized_decode/ops.py", False),
         ("vllm/models/deepseek_v4/amd/mono/attention/device.py", False),
         ("vllm/models/kimi_k3/nvidia/ops/third_party/foo.py", False),

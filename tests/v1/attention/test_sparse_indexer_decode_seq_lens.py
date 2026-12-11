@@ -30,12 +30,11 @@ if current_platform.is_xpu():
         "GLM-5.3-Flash does not currently support XPU.", allow_module_level=True
     )
 
-# Bootstrap the glm5next package before importing kpool_compress directly: its
-# import runs glm5next/__init__, which pulls model -> attention -> the indexer
-# dispatcher (sparse_indexer) -> back into the nvidia/amd sparse_indexer
-# modules. Production always enters via attention.py first.
+# Bootstrap the glm5next model before importing kpool_compress directly: model ->
+# attention -> the indexer dispatcher (sparse_indexer) -> back into the
+# nvidia/amd sparse_indexer modules. Production always enters via attention.py.
 # isort: off
-import vllm.models.glm5next  # noqa: F401
+import vllm.models.glm5next.common.model  # noqa: F401
 from vllm.models.glm5next.nvidia.ops.kpool_compress import (  # noqa: E402
     append_tail_to_topk,
     expand_pools_to_tokens,

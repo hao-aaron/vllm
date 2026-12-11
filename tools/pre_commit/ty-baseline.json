@@ -1181,7 +1181,7 @@
         "lineCount": 1
       }
     ],
-    "tests/models/glm5next/test_specialized_decode_mega_moe.py": [
+    "tests/models/glm5next/nvidia/specialized/low_latency/test_mega_moe.py": [
       {
         "rule": "unknown-argument",
         "startColumn": 38,
@@ -9175,7 +9175,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/glm5next/nvidia/specialized_decode/all_reduce_mhc.py": [
+    "vllm/models/glm5next/nvidia/specialized/low_latency/all_reduce_mhc.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 47,
@@ -9207,7 +9207,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/glm5next/nvidia/specialized_decode/kda_split.py": [
+    "vllm/models/glm5next/nvidia/specialized/low_latency/kda_split.py": [
       {
         "rule": "unsupported-operator",
         "startColumn": 17,

@@ -9,7 +9,7 @@ import torch.nn.functional as F
 
 from vllm.platforms import current_platform
 
-from .test_specialized_decode_shared_expert import _packed, _quant, _weight
+from .test_shared_expert import _packed, _quant, _weight
 
 # One TP4 shard of GLM-5.3-Flash's dense MLP.
 HIDDEN, INTER, LIMIT = 4096, 3072, 10.0
@@ -61,7 +61,7 @@ def _errors(out, ref):
 
 
 def _run(tokens, ue8m0):
-    from vllm.models.glm5next.nvidia.specialized_decode.dense_mlp import DenseMlp
+    from vllm.models.glm5next.nvidia.specialized.low_latency.dense_mlp import DenseMlp
 
     g = torch.Generator(device="cuda").manual_seed(tokens)
     w13, e13 = _weight(g, 2 * INTER, HIDDEN)  # [gate; up]

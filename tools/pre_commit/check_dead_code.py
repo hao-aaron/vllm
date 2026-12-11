@@ -8,8 +8,8 @@ and `examples/`) keep shared helpers alive.
 
 Round 1 enforces findings under `vllm/` while excluding:
 - `tests/` (scanned for references, not reported)
-- `vllm/models/**/specialized_decode/` and `vllm/models/**/amd/mono/` (scanned
-  for references, not reported)
+- `vllm/models/**/specialized_decode/`, `vllm/models/**/specialized/` and
+  `vllm/models/**/amd/mono/` (scanned for references, not reported)
 - `vllm/third_party/` and `**/third_party/` (vendored third-party code)
 
 Pre-existing findings captured when this check was introduced live in
@@ -50,6 +50,7 @@ ENFORCED_PREFIXES: tuple[str, ...] = ("vllm/",)
 EXCLUDED_REPORT_PREFIXES: tuple[str, ...] = ("vllm/third_party/",)
 EXCLUDED_REPORT_SUBPATHS: tuple[str, ...] = (
     "/specialized_decode/",
+    "/specialized/",
     "/amd/mono/",
     "/third_party/",
 )
