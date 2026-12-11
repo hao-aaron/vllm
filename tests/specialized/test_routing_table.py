@@ -4,6 +4,7 @@
 deployments and compared to the table below, so a routing change shows up in
 review. Tuning knobs (max_num_seqs) must not change the result."""
 
+import copy
 import dataclasses
 import importlib
 from types import SimpleNamespace as NS
@@ -15,6 +16,8 @@ from vllm.models.model_info import DeploymentConfig
 
 GLM = "vllm.models.glm5next"
 GLM_LL = f"{GLM}.nvidia.specialized.low_latency"
+# AMD rows: "<family>:amd" routes the family's ROCm general model.
+AMD = ":amd"
 
 
 def _settings(**over):
@@ -41,12 +44,16 @@ def _settings(**over):
         *parts, last = path.split(".")
         for p in parts:
             obj = getattr(obj, p)
-        setattr(obj, last, value)
+        setattr(obj, last, copy.deepcopy(value))
     return s
 
 
-def _base() -> DeploymentConfig:
-    return DeploymentConfig(
+# Per family: DeploymentConfig fields and settings that differ from the base.
+FAMILY_BASE: dict[str, tuple[dict, dict]] = {}
+
+
+def _base(family: str = GLM) -> DeploymentConfig:
+    base = DeploymentConfig(
         arch="sm100",
         libraries={"nvidia-cutlass-dsl": "4.3.0"},
         compute_units=148,
@@ -77,15 +84,33 @@ def _base() -> DeploymentConfig:
         block_size=64,
         settings=_settings(),
     )
+    if family.endswith(AMD):
+        # An MI355X rank: every CU free; FlyDSL installed.
+        base = dataclasses.replace(
+            base,
+            arch="gfx950",
+            libraries={"flydsl": "0.1.0"},
+            compute_units=256,
+            nvlink_multicast=False,
+        )
+    over, settings = FAMILY_BASE.get(family, ({}, {}))
+    return dataclasses.replace(base, settings=_settings(**settings), **over)
 
 
-def _route(family: str, cfg: DeploymentConfig, pinned: bool) -> tuple[str, list[str]]:
-    """The first directory the engine keeps and `supports()` accepts, or the
-    general model; and every reason the directories considered gave."""
-    from vllm.models._routing import candidates, dropped, reasons
+def _route(
+    family: str, cfg: DeploymentConfig, pinned: bool | str
+) -> tuple[str, list[str]]:
+    """The directory routing runs, or the general model; and every reason the
+    directories considered gave. `pinned`: the directory named (True: the
+    first); otherwise auto, the first accepted in `SPECIALIZED` order."""
+    from vllm.models._routing import _matches_pin, candidates, dropped, reasons
 
+    family, _, folder = family.partition(":")
+    names = candidates(family, folder or "nvidia")
+    if pinned:
+        names = [n for n in names if pinned is True or _matches_pin(n, pinned)][:1]
     why: list[str] = []
-    for name in candidates(family, "nvidia"):
+    for name in names:
         if gone := dropped(name, cfg.features, "pinned" if pinned else "auto"):
             why.append(gone)
         elif not (found := reasons(name, cfg)):
@@ -100,8 +125,9 @@ _HOPPER = {
     "libraries": {"nvidia-cutlass-dsl": "4.3.0", "tilelang": "0.1"},
 }
 # (family, label, DeploymentConfig overrides, settings overrides, pinned) -> choice;
+# pinned is True (the first directory), a directory name, or False (auto);
 # "general: <text>" also requires a decline reason containing <text>.
-TABLE = [
+TABLE: list[tuple] = [
     (GLM, "base", {}, {}, False, "low_latency"),
     (GLM, "gb300", {"arch": "sm103"}, {}, False, "low_latency"),
     (GLM, "hopper", _HOPPER, {}, False, "low_latency"),
@@ -272,6 +298,575 @@ TABLE = [
     (GLM, "pinned", {}, {}, True, "low_latency"),
 ]
 
+# DeepSeek V4 on ROCm.
+DS4_AMD = "vllm.models.deepseek_v4" + AMD
+FAMILY_BASE[DS4_AMD] = (dict(tp=8, block_size=256), {})
+TABLE += [
+    (DS4_AMD, "base auto", {}, {}, False, "general: off by default"),
+    (DS4_AMD, "base pinned", {}, {}, True, "mono"),
+    (DS4_AMD, "gfx942", {"arch": "gfx942"}, {}, True, "general: arch"),
+    (DS4_AMD, "tp4", {"tp": 4}, {}, True, "general: tp"),
+    (DS4_AMD, "ep8", {"ep": 8}, {}, True, "general: ep"),
+    (DS4_AMD, "dp2", {"dp": 2}, {}, True, "general: dp"),
+    (DS4_AMD, "partitioned", {"compute_units": 128}, {}, True, "general: compute"),
+    (DS4_AMD, "no flydsl", {"libraries": {}}, {}, True, "general: flydsl"),
+    (
+        DS4_AMD,
+        "multimodal",
+        {"features": frozenset({"multimodal", "weight_reload"})},
+        {},
+        True,
+        "mono",
+    ),  # fmt: skip
+    (
+        DS4_AMD,
+        "lora",
+        {"features": frozenset({"lora"})},
+        {},
+        True,
+        "general: features ['lora']",
+    ),  # fmt: skip
+]
+
+# DeepSeek V4.1 on ROCm.
+DS41_AMD = "vllm.models.deepseek_v41" + AMD
+FAMILY_BASE[DS41_AMD] = (dict(block_size=128), {})
+_DSPARK5 = {"speculation": "dspark", "num_speculative_tokens": 5}
+TABLE += [
+    (DS41_AMD, "base auto", {}, {}, False, "general: off by default"),
+    (DS41_AMD, "base pinned", {}, {}, True, "mono"),
+    (DS41_AMD, "dspark", _DSPARK5, {}, True, "mono"),
+    (DS41_AMD, "gfx950 tp2", {"tp": 2}, {}, True, "mono"),
+    (DS41_AMD, "gfx942 tp4", {"arch": "gfx942"}, {}, True, "mono"),
+    (DS41_AMD, "gfx942 tp2", {"arch": "gfx942", "tp": 2}, {}, True, "general: tp"),
+    (DS41_AMD, "gfx90a", {"arch": "gfx90a"}, {}, True, "general: arch"),
+    (DS41_AMD, "ep4", {"ep": 4}, {}, True, "general: ep"),
+    (DS41_AMD, "dp2", {"dp": 2}, {}, True, "general: dp"),
+    (DS41_AMD, "pcp2", {"pcp": 2}, {}, True, "general: pcp"),
+    (DS41_AMD, "partitioned", {"compute_units": 128}, {}, True, "general: compute"),
+    (
+        DS41_AMD,
+        "disaggregated decode",
+        {"role": "decode", "features": frozenset({"kv_transfer"})},
+        {},
+        True,
+        "mono",
+    ),  # fmt: skip
+    (
+        DS41_AMD,
+        "eplb",
+        {"features": frozenset({"eplb"})},
+        {},
+        True,
+        "general: features ['eplb']",
+    ),  # fmt: skip
+]
+
+
+@pytest.mark.parametrize(
+    "family, env, reason",
+    [
+        (DS4_AMD, {"VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4": "1"}, "A8W4"),
+        (DS4_AMD, {"VLLM_ROCM_USE_AITER_LINEAR": "0"}, "FP8 linears"),
+        (DS4_AMD, {"VLLM_ROCM_FP8_PADDING": "0"}, "VLLM_ROCM_FP8_PADDING"),
+        (DS41_AMD, {"VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4": "1"}, "A8W4"),
+        (DS41_AMD, {"ARCH": "gfx942"}, "unset ARCH"),
+    ],
+)
+def test_deepseek_amd_env_declines(monkeypatch, family, env, reason):
+    # The DeepSeek mono kernels read AITER layouts that env vars select.
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    choice, why = _route(family, _base(family), pinned=True)
+    assert choice == "general" and any(reason in r for r in why), why
+
+
+# MiniMax-M3 on ROCm.
+MM_AMD = "vllm.models.minimax_m3" + AMD
+_MM_LAYERS = ["full_attention"] * 3 + ["minimax_m3_sparse"] * 57
+FAMILY_BASE[MM_AMD] = (
+    dict(
+        checkpoint="modelopt_mxfp8",
+        hf_config=NS(num_hidden_layers=60, layer_types=_MM_LAYERS),
+        moe_backend="aiter",
+        block_size=128,
+        graph_mode="FULL_DECODE_ONLY",
+    ),
+    {"kv_transfer_config": None},
+)
+_MM_PIECEWISE = {"graph_mode": "FULL_AND_PIECEWISE"}
+_MM_ALL_SPARSE = {
+    **_MM_PIECEWISE,
+    "hf_config": NS(num_hidden_layers=60, layer_types=["minimax_m3_sparse"] * 60),
+}
+_MM_KV = {"features": frozenset({"kv_transfer"})}
+_DRAFTER_ONLY = {"model_config.model_options": {"kernels": ["drafter"]}}
+
+
+def _connector(name: str):
+    from vllm.config import KVTransferConfig
+
+    return {
+        "kv_transfer_config": KVTransferConfig(kv_connector=name, kv_role="kv_both")
+    }
+
+
+TABLE += [
+    (MM_AMD, "base", {}, {}, False, "general: off by default"),
+    (MM_AMD, "base pinned", {}, {}, True, "mono"),
+    (
+        MM_AMD,
+        "nvfp4 caches",
+        {"kv_cache_dtype": "nvfp4", "indexer_kv_dtype": "nvfp4"},
+        {},
+        True,
+        "mono",
+    ),
+    (MM_AMD, "piecewise", _MM_PIECEWISE, {}, True, "general: graph_mode"),
+    (MM_AMD, "piecewise ffn_launch", _MM_PIECEWISE, {}, "ffn_launch", "ffn_launch"),
+    (
+        MM_AMD,
+        "eagle3 piecewise",
+        {**_MM_PIECEWISE, "speculation": "eagle3", "num_speculative_tokens": 3},
+        {},
+        "ffn_launch",
+        "ffn_launch",
+    ),
+    (
+        MM_AMD,
+        "2M context",
+        {"max_model_len": 1 << 21},
+        {},
+        True,
+        "general: max_model_len",
+    ),
+    (
+        MM_AMD,
+        "2M context ffn_launch",
+        {"max_model_len": 1 << 21},
+        {},
+        "ffn_launch",
+        "ffn_launch",
+    ),
+    (MM_AMD, "decode kernels off", {}, _DRAFTER_ONLY, True, "general: speculation"),
+    (
+        MM_AMD,
+        "drafter only",
+        {"speculation": "dspark", "num_speculative_tokens": 7},
+        _DRAFTER_ONLY,
+        True,
+        "mono",
+    ),
+    (
+        MM_AMD,
+        "drafter only k3",
+        {"speculation": "dspark", "num_speculative_tokens": 3},
+        _DRAFTER_ONLY,
+        True,
+        "general: num_speculative_tokens",
+    ),
+    (
+        MM_AMD,
+        "all sparse piecewise",
+        _MM_ALL_SPARSE,
+        {},
+        "ffn_launch",
+        "general: sparse attention on layers 3",
+    ),
+    (
+        MM_AMD,
+        "no aiter moe",
+        {**_MM_PIECEWISE, "moe_backend": "auto"},
+        {},
+        "ffn_launch",
+        "general: moe_backend",
+    ),
+    (MM_AMD, "mi300x", {"arch": "gfx942"}, {}, True, "general: arch"),
+    (
+        MM_AMD,
+        "partitioned gpu",
+        {"compute_units": 128},
+        {},
+        True,
+        "general: compute_units",
+    ),
+    (MM_AMD, "tp8", {"tp": 8}, {}, True, "general: tp"),
+    (
+        MM_AMD,
+        "bf16 kv",
+        {"kv_cache_dtype": "bfloat16"},
+        {},
+        True,
+        "general: needs both fp8",
+    ),
+    (
+        MM_AMD,
+        "lora",
+        {"features": frozenset({"lora"})},
+        {},
+        True,
+        "general: features ['lora']",
+    ),
+    (
+        MM_AMD,
+        "canonical kv connector",
+        _MM_KV,
+        _connector("UMBPStoreConnector"),
+        True,
+        "mono",
+    ),
+    (
+        MM_AMD,
+        "other kv connector",
+        _MM_KV,
+        _connector("ExampleConnector"),
+        True,
+        "general: noncanonical",
+    ),
+]
+
+
+@pytest.fixture(autouse=True)
+def _shuffle_kv_env(monkeypatch):
+    # MiniMax-M3 mono serves fp8 caches only on AITER's shuffled KV layout.
+    monkeypatch.setenv("VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT", "1")
+
+
+# Kimi-K3 on ROCm.
+KIMI_AMD = "vllm.models.kimi_k3" + AMD
+_K3_TEXT = NS(
+    hidden_size=7168,
+    num_experts=896,
+    attn_res_block_size=12,
+    linear_attn_config={"num_heads": 96, "head_dim": 128, "short_conv_kernel_size": 4},
+)
+_K3_SPEC = NS(
+    num_speculative_tokens=7,
+    enable_adaptive_verification=True,
+    uses_dynamic_speculative_decoding=lambda: False,
+)
+FAMILY_BASE[KIMI_AMD] = (
+    {"tp": 8, "dcp": 8, "hf_config": _K3_TEXT},
+    {
+        "model_config.dtype": torch.bfloat16,
+        "model_config.hf_text_config": _K3_TEXT,
+        "cache_config.cache_dtype": "fp8",
+        "parallel_config.decode_context_parallel_size": 8,
+        "speculative_config": None,
+        "kv_transfer_config": None,
+    },
+)
+
+
+def _k3_kv(connector: str) -> dict:
+    return {
+        "kv_transfer_config": NS(
+            kv_connector=connector, kv_connector_module_path=None, kv_role="kv_consumer"
+        )
+    }
+
+
+TABLE += [
+    (KIMI_AMD, "base auto", {}, {}, False, "general: off by default"),
+    (KIMI_AMD, "base pinned", {}, {}, True, "low_latency"),
+    (KIMI_AMD, "dcp1", {"dcp": 1}, {}, True, "low_latency"),
+    (KIMI_AMD, "mi300x", {"arch": "gfx942"}, {}, True, "general: arch is 'gfx942'"),
+    (KIMI_AMD, "partitioned", {"compute_units": 128}, {}, True, "general: compute_u"),
+    (KIMI_AMD, "tp4", {"tp": 4, "dcp": 4}, {}, True, "general: tp is 4"),
+    (KIMI_AMD, "dcp2", {"dcp": 2}, {}, True, "general: dcp is 2"),
+    (KIMI_AMD, "ep", {"ep": 8}, {}, True, "general: ep is 8"),
+    (KIMI_AMD, "compiled", {"compile": True}, {}, True, "general: compile is on"),
+    (
+        KIMI_AMD,
+        "dspark16",
+        {"speculation": "dspark", "num_speculative_tokens": 16},
+        {"speculative_config": NS(**vars(_K3_SPEC) | {"num_speculative_tokens": 16})},
+        True,
+        "general: num_speculative_tokens is 16",
+    ),
+    (
+        KIMI_AMD,
+        "adaptive verification",
+        {"speculation": "dspark", "num_speculative_tokens": 7},
+        {"speculative_config": _K3_SPEC},
+        True,
+        "general: adaptive verification",
+    ),
+    (
+        KIMI_AMD,
+        "lora",
+        {"features": frozenset({"lora"})},
+        {},
+        True,
+        "general: features ['lora']",
+    ),  # fmt: skip
+    (
+        KIMI_AMD,
+        "multimodal",
+        {"features": frozenset({"multimodal", "prompt_embeds"})},
+        {},
+        True,
+        "low_latency",
+    ),  # fmt: skip
+    (
+        KIMI_AMD,
+        "mooncake consumer",
+        {"features": frozenset({"kv_transfer"}), "kv_connector": "MooncakeConnector"},
+        _k3_kv("MooncakeConnector"),
+        True,
+        "low_latency",
+    ),
+    (
+        KIMI_AMD,
+        "nixl consumer",
+        {"features": frozenset({"kv_transfer"}), "kv_connector": "NixlConnector"},
+        _k3_kv("NixlConnector"),
+        True,
+        "general: kv_connector is 'NixlConnector'",
+    ),
+    (
+        KIMI_AMD,
+        "kv offload",
+        {"features": frozenset({"kv_offload"})},
+        {},
+        True,
+        "general: features ['kv_offload']",
+    ),  # fmt: skip
+    (
+        KIMI_AMD,
+        "replayssm",
+        {},
+        {"cache_config.use_replayssm": True},
+        True,
+        "general: ReplaySSM",
+    ),  # fmt: skip
+    (
+        KIMI_AMD,
+        "k2 shapes",
+        {},
+        {"model_config.hf_text_config": NS(**vars(_K3_TEXT) | {"hidden_size": 4096})},
+        True,
+        "general: model shapes",
+    ),
+]
+
+# MUSE-Spark on ROCm.
+MUSE_AMD = "vllm.models.muse_spark" + AMD
+FAMILY_BASE[MUSE_AMD] = (
+    dict(
+        hf_config=NS(
+            **importlib.import_module(
+                "vllm.models.muse_spark.amd.specialized.mono.shape"
+            ).KERNEL_CONFIG
+        ),
+        kv_cache_dtype="bfloat16",
+        block_size=16,
+        tp=8,
+        ep=8,
+        speculation="dspark",
+        num_speculative_tokens=7,
+    ),
+    {"parallel_config.expert_placement_strategy": "linear"},
+)
+TABLE += [
+    (MUSE_AMD, "auto", {}, {}, False, "general: off by default"),
+    (MUSE_AMD, "pinned", {}, {}, True, "mono"),
+    (MUSE_AMD, "mi300x", {"arch": "gfx942"}, {}, True, "general: arch"),
+    (MUSE_AMD, "tp4", {"tp": 4, "ep": 4}, {}, True, "general: tp is 4"),
+    (MUSE_AMD, "no ep", {"ep": 1}, {}, True, "general: --enable-expert-parallel"),
+    (MUSE_AMD, "dp2", {"dp": 2, "ep": 16}, {}, True, "general: dp is 2"),
+    (
+        MUSE_AMD,
+        "pp2",
+        {"pp": 2, "features": frozenset({"pp"})},
+        {},
+        True,
+        "general: features ['pp']",
+    ),
+    (MUSE_AMD, "dcp2", {"dcp": 2}, {}, True, "general: dcp is 2"),
+    (MUSE_AMD, "block 64", {"block_size": 64}, {}, True, "general: block_size is 64"),
+    (MUSE_AMD, "fp16", {"dtype": "float16"}, {}, True, "general: dtype"),
+    (
+        MUSE_AMD,
+        "fp8 kv",
+        {"kv_cache_dtype": "fp8"},
+        {},
+        True,
+        "general: kv_cache_dtype",
+    ),
+    (
+        MUSE_AMD,
+        "triton attention",
+        {"attention_backend": "TRITON_ATTN"},
+        {},
+        True,
+        "general: attention_backend",
+    ),
+    (
+        MUSE_AMD,
+        "dspark3",
+        {"num_speculative_tokens": 3},
+        {},
+        True,
+        "general: num_speculative_tokens",
+    ),
+    (
+        MUSE_AMD,
+        "no spec",
+        {"speculation": None, "num_speculative_tokens": 0},
+        {},
+        True,
+        "general: num_speculative_tokens",
+    ),
+    (
+        MUSE_AMD,
+        "partitioned gpu",
+        {"compute_units": 32},
+        {},
+        True,
+        "general: compute_units",
+    ),
+    (MUSE_AMD, "no flydsl", {"libraries": {}}, {}, True, "general: flydsl"),
+    (
+        MUSE_AMD,
+        "other geometry",
+        {"hf_config": NS(hidden_size=4096)},
+        {},
+        True,
+        "general: hidden_size",
+    ),
+    (
+        MUSE_AMD,
+        "round robin",
+        {},
+        {"parallel_config.expert_placement_strategy": "round_robin"},
+        True,
+        "general: expert placement",
+    ),
+    (
+        MUSE_AMD,
+        "multimodal",
+        {"features": frozenset({"multimodal", "prompt_embeds"})},
+        {},
+        True,
+        "mono",
+    ),
+    (
+        MUSE_AMD,
+        "lora",
+        {"features": frozenset({"lora"})},
+        {},
+        True,
+        "general: features ['lora']",
+    ),
+    (
+        MUSE_AMD,
+        "eplb",
+        {"features": frozenset({"eplb"})},
+        {},
+        True,
+        "general: features ['eplb']",
+    ),
+    (
+        MUSE_AMD,
+        "weight reload",
+        {"features": frozenset({"weight_reload"})},
+        {},
+        True,
+        "general: features ['weight_reload']",
+    ),
+]
+
+# Mistral Large 4 on ROCm.
+ML4_AMD = "vllm.models.mistral.mistral_large4" + AMD
+# An MXFP4 a4w4 checkpoint; block-FP8 ones need the re-quantization env.
+FAMILY_BASE[ML4_AMD] = ({}, {"model_config.quantization": "quark"})
+TABLE += [
+    (ML4_AMD, "base auto", {}, {}, False, "general: off by default"),
+    (ML4_AMD, "base pinned", {}, {}, True, "mono"),
+    (ML4_AMD, "mi300x", {"arch": "gfx942"}, {}, True, "general: arch"),
+    (ML4_AMD, "240 cus", {"compute_units": 240}, {}, True, "general: compute_units"),
+    (ML4_AMD, "no flydsl", {"libraries": {}}, {}, True, "general: flydsl"),
+    (ML4_AMD, "tp8", {"tp": 8}, {}, True, "general: tp"),
+    (ML4_AMD, "ep", {"ep": 4}, {}, True, "general: ep"),
+    (ML4_AMD, "dp2", {"dp": 2}, {}, True, "general: dp"),
+    (ML4_AMD, "dbo", {"micro_batching": True}, {}, True, "general: micro_batching"),
+    (ML4_AMD, "compiled", {"compile": True}, {}, True, "general: compile"),
+    (ML4_AMD, "bf16 kv", {"kv_cache_dtype": "bfloat16"}, {}, True, "mono"),
+    (
+        ML4_AMD,
+        "fp8 e5m2 kv",
+        {"kv_cache_dtype": "fp8_e5m2"},
+        {},
+        True,
+        "general: kv_cache_dtype",
+    ),  # fmt: skip
+    (ML4_AMD, "block 8", {"block_size": 8}, {}, True, "general: block_size"),
+    (
+        ML4_AMD,
+        "dspark3",
+        {"speculation": "dspark", "num_speculative_tokens": 3},
+        {},
+        True,
+        "mono",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "dspark12",
+        {"speculation": "dspark", "num_speculative_tokens": 12},
+        {},
+        True,
+        "general: num_speculative_tokens",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "mtp",
+        {"speculation": "mtp", "num_speculative_tokens": 1},
+        {},
+        True,
+        "general: speculation",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "multimodal",
+        {"features": frozenset({"multimodal"})},
+        {},
+        True,
+        "mono",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "lora",
+        {"features": frozenset({"lora"})},
+        {},
+        True,
+        "general: features ['lora']",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "kv transfer",
+        {"features": frozenset({"kv_transfer"})},
+        {},
+        True,
+        "general: features ['kv_transfer']",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "fp8 not requantized",
+        {},
+        {"model_config.quantization": "fp8"},
+        True,
+        "general: MXFP4 a4w4",
+    ),  # fmt: skip
+]
+
+
+@pytest.fixture(autouse=True)
+def _aiter_env(monkeypatch):
+    # AMD directories decline with AITER off; DeploymentConfig doesn't carry it.
+    for name in ("", "_MOE", "_MLA", "_FP4BMM"):
+        monkeypatch.setenv(f"VLLM_ROCM_USE_AITER{name}", "1")
+
 
 @pytest.mark.parametrize("max_num_seqs", [1, 256])
 @pytest.mark.parametrize(
@@ -283,9 +878,10 @@ def test_routing_table(
     family, label, over, settings_over, pinned, expected, max_num_seqs
 ):
     settings = _settings(
-        **settings_over, **{"scheduler_config.max_num_seqs": max_num_seqs}
+        **{**FAMILY_BASE.get(family, ({}, {}))[1], **settings_over},
+        **{"scheduler_config.max_num_seqs": max_num_seqs},
     )
-    cfg = dataclasses.replace(_base(), settings=settings, **over)
+    cfg = dataclasses.replace(_base(family), settings=settings, **over)
     choice, why = _route(family, cfg, pinned)
     expected, _, reason = expected.partition(": ")
     assert choice == expected, why

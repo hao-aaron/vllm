@@ -25,7 +25,7 @@ bias value can differ in its last bf16 bit. That changes only which tokens
 the draft proposes, not the target's output, because the rejection sampler
 verifies every draft token against the target's own distribution.
 
-It runs on gfx942 and gfx950 with --monokernel (`ops.monokernel_cdna3_or_4()`).
+It runs on gfx942 and gfx950 under the mono directory (`ops.monokernel_cdna3_or_4()`).
 The speculator asks the draft model's `sample_sequential` (dspark.py)
 before its loop, and that calls `sample_sequential` here.
 tests/kernels/models/amd/test_dsv41_gfx942_fused_markov.py compares it with vLLM's loop.

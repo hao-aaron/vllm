@@ -21,7 +21,7 @@ _copy_ragged_to_graph_buffers copies them from an uninitialized tensor, and
 the attention kernels read only up to indptr.
 
 On gfx950, decode batches, causal or the draft block, use it; on gfx942 with
---monokernel (`ops.monokernel_cdna3_or_4()`), those of up to GFX942_MAX_ROWS
+the mono directory (`ops.monokernel_cdna3_or_4()`), those of up to GFX942_MAX_ROWS
 rows, in one program. Other batches take the rest of
 DeepseekV41ROCMAiterSparseSWAMetadataBuilder.build.
 tests/kernels/models/amd/test_dsv41_gfx942_decode_meta.py compares it with the

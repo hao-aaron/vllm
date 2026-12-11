@@ -32,7 +32,7 @@ from vllm.models.deepseek_v4.amd.rocm import (
     _plain_fp8_sparse_mla,
     _register_plain_fp8_kv_scales,
 )
-from vllm.models.deepseek_v41.amd import akr_attn, akr_indexer, akr_mla
+from vllm.models.deepseek_v41.amd import akr_attn, akr_indexer, akr_mla, ops
 from vllm.models.deepseek_v41.amd.ops.sparse_indexer import Gfx942SparseAttnIndexer
 from vllm.models.deepseek_v41.attention import (
     DeepseekV4Attention,
@@ -359,7 +359,7 @@ def compute_global_topk_ragged_indices_and_indptr(
         )
         if packed is not None:
             return packed
-    # On gfx942 with --monokernel, a decode batch of up to 16
+    # On gfx942 under the mono directory, a decode batch of up to 16
     # rows is packed with one launch instead of 4 (topk_pack.py). Other
     # batches return None there and take the function below.
     from vllm.models.deepseek_v41.amd.ops import topk_pack
@@ -534,7 +534,7 @@ class DeepseekV41ROCMAiterSparseSWAMetadataBuilder(DeepseekV41SparseSWAMetadataB
         fast_build: bool = False,
         replay_start: torch.Tensor | None = None,
     ) -> DeepseekV41ROCMAiterSparseSWAMetadata:
-        # On gfx950, and on gfx942 with --monokernel, a decode batch gets this
+        # On gfx950, and on gfx942 under the mono directory, a decode batch gets this
         # metadata from one or two launches instead of 8 per SWA group
         # (swa_decode_meta.py). Other batches return None there and take the
         # build below.
@@ -675,18 +675,9 @@ class DeepseekV41RocmMxfp4Indexer(DeepseekV4Indexer):
 class DeepseekV41Gfx942Indexer(DeepseekV4Indexer):
     """vLLM's FP8 indexer, whose layers run the gfx942 top-512 launches of
     ops/topk.py on decode steps (ops/sparse_indexer.py). The attention below
-    takes it only with --monokernel on gfx942."""
+    takes it only under the mono directory on gfx942."""
 
     attn_cls = Gfx942SparseAttnIndexer
-
-
-def _gfx942_monokernel() -> bool:
-    """True with --monokernel on a gfx942 GPU, read from the config of the
-    model that is being built. ops.enabled() cannot answer here, because the
-    mono decode layers record the flag only after their attention is built."""
-    from vllm.platforms.rocm import on_gfx942
-
-    return bool(get_current_vllm_config().kernel_config.monokernel) and on_gfx942()
 
 
 class DeepseekV41ROCMAiterMLASparseBackend(DeepseekV4SparseMLABackend):
@@ -754,7 +745,7 @@ class DeepseekV41ROCMAiterMLAAttention(DeepseekV4Attention):
     ) -> type[DeepseekV4Indexer]:
         if k_cache is not None and k_cache.rocm_mxfp4:
             return DeepseekV41RocmMxfp4Indexer
-        if _gfx942_monokernel():
+        if ops.enabled():
             return DeepseekV41Gfx942Indexer
         return super()._indexer_cls(k_cache)
 

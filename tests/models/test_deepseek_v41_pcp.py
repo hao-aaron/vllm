@@ -211,7 +211,7 @@ def test_pcp_gathers_routing_ids_once_after_local_input_preparation(
         aux_hidden_state_layers=(),
         _mtp_hidden_buffer=None,
         _run_layers=run_layers,
-        _link_mono=lambda: None,
+        _finish_layers=lambda: None,
         _collapse=lambda hidden, *args: hidden,
         norm=lambda hidden: hidden,
     )
@@ -314,7 +314,7 @@ def _rocm_pcp_config():
         speculative_config=None,
         kv_transfer_config=None,
         cache_config=SimpleNamespace(enable_prefix_caching=False),
-        kernel_config=SimpleNamespace(moe_backend="auto", monokernel=False),
+        kernel_config=SimpleNamespace(moe_backend="auto"),
     )
 
 
@@ -323,7 +323,6 @@ def _rocm_pcp_config():
     [
         ("cache_config", "enable_prefix_caching", True),
         ("kernel_config", "moe_backend", "aiter_mega_moe"),
-        ("kernel_config", "monokernel", True),
     ],
 )
 def test_rocm_pcp_rejects_unsupported_configurations(section, field, value):

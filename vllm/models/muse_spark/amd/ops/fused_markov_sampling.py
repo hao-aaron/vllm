@@ -73,12 +73,8 @@ NUM_WARPS = 4
 
 def use_fused_markov_sampling(vllm_config) -> bool:
     """Whether the draft takes this module's launches: on gfx950, except with
-    --monokernel (`ops.fused_markov`) or batch-sharded sampling (its own
-    sharded loop)."""
-    if (
-        vllm_config.kernel_config.monokernel
-        or vllm_config.parallel_config.enable_batch_sharded_sampling
-    ):
+    batch-sharded sampling (its own sharded loop)."""
+    if vllm_config.parallel_config.enable_batch_sharded_sampling:
         return False
     from vllm.platforms.rocm import on_gfx950
 

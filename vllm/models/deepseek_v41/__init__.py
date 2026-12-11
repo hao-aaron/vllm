@@ -5,11 +5,10 @@
 import importlib
 from typing import TYPE_CHECKING, Any
 
-from .quant_config import DeepseekV4FP8Config
-
 if TYPE_CHECKING:
     from .nvidia.dspark import DSparkDeepseekV4ForCausalLM
     from .nvidia.vl_model import DeepseekV41ForCausalLM
+    from .quant_config import DeepseekV4FP8Config
 
 __all__ = [
     "DSparkDeepseekV4ForCausalLM",
@@ -25,6 +24,7 @@ def __getattr__(name: str) -> Any:
 
     impl = "amd" if current_platform.is_rocm() else "nvidia"
     module = {
+        "DeepseekV4FP8Config": ".quant_config",
         "DSparkDeepseekV4ForCausalLM": f".{impl}.dspark",
         "DeepseekV41ForCausalLM": f".{impl}.vl_model",
     }[name]

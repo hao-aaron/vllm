@@ -1197,7 +1197,7 @@
         "lineCount": 1
       }
     ],
-    "tests/models/kimi_k3/amd_specialized_decode/test_numerics.py": [
+    "tests/models/kimi_k3/amd/specialized/low_latency/test_numerics.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 8,
@@ -1271,7 +1271,7 @@
         "lineCount": 1
       }
     ],
-    "tests/models/minimax_m3/amd_specialized_decode/test_runtime.py": [
+    "tests/models/minimax_m3/amd/specialized/ffn_launch/test_runtime.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 4,
@@ -1447,7 +1447,7 @@
         "lineCount": 1
       }
     ],
-    "tests/models/test_dsv41_mono_decode.py": [
+    "tests/models/deepseek_v41/amd/specialized/mono/test_decode.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 4,
@@ -1485,7 +1485,7 @@
         "lineCount": 1
       }
     ],
-    "tests/models/test_dsv41_mono_layers.py": [
+    "tests/models/deepseek_v41/amd/specialized/mono/test_layers.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 4,
@@ -1529,7 +1529,7 @@
         "lineCount": 1
       }
     ],
-    "tests/models/test_dsv4_mono_decode.py": [
+    "tests/models/deepseek_v4/amd/specialized/mono/test_decode.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 4,
@@ -1555,7 +1555,7 @@
         "lineCount": 1
       }
     ],
-    "tests/models/test_dsv4_mono_layers.py": [
+    "tests/models/deepseek_v4/amd/specialized/mono/test_layers.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 16,
@@ -8639,7 +8639,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v4/amd/mono/attention/back.py": [
+    "vllm/models/deepseek_v4/amd/specialized/mono/attention/back.py": [
       {
         "rule": "not-callable",
         "startColumn": 16,
@@ -8647,7 +8647,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v4/amd/mono/attention/front.py": [
+    "vllm/models/deepseek_v4/amd/specialized/mono/attention/front.py": [
       {
         "rule": "not-callable",
         "startColumn": 8,
@@ -8661,7 +8661,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v4/amd/mono/attention/gemv.py": [
+    "vllm/models/deepseek_v4/amd/specialized/mono/attention/gemv.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 13,
@@ -8669,7 +8669,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v4/amd/mono/runner.py": [
+    "vllm/models/deepseek_v4/amd/specialized/mono/runner.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 8,
@@ -8677,7 +8677,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v4/amd/mono/stages/gemv.py": [
+    "vllm/models/deepseek_v4/amd/specialized/mono/stages/gemv.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 14,
@@ -8709,7 +8709,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v4/amd/mono_decode.py": [
+    "vllm/models/deepseek_v4/amd/specialized/mono/decode.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 13,
@@ -8881,7 +8881,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/amd/mono/attention/back.py": [
+    "vllm/models/deepseek_v41/amd/specialized/mono/attention/back.py": [
       {
         "rule": "not-callable",
         "startColumn": 16,
@@ -8889,7 +8889,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/amd/mono/attention/front.py": [
+    "vllm/models/deepseek_v41/amd/specialized/mono/attention/front.py": [
       {
         "rule": "not-callable",
         "startColumn": 8,
@@ -8903,7 +8903,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/amd/mono/attention/gemv.py": [
+    "vllm/models/deepseek_v41/amd/specialized/mono/attention/gemv.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 13,
@@ -8911,7 +8911,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/amd/mono/layer.py": [
+    "vllm/models/deepseek_v41/amd/specialized/mono/layer.py": [
       {
         "rule": "unsupported-operator",
         "startColumn": 46,
@@ -8937,7 +8937,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/amd/mono/runner.py": [
+    "vllm/models/deepseek_v41/amd/specialized/mono/runner.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 8,
@@ -8945,7 +8945,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/amd/mono/stages/gemv.py": [
+    "vllm/models/deepseek_v41/amd/specialized/mono/stages/gemv.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 14,
@@ -8977,7 +8977,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/amd/mono/stages/seam.py": [
+    "vllm/models/deepseek_v41/amd/specialized/mono/stages/seam.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 62,
@@ -9479,7 +9479,7 @@
         "lineCount": 8
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/mono/attention/mla_attn.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/mono/attention/mla_attn.py": [
       {
         "rule": "not-callable",
         "startColumn": 12,
@@ -9487,7 +9487,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/mono/attention/mla_back.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/mono/attention/mla_back.py": [
       {
         "rule": "not-callable",
         "startColumn": 12,
@@ -9495,7 +9495,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/mono/common/sync.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/mono/common/sync.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 21,
@@ -9521,7 +9521,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/mono/layer.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/mono/layer.py": [
       {
         "rule": "invalid-type-form",
         "startColumn": 13,
@@ -9529,7 +9529,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/mono/stages/moe.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/mono/stages/moe.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 25,
@@ -9537,7 +9537,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/runtime/layers.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/runtime/layers.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 8,
@@ -9563,7 +9563,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/runtime/runner.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/runtime/runner.py": [
       {
         "rule": "invalid-assignment",
         "startColumn": 8,
@@ -10103,7 +10103,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/amd/mono/kernels/index_score.py": [
+    "vllm/models/minimax_m3/amd/specialized/mono/kernels/index_score.py": [
       {
         "rule": "not-callable",
         "startColumn": 12,
@@ -10147,7 +10147,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/amd/mono/kernels/post_attn.py": [
+    "vllm/models/minimax_m3/amd/specialized/mono/kernels/post_attn.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 35,
@@ -10161,7 +10161,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/amd/mono/kernels/pre_attn.py": [
+    "vllm/models/minimax_m3/amd/specialized/mono/kernels/pre_attn.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 29,
@@ -10287,7 +10287,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/amd/specialized_decode/mono/ffn.py": [
+    "vllm/models/minimax_m3/amd/specialized/ffn_launch/mono/ffn.py": [
       {
         "rule": "not-iterable",
         "startColumn": 15,
@@ -10295,7 +10295,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/amd/specialized_decode/runtime/executor.py": [
+    "vllm/models/minimax_m3/amd/specialized/ffn_launch/runtime/executor.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 12,
@@ -11009,7 +11009,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/mistral/mistral_large4/amd/specialized_decode/mono/common/device/ops.py": [
+    "vllm/models/mistral/mistral_large4/amd/specialized/mono/kernels/common/device/ops.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 29,
@@ -11017,7 +11017,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/mistral/mistral_large4/amd/specialized_decode/mono/common/plan/trace.py": [
+    "vllm/models/mistral/mistral_large4/amd/specialized/mono/kernels/common/plan/trace.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 11,
@@ -11031,7 +11031,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/mistral/mistral_large4/amd/specialized_decode/mono/common/runtime/peer_memory.py": [
+    "vllm/models/mistral/mistral_large4/amd/specialized/mono/kernels/common/runtime/peer_memory.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 23,
@@ -11051,7 +11051,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/mistral/mistral_large4/amd/specialized_decode/mono/common/weights/layer.py": [
+    "vllm/models/mistral/mistral_large4/amd/specialized/mono/kernels/common/weights/layer.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 12,
@@ -11101,7 +11101,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/mistral/mistral_large4/amd/specialized_decode/mono/kernel.py": [
+    "vllm/models/mistral/mistral_large4/amd/specialized/mono/kernels/kernel.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 22,
@@ -11187,7 +11187,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/mistral/mistral_large4/amd/specialized_decode/mono/op.py": [
+    "vllm/models/mistral/mistral_large4/amd/specialized/mono/kernels/op.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 19,
@@ -11219,7 +11219,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/mistral/mistral_large4/amd/specialized_decode/runtime/decode.py": [
+    "vllm/models/mistral/mistral_large4/amd/specialized/mono/runtime/decode.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 17,
@@ -11227,7 +11227,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/mistral/mistral_large4/amd/specialized_decode/runtime/runner.py": [
+    "vllm/models/mistral/mistral_large4/amd/specialized/mono/runtime/runner.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 22,
@@ -11235,7 +11235,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/mistral/mistral_large4/amd/specialized_decode/runtime/variants.py": [
+    "vllm/models/mistral/mistral_large4/amd/specialized/mono/runtime/variants.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 8,
@@ -11277,7 +11277,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/muse_spark/amd/mono/drafter.py": [
+    "vllm/models/muse_spark/amd/specialized/mono/drafter.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 8,
@@ -11285,7 +11285,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/muse_spark/amd/mono/kernels/draft.py": [
+    "vllm/models/muse_spark/amd/specialized/mono/kernels/draft.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 22,
@@ -11311,7 +11311,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/muse_spark/amd/mono/kernels/k3.py": [
+    "vllm/models/muse_spark/amd/specialized/mono/kernels/k3.py": [
       {
         "rule": "not-iterable",
         "startColumn": 22,
@@ -11355,7 +11355,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/muse_spark/amd/mono/kernels/k5.py": [
+    "vllm/models/muse_spark/amd/specialized/mono/kernels/k5.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 20,

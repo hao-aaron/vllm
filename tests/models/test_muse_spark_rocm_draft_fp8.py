@@ -13,6 +13,12 @@ import json
 import pytest
 import torch
 
+from tests.models.muse_spark.amd.tiny import (
+    DSPARK_TARGETS,
+    TINY_TEXT,
+    _checkpoint_config,
+    requires_gfx950,
+)
 from vllm.config import (
     AttentionConfig,
     CacheConfig,
@@ -28,13 +34,6 @@ from vllm.model_executor.layers.quantization.online.fp8 import (
 )
 from vllm.platforms import current_platform
 from vllm.utils.torch_utils import set_default_torch_dtype
-
-from .test_muse_spark_rocm_mono import (
-    DSPARK_TARGETS,
-    TINY_TEXT,
-    _checkpoint_config,
-    requires_gfx950,
-)
 
 # The module-scoped drafts own the distributed environment.
 pytestmark = [pytest.mark.skip_global_cleanup, requires_gfx950]

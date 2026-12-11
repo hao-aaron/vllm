@@ -254,6 +254,10 @@ vllm/model_executor/model_loader/tensorizer.py:unused-attribute:TensorizerArgs.f
 vllm/model_executor/model_loader/tensorizer.py:unused-method:TensorizerArgs.from_cli_args
 vllm/model_executor/models/registry.py:unused-method:_ModelRegistry.is_multimodal_raw_input_only_model
 vllm/model_executor/offloader/prefetch.py:unused-attribute:_ModuleOffloader._buffer_slot_idx
+vllm/models/deepseek_v41/amd/ops/draft_ctx.py:unused-variable:NOPE
+vllm/models/deepseek_v41/amd/ops/lm_head/head.py:unused-attribute:MonoLmHead.num_fallback
+vllm/models/deepseek_v41/amd/ops/lm_head/head.py:unused-attribute:MonoLmHead.num_served
+vllm/models/deepseek_v41/amd/ops/lm_head/head.py:unused-attribute:MonoLmHead.rejection
 vllm/models/deepseek_v41/amd/rocm.py:unused-function:apply_pre_quantized_block_scaled_mm
 vllm/models/inkling/nvidia/ops/lamport.py:unused-attribute:LamportRSConv._input_handle
 vllm/models/inkling/nvidia/ops/lamport.py:unused-attribute:LamportRSConv._output_handle

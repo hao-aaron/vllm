@@ -1450,12 +1450,12 @@ steps:
   # gated on gfx950, so this has to be MI355. The two kernels/ files the NVIDIA
   # step runs are CUDA-only (they import cuda.bindings.driver), so they are
   # deliberately left out here.
-  # amd_specialized_decode/ is left to the dedicated mi355_8 step, which runs a
+  # amd/specialized/low_latency/ is left to the dedicated mi355_8 step, which runs a
   # strict superset of what one GPU can.
   - >-
     pytest -v -s tests/models/kimi_k3
     --ignore=tests/models/kimi_k3/test_prefix_cache.py
-    --ignore=tests/models/kimi_k3/amd_specialized_decode
+    --ignore=tests/models/kimi_k3/amd/specialized/low_latency
 
 - label: ":amd: (MI355) Kimi K3 Multi-GPU" # TBD
   timeout_in_minutes: 30
@@ -1476,14 +1476,14 @@ steps:
   # multi-GPU test anywhere in the directory without editing this list.
   # Four GPUs run the two tp4 cases in test_amd_latent_moe_runner.py; the tp8
   # case and the 8/16-GPU cases in test_latent_moe_tail.py still skip.
-  # amd_specialized_decode/ is left to the mi355_8 step: every @multi_gpu_test
+  # amd/specialized/low_latency/ is left to the mi355_8 step: every @multi_gpu_test
   # in it asks for 8 GPUs, so four could never run them.
   - >-
     pytest -v -s -m "distributed" tests/models/kimi_k3
     --ignore=tests/models/kimi_k3/test_prefix_cache.py
-    --ignore=tests/models/kimi_k3/amd_specialized_decode
+    --ignore=tests/models/kimi_k3/amd/specialized/low_latency
 
-- label: ":amd: (MI355) MiniMax M3 Specialized Decode"
+- label: ":amd: (MI355) MiniMax M3 Specialized"
   timeout_in_minutes: 45
   mirror_hardwares: [amdexperimental, amdproduction, amdgfx950nightly, amdmi355]
   dind: false
@@ -1493,11 +1493,13 @@ steps:
   working_dir: "/vllm-workspace/"
   source_file_dependencies:
   - vllm/models/minimax_m3/amd/
-  - vllm/models/deepseek_v41/amd/mono/common/
-  - tests/models/minimax_m3/amd_specialized_decode/
+  - vllm/models/common/amd/flydsl/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - tests/models/minimax_m3/amd/
   - tests/models/minimax_m3/test_index_cache_overrides.py
-  - tests/models/minimax_m3/test_mono_host.py
-  - tests/models/minimax_m3/test_dspark_drafter.py
+  - tests/specialized/e2e.py
   - vllm/model_executor/models/config.py
   - vllm/platforms/rocm.py
   commands:
@@ -1505,14 +1507,22 @@ steps:
   # included, keeps check_test_tethering.py quiet about a new file.
   - >-
     pytest -v -s
-    tests/models/minimax_m3/amd_specialized_decode/test_ops.py
-    tests/models/minimax_m3/amd_specialized_decode/test_model.py
-    tests/models/minimax_m3/amd_specialized_decode/test_runtime.py
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_ops.py
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_model.py
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_runtime.py
   - pytest -v -s tests/models/minimax_m3/test_index_cache_overrides.py
-  - pytest -v -s tests/models/minimax_m3/test_mono_host.py
-  - pytest -v -s tests/models/minimax_m3/test_dspark_drafter.py
+  - pytest -v -s tests/models/minimax_m3/amd/specialized/mono/test_host.py
+  - pytest -v -s tests/models/minimax_m3/amd/specialized/mono/test_dspark_drafter.py
+  # Against the general model on real checkpoints; skipped unless
+  # $MINIMAX_M3 / $MINIMAX_M3_1_FLASH point at them.
+  - >-
+    pytest -v -s
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_e2e.py
+    tests/models/minimax_m3/amd/specialized/mono/test_e2e.py
   # the long TP4 hand-off stress, the one pytest.mark.optional in the directory
-  - pytest -v -s --optional -m optional tests/models/minimax_m3/amd_specialized_decode/test_ops.py
+  - >-
+    pytest -v -s --optional -m optional
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_ops.py
 
 - label: ":amd: (MI300 DPX) Mamba Kernels" # TBD
   timeout_in_minutes: 55
@@ -3151,7 +3161,7 @@ steps:
   - vllm/v1/attention/ops/dcp.py
   - tests/distributed/test_dcp_a2a.py
   - tests/distributed/test_muse_spark_decode_moe.py
-  - tests/models/test_muse_spark_rocm_mono.py
+  - tests/models/muse_spark/amd/tiny.py
   - vllm/models/muse_spark/amd/
   - tests/models/test_muse_spark_rocm_ulysses_sp.py
   - tests/models/test_muse_spark_rocm_fp8_dense.py
@@ -4787,11 +4797,12 @@ steps:
   source_file_dependencies:
   - docker/Dockerfile.rocm_base
   - vllm/models/deepseek_v41/amd/
-  - tests/models/test_dsv41_mono_numerics.py
-  - tests/models/test_dsv41_mono_layers.py
+  - vllm/models/common/amd/flydsl/
+  - tests/models/deepseek_v41/amd/specialized/mono/test_numerics.py
+  - tests/models/deepseek_v41/amd/specialized/mono/test_layers.py
   commands:
-  - pytest -v -s tests/models/test_dsv41_mono_numerics.py
-  - pytest -v -s tests/models/test_dsv41_mono_layers.py
+  - pytest -v -s tests/models/deepseek_v41/amd/specialized/mono/test_numerics.py
+  - pytest -v -s tests/models/deepseek_v41/amd/specialized/mono/test_layers.py
 
 - label: ":amd: (MI355) Quantization Kernels Shard %N"
   timeout_in_minutes: 120
@@ -6333,6 +6344,7 @@ steps:
   - vllm/distributed/eplb/plans/
   - vllm/models/deepseek_v4/common/
   - vllm/models/deepseek_v41/amd/
+  - vllm/models/common/amd/flydsl/
   - vllm/model_executor/layers/fused_moe/
   - vllm/model_executor/layers/activation.py
   - vllm/model_executor/layers/linear.py

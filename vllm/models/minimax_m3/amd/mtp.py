@@ -261,7 +261,7 @@ class MiniMaxM3MultiTokenPredictor(nn.Module):
         )
 
 
-class MiniMaxM3MTP(nn.Module):
+class MiniMaxM3MTP(nn.Module):  # unref: ignore[unused-class]
     # Shares the target's input embedding unless loading finds its own (only
     # tracked under V2 PP, where the target's may not be available).
     has_own_embed_tokens = False

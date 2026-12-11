@@ -32,7 +32,7 @@ VLLM_ROCM_USE_AITER=1 vllm serve deepseek-ai/DeepSeek-V4.1-Flash \
 
 This configuration requires PP=DP=DCP=1 and does not support microbatching,
 speculative decoding, KV transfer, prefix caching, MegaMoE, or the ROCm
-monokernel. TP and PCP multiply, so TP=2 with PCP=2 requires four GPUs.
+`mono` specialized model. TP and PCP multiply, so TP=2 with PCP=2 requires four GPUs.
 
 ## Decode Context Parallel
 
