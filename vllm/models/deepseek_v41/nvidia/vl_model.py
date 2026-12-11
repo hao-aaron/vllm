@@ -137,6 +137,8 @@ class DeepseekV41ForCausalLM(
 
     supports_encoder_tp_data = True
     supports_mm_device_do_normalize = True
+    # The text model class; a specialized wrapper builds its own.
+    text_model_cls: type[DeepseekV41LLMForCausalLM] = DeepseekV41LLMForCausalLM
 
     packed_modules_mapping = {
         "gate_up_proj": ["w1", "w3"],
@@ -187,7 +189,7 @@ class DeepseekV41ForCausalLM(
                 self.vision.enable_mm_device_normalize()
 
         with self._mark_language_model(vllm_config):
-            self.language_model = DeepseekV41LLMForCausalLM(
+            self.language_model = self.text_model_cls(
                 vllm_config=vllm_config,
                 prefix=maybe_prefix(prefix, "language_model"),
             )

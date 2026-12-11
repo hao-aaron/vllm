@@ -4,7 +4,7 @@
 
 import math
 from collections.abc import Hashable, Iterable
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 import torch
 from torch import nn
@@ -126,20 +126,19 @@ from ..common.mm_preprocess import (
     KimiK3MultiModalProcessor,
     KimiK3ProcessingInfo,
 )
-from .specialized_decode.runtime import specialized_decode_config
-
-if TYPE_CHECKING:
-    from vllm.config import CUDAGraphMode
-    from vllm.v1.core.sched.output import NewRequestData
-    from vllm.v1.kv_cache_interface import KVCacheConfig
-    from vllm.v1.worker.gpu.block_table import BlockTables
-    from vllm.v1.worker.gpu.input_batch import InputBatch
-    from vllm.v1.worker.utils import AttentionGroup
-
-    from .specialized_decode.recoverssm.state import DeferredRecoverSSMState
-    from .specialized_decode.runtime.decode import SpecializedDecode
 
 logger = init_logger(__name__)
+
+
+def reject_decode_backend(vllm_config: VllmConfig) -> None:
+    """Fail on the removed `decode_backend` switch, naming its replacement."""
+    extra = vllm_config.additional_config
+    if isinstance(extra, dict) and "decode_backend" in extra:
+        raise ValueError(
+            "Kimi K3: additional_config decode_backend (and --monokernel) is "
+            "replaced by --specialized-model {auto,off,low_latency}"
+        )
+
 
 # Token-count cutoff for overlapping the MoE router gate with the routed-expert
 # down projection on a separate CUDA stream (latent MoE). At or below this many
@@ -730,8 +729,8 @@ class KimiMoE(nn.Module):
         the whole shared + latent weights). Built on first use; None if not eligible."""
         if self._hybrid_ep is not _HYBRID_EP_UNBUILT:
             return self._hybrid_ep
-        from .specialized_decode.cutedsl.moe.ep.layer import FRONT_MAX
-        from .specialized_decode.runtime.dep import DepMoe, dep_moe_supported
+        from .ops.cute_dsl.moe.ep.dep_moe import DepMoe, dep_moe_supported
+        from .ops.cute_dsl.moe.ep.layer import FRONT_MAX
 
         se = self.shared_experts
         eligible = (
@@ -1632,6 +1631,7 @@ class KimiLinearForCausalLM(
 ):
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__()
+        reject_decode_backend(vllm_config)
         self.model_config = vllm_config.model_config
         self.vllm_config = vllm_config
         self.config = self.model_config.hf_config
@@ -1654,15 +1654,6 @@ class KimiLinearForCausalLM(
         self.logits_processor = LogitsProcessor(
             self.config.vocab_size, scale=logit_scale
         )
-        # decode_backend=latency_specialized: a specialized decode executor over
-        # self.model, built in warmup() once the weights are loaded.
-        self.specialized_decode_config = specialized_decode_config(vllm_config)
-        self.specialized_decode: SpecializedDecode | None = None
-        # The deferred RecoverSSM's pending counts, with the specialized decode.
-        self._deferred_recoverssm: DeferredRecoverSSMState | None = None
-        # The final norm is applied in compute_logits unless the specialized decode
-        # applies it in forward.
-        self.needs_norm_in_logits = True
         self.set_moe_parameters(vllm_config)
 
     def set_moe_parameters(self, vllm_config: VllmConfig) -> None:
@@ -1720,77 +1711,7 @@ class KimiLinearForCausalLM(
             "Kimi K3 MegaMoE layers cannot change their physical expert count."
         )
 
-    def build_specialized_decode(self) -> None:
-        from .specialized_decode.runtime.decode import SpecializedDecode
-
-        self.specialized_decode = SpecializedDecode(
-            self.model, self.specialized_decode_config
-        )
-        # From here on forward() returns normalized hidden states on every step: the
-        # specialized decode's last AttnRes applies the norm, and forward() applies it
-        # to each step that falls back to the stock forward (prefills, larger batches,
-        # PIECEWISE steps).
-        self.needs_norm_in_logits = False
-
-    def warmup(self) -> None:
-        """Builds the specialized decode once the weights are loaded and the aux
-        layers set."""
-        super().warmup()
-        if self.specialized_decode_config is None:
-            return
-        self.build_specialized_decode()
-        assert self.specialized_decode is not None
-        if self.vllm_config.cache_config.use_kda_recoverssm:
-            from .specialized_decode.recoverssm.state import DeferredRecoverSSMState
-
-            self._deferred_recoverssm = DeferredRecoverSSMState(
-                self.max_num_reqs, self.device
-            )
-        self.specialized_decode.bind(self)
-
-    def initialize_kv_cache(
-        self, kv_cache_config: "KVCacheConfig", block_tables: "BlockTables"
-    ) -> None:
-        # Prepares the specialized decode for every bound KV cache (the profiling
-        # cache, then the real one).
-        super().initialize_kv_cache(kv_cache_config, block_tables)
-        if self.specialized_decode is not None:
-            self.specialized_decode.prepare_kv()
-
-    def add_request(self, req_index: int, new_req_data: "NewRequestData") -> None:
-        super().add_request(req_index, new_req_data)
-        if self._deferred_recoverssm is not None:
-            self._deferred_recoverssm.add_request(req_index)
-
-    def prepare_attn(
-        self,
-        input_batch: "InputBatch",
-        cudagraph_mode: "CUDAGraphMode",
-        block_tables: tuple[torch.Tensor, ...],
-        slot_mappings: torch.Tensor,
-        attn_groups: "list[list[AttentionGroup]]",
-        kv_cache_config: "KVCacheConfig",
-        for_capture: bool = False,
-        ubatch_idx: int = 0,
-    ) -> dict[str, Any]:
-        # The deferring KDA builders take the step's request slots before the build.
-        if self._deferred_recoverssm is not None:
-            slots = None if for_capture else input_batch.idx_mapping
-            self._deferred_recoverssm.bind(attn_groups, slots)
-        return super().prepare_attn(
-            input_batch,
-            cudagraph_mode,
-            block_tables,
-            slot_mappings,
-            attn_groups,
-            kv_cache_config,
-            for_capture,
-            ubatch_idx,
-        )
-
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
-        if self.specialized_decode is not None:
-            return self.specialized_decode.embed_input_ids(input_ids)
         return self.model.embed_input_ids(input_ids)
 
     def make_empty_intermediate_tensors(
@@ -1809,18 +1730,9 @@ class KimiLinearForCausalLM(
         inputs_embeds: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor | IntermediateTensors | tuple[torch.Tensor, list[torch.Tensor]]:
-        decode = self.specialized_decode
-        if decode is not None:
-            step = decode.plan(positions, intermediate_tensors)
-            if step is not None:
-                return decode.run(step, input_ids, inputs_embeds)
-        hidden_states = self.model(
+        return self.model(
             input_ids, positions, intermediate_tensors, inputs_embeds, **kwargs
         )
-        if not self.needs_norm_in_logits:
-            assert decode is not None
-            hidden_states = decode.normalize(hidden_states)
-        return hidden_states
 
     @classmethod
     def get_mamba_state_dtype_from_config(
@@ -1865,8 +1777,7 @@ class KimiLinearForCausalLM(
     ) -> torch.Tensor | None:
         # The model's final norm is applied here (not at the end of forward) so
         # that the pre-norm hidden states can be fed to the MTP draft model.
-        if self.needs_norm_in_logits:
-            hidden_states = self.model.norm(hidden_states, None)
+        hidden_states = self.model.norm(hidden_states, None)
         return self.logits_processor(self.lm_head, hidden_states)
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
@@ -1874,15 +1785,9 @@ class KimiLinearForCausalLM(
         return loader.load_weights(weights)
 
     def process_weights_after_loading(self) -> None:
-        """The specialized decode is built after the first load and keeps copies
-        derived from the weights; refresh them after a reload."""
-        # The specialized decode packs the DSA projections its own way.
-        if self.specialized_decode_config is None:
-            for module in self.model.modules():
-                if isinstance(module, KimiK3DSAAttention):
-                    module.pack_projections()
-        if self.specialized_decode is not None:
-            self.specialized_decode.process_weights_after_loading()
+        for module in self.model.modules():
+            if isinstance(module, KimiK3DSAAttention):
+                module.pack_projections()
 
 
 def get_spec_layer_idx_from_weight_name(

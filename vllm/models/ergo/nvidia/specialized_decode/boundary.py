@@ -44,7 +44,7 @@ import torch
 from cutlass import BFloat16, Float32, Int32, Int64, Uint32, const_expr
 from cutlass.cute.runtime import make_fake_compact_tensor
 
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.dual_norm import (  # noqa: E501
+from vllm.models.muse_spark.nvidia.fused.cutedsl.common.dual_norm import (  # noqa: E501
     CLUSTER_N,
     INV_H,
     NSLOT,
@@ -52,18 +52,18 @@ from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.dual_norm i
     THREADS,
     _row_sum4,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.host import (
+from vllm.models.muse_spark.nvidia.fused.cutedsl.common.host import (
     assert_not_capturing,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.mailbox import (
+from vllm.models.muse_spark.nvidia.fused.cutedsl.common.mailbox import (
     SPIN_TIMEOUT_NS,
     LamportMailbox,
     spin_deadline,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.policy import (
+from vllm.models.muse_spark.nvidia.fused.cutedsl.common.policy import (
     FP32_ADDS,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.primitives import (  # noqa: E501
+from vllm.models.muse_spark.nvidia.fused.cutedsl.common.primitives import (  # noqa: E501
     ACTIVE_STAGE,
     LAMPORT_GENERATIONS,
     NEXT_STAGE,
@@ -87,7 +87,7 @@ from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.primitives 
     to_cute,
     to_cute_dynamic,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.oproj.all_reduce_dual_norm import (  # noqa: E501
+from vllm.models.muse_spark.nvidia.fused.cutedsl.oproj.all_reduce_dual_norm import (  # noqa: E501
     rank_order_sum,
 )
 

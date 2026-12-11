@@ -27,7 +27,7 @@ import cutlass
 import cutlass.cute as cute
 from cutlass import Float32, Int32, Int64, Uint32
 
-from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.common.primitives import (
+from ...ops.cute_dsl.common.primitives import (
     alloc,
     asm,
     bf16,
@@ -37,7 +37,6 @@ from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.common.primitives imp
     shared_address,
     sigmoid,
 )
-
 from .commit import bulk_done, bulk_read_done, store_bulk
 from .verify import (
     A_KGROUP_BYTES,

@@ -76,9 +76,6 @@ from vllm.models.kimi_k3.nvidia.model import (
     _DSA_RENAME_PARAMS_MAPPING,
     _DSA_STACKED_PARAMS_MAPPING,
 )
-from vllm.models.kimi_k3.nvidia.specialized_decode.runtime import (
-    specialized_decode_config,
-)
 from vllm.models.kimi_k3.xpu.mla import KimiK3MultiHeadLatentAttentionWrapper
 from vllm.models.kimi_k3.xpu.ops.attn_res import attn_res
 from vllm.sequence import IntermediateTensors
@@ -1122,6 +1119,18 @@ class KimiLinearModel(nn.Module, EagleModelMixin):
         return loaded_params
 
 
+def _check_decode_backend(vllm_config: VllmConfig) -> None:
+    """XPU has no specialized decode: only `decode_backend` auto is accepted."""
+    extra = vllm_config.additional_config
+    backend = extra.get("decode_backend", "auto") if isinstance(extra, dict) else "auto"
+    if backend == "latency_specialized":
+        raise ValueError(
+            "Kimi K3 specialized decode does not support this GPU (SM100/103)"
+        )
+    if backend != "auto":
+        raise ValueError("Supported decode_backend values are auto/latency_specialized")
+
+
 class KimiLinearForCausalLM(
     nn.Module,
     HasInnerState,
@@ -1130,8 +1139,7 @@ class KimiLinearForCausalLM(
     IsHybrid,
 ):
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
-        # raises for an unsupported deployment before any weight is allocated
-        specialized_decode_config(vllm_config)
+        _check_decode_backend(vllm_config)
         super().__init__()
         self.model_config = vllm_config.model_config
         self.vllm_config = vllm_config
