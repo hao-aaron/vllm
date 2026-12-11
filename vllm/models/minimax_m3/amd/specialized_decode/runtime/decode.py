@@ -30,7 +30,7 @@ LayerKernel = Callable[
 
 
 def tp_agree(ok: bool) -> bool:
-    from vllm.models.deepseek_v41.amd.mono.common.peer_memory import tp_agree
+    from vllm.models.common.amd.flydsl.peer_memory import tp_agree
 
     return tp_agree(ok, get_tp_group().cpu_group)
 

@@ -240,7 +240,7 @@ class ShardedMarkovHead:
         nvalid: int,
         steps: int,
     ):
-        from vllm.models.deepseek_v41.amd.mono.common.peer_memory import (
+        from vllm.models.common.amd.flydsl.peer_memory import (
             PeerBuffer,
             tp_agree,
         )

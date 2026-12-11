@@ -34,8 +34,9 @@ from aiter.ops.flydsl.kernels import buffer_ops as bo
 from flydsl.expr import const_expr, gpu, range_constexpr, rocdl
 from flydsl.expr.typing import T, as_ir_value
 
-from ..common.arch import GFX942
-from ..common.gfx942 import fp8x2_f32, ocp_to_fnuz
+from vllm.models.common.amd.flydsl.arch import GFX942
+from vllm.models.common.amd.flydsl.gfx942 import fp8x2_f32, ocp_to_fnuz
+
 from .device import (
     BLOCKS,
     CM_DEV,

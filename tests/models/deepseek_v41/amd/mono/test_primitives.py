@@ -57,10 +57,10 @@ import flydsl.expr as fx  # noqa: E402
 from tests.models.common.specialized_decode import bounds as B  # noqa: E402
 from tests.models.common.specialized_decode import harness as H  # noqa: E402
 from tests.models.common.specialized_decode import inputs as I  # noqa: E402
+from vllm.models.common.amd.flydsl import gfx942 as gfx  # noqa: E402
+from vllm.models.common.amd.flydsl import mx, ops  # noqa: E402
+from vllm.models.common.amd.flydsl.arch import GFX942  # noqa: E402
 from vllm.models.deepseek_v41.amd.mono.attention import device as attn  # noqa: E402
-from vllm.models.deepseek_v41.amd.mono.common import gfx942 as gfx  # noqa: E402
-from vllm.models.deepseek_v41.amd.mono.common import mx, ops  # noqa: E402
-from vllm.models.deepseek_v41.amd.mono.common.arch import GFX942  # noqa: E402
 from vllm.models.deepseek_v41.amd.mono.stages import moe, seam  # noqa: E402
 
 _PKG = "vllm.models.deepseek_v41.amd.mono"

@@ -1493,7 +1493,7 @@ steps:
   working_dir: "/vllm-workspace/"
   source_file_dependencies:
   - vllm/models/minimax_m3/amd/
-  - vllm/models/deepseek_v41/amd/mono/common/
+  - vllm/models/common/amd/flydsl/
   - tests/models/minimax_m3/amd_specialized_decode/
   - tests/models/minimax_m3/test_index_cache_overrides.py
   - tests/models/minimax_m3/test_mono_host.py

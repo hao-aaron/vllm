@@ -50,14 +50,14 @@ from flydsl.expr import const_expr, gpu, range_constexpr, rocdl
 from flydsl.expr import math as fmath
 from flydsl.expr.typing import T
 
-from vllm.models.deepseek_v41.amd.mono.common.arch import GFX942
-from vllm.models.deepseek_v41.amd.mono.common.gfx942 import (
+from vllm.models.common.amd.flydsl.arch import GFX942
+from vllm.models.common.amd.flydsl.gfx942 import (
     fp4x8_fnuz,
     mfma_fp8,
     pair_i64,
     pin_acc,
 )
-from vllm.models.deepseek_v41.amd.mono.common.mx import (
+from vllm.models.common.amd.flydsl.mx import (
     FP4,
     FP8,
     FP8_MAX,
@@ -73,7 +73,7 @@ from vllm.models.deepseek_v41.amd.mono.common.mx import (
     udiv,
     umod,
 )
-from vllm.models.deepseek_v41.amd.mono.common.ops import (
+from vllm.models.common.amd.flydsl.ops import (
     CM_DEV,
     CM_NT,
     _hw_f32,
@@ -97,15 +97,15 @@ from vllm.models.deepseek_v41.amd.mono.common.ops import (
     traced,
     uniform,
 )
-from vllm.models.deepseek_v41.amd.mono.common.ops import stamp as stamp_lds
-from vllm.models.deepseek_v41.amd.mono.common.plan import (
+from vllm.models.common.amd.flydsl.ops import stamp as stamp_lds
+from vllm.models.common.amd.flydsl.plan import (
     BLOCKS,
     THREADS,
     WAVES,
     first_task,
     pair_layout,
 )
-from vllm.models.deepseek_v41.amd.mono.common.sync import preg, publish, sreg
+from vllm.models.common.amd.flydsl.sync import preg, publish, sreg
 from vllm.models.deepseek_v41.amd.mono.stages import moe_plan as mplan
 from vllm.models.deepseek_v41.amd.mono.stages.dims import UG_PART
 

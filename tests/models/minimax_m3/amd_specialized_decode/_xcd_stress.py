@@ -20,8 +20,8 @@ from flydsl._mlir.dialects import llvm as _llvm
 from flydsl.expr import const_expr, range_constexpr, rocdl
 from flydsl.expr.typing import Int32, Int64, T
 
-from vllm.models.deepseek_v41.amd.mono.common.ops import rsrc, traced
-from vllm.models.deepseek_v41.amd.mono.common.sync import Space, sreg
+from vllm.models.common.amd.flydsl.ops import rsrc, traced
+from vllm.models.common.amd.flydsl.sync import Space, sreg
 from vllm.models.minimax_m3.amd.specialized_decode.mono.sync import (
     Mailbox,
     cta_sync,

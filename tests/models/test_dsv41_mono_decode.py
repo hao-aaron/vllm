@@ -767,7 +767,7 @@ def test_merge_widths_cover_every_step_width(tp, draft):
     """The merged K2 + K1 launch covers every step width of 1..8 requests (6
     rows a request, 5 for the draft's layers) and the one and two request
     widths of 6 drafts."""
-    from vllm.models.deepseek_v41.amd.mono.common.plan import BLOCKS
+    from vllm.models.common.amd.flydsl.plan import BLOCKS
     from vllm.models.deepseek_v41.amd.mono.layer import SLICES
 
     step = 5 if draft else 6
@@ -793,7 +793,7 @@ def test_down_y_units_and_lds_budget(monkeypatch, tp, rows):
     """The MoE down stage by queue units (`moe.run_down_y`): its units tile the
     hidden rows, its regions exist only with the flag, and its LDS fits."""
     pytest.importorskip("flydsl")
-    from vllm.models.deepseek_v41.amd.mono.common.plan import WAVES
+    from vllm.models.common.amd.flydsl.plan import WAVES
     from vllm.models.deepseek_v41.amd.mono.stages import moe, moe_plan
     from vllm.models.deepseek_v41.amd.mono.stages.dims import Dims
     from vllm.models.deepseek_v41.amd.mono.stages.moe_shape import (
@@ -882,7 +882,7 @@ def _deployment(monkeypatch, cdna=4, cus=256, tp=2, target=None):
     monkeypatch.setattr(md, "_compute_units", lambda: cus)
     gpu = "gfx942" if cdna == 3 else "gfx950"
     monkeypatch.setattr(md, "_gpu_arch", lambda: gpu)
-    arch = ModuleType("vllm.models.deepseek_v41.amd.mono.common.arch")
+    arch = ModuleType("vllm.models.common.amd.flydsl.arch")
     arch.target_arch = lambda: target or gpu  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, arch.__name__, arch)
     # On gfx942, create builds the top-k extension with hipcc. These tests do

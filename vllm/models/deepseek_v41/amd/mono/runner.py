@@ -23,12 +23,12 @@ from pathlib import Path
 import torch
 
 from vllm.logger import init_logger
+from vllm.models.common.amd.flydsl.arch import GFX942
+from vllm.models.common.amd.flydsl.plan import BLOCKS
 from vllm.v1.attention.ops.flydsl_kernels import _run_compiled
 
 from .attention.front import FRONT_POINTS
 from .attention.plan import HEAD_DIM, HIDDEN, KEYS, PLAIN_ROW, Q_RANK, WINDOW, Dims
-from .common.arch import GFX942
-from .common.plan import BLOCKS
 from .layer import (
     EPOCH_WORDS,
     K2_POINTS,
@@ -237,7 +237,7 @@ class DSV41MonoLayer:
         merge_widths: tuple[int, ...] = (),
     ):
         _ensure_writable_flydsl_cache()
-        from .common.peer_memory import PeerBuffer
+        from vllm.models.common.amd.flydsl.peer_memory import PeerBuffer
 
         self.tp, self.rank = tp, rank
         # A timeline runner builds K1 and K2 with clock stamps. Each CTA

@@ -35,13 +35,13 @@ import flydsl.expr as fx
 from flydsl.expr import range_constexpr, rocdl
 from flydsl.expr.typing import T
 
-from vllm.models.deepseek_v41.amd.mono.common.ops import (
+from vllm.models.common.amd.flydsl.ops import (
     buf_load,
     lane_gather,
     memrealtime,
     traced,
 )
-from vllm.models.deepseek_v41.amd.mono.common.plan import sel
+from vllm.models.common.amd.flydsl.plan import sel
 
 SENTINEL_BYTE = 0xFF
 # Bit 15 of both half-words (0x80008000), as a signed Int32.

@@ -4,6 +4,7 @@
 deployments and compared to the table below, so a routing change shows up in
 review. Tuning knobs (max_num_seqs) must not change the result."""
 
+import copy
 import dataclasses
 import importlib
 from types import SimpleNamespace as NS
@@ -15,6 +16,8 @@ from vllm.models.model_info import DeploymentConfig
 
 GLM = "vllm.models.glm5next"
 GLM_LL = f"{GLM}.nvidia.specialized.low_latency"
+# AMD rows: "<family>:amd" routes the family's ROCm general model.
+AMD = ":amd"
 
 
 def _settings(**over):
@@ -41,12 +44,16 @@ def _settings(**over):
         *parts, last = path.split(".")
         for p in parts:
             obj = getattr(obj, p)
-        setattr(obj, last, value)
+        setattr(obj, last, copy.deepcopy(value))
     return s
 
 
-def _base() -> DeploymentConfig:
-    return DeploymentConfig(
+# Per family: DeploymentConfig fields and settings that differ from the base.
+FAMILY_BASE: dict[str, tuple[dict, dict]] = {}
+
+
+def _base(family: str = GLM) -> DeploymentConfig:
+    base = DeploymentConfig(
         arch="sm100",
         libraries={"nvidia-cutlass-dsl": "4.3.0"},
         compute_units=148,
@@ -77,6 +84,17 @@ def _base() -> DeploymentConfig:
         block_size=64,
         settings=_settings(),
     )
+    if family.endswith(AMD):
+        # An MI355X rank: every CU free; FlyDSL installed.
+        base = dataclasses.replace(
+            base,
+            arch="gfx950",
+            libraries={"flydsl": "0.1.0"},
+            compute_units=256,
+            nvlink_multicast=False,
+        )
+    over, settings = FAMILY_BASE.get(family, ({}, {}))
+    return dataclasses.replace(base, settings=_settings(**settings), **over)
 
 
 def _route(family: str, cfg: DeploymentConfig, pinned: bool) -> tuple[str, list[str]]:
@@ -84,8 +102,9 @@ def _route(family: str, cfg: DeploymentConfig, pinned: bool) -> tuple[str, list[
     general model; and every reason the directories considered gave."""
     from vllm.models._routing import candidates, dropped, reasons
 
+    family, _, folder = family.partition(":")
     why: list[str] = []
-    for name in candidates(family, "nvidia"):
+    for name in candidates(family, folder or "nvidia"):
         if gone := dropped(name, cfg.features, "pinned" if pinned else "auto"):
             why.append(gone)
         elif not (found := reasons(name, cfg)):
@@ -272,6 +291,49 @@ TABLE = [
     (GLM, "pinned", {}, {}, True, "low_latency"),
 ]
 
+# DeepSeek V4 on ROCm.
+DS4_AMD = "vllm.models.deepseek_v4" + AMD
+TABLE += [
+    # (DS4_AMD, label, overrides, settings overrides, pinned, expected),
+]
+
+# DeepSeek V4.1 on ROCm.
+DS41_AMD = "vllm.models.deepseek_v41" + AMD
+TABLE += [
+    # (DS41_AMD, label, overrides, settings overrides, pinned, expected),
+]
+
+# MiniMax-M3 on ROCm.
+MM_AMD = "vllm.models.minimax_m3" + AMD
+TABLE += [
+    # (MM_AMD, label, overrides, settings overrides, pinned, expected),
+]
+
+# Kimi-K3 on ROCm.
+KIMI_AMD = "vllm.models.kimi_k3" + AMD
+TABLE += [
+    # (KIMI_AMD, label, overrides, settings overrides, pinned, expected),
+]
+
+# MUSE-Spark on ROCm.
+MUSE_AMD = "vllm.models.muse_spark" + AMD
+TABLE += [
+    # (MUSE_AMD, label, overrides, settings overrides, pinned, expected),
+]
+
+# Mistral Large 4 on ROCm.
+ML4_AMD = "vllm.models.mistral.mistral_large4" + AMD
+TABLE += [
+    # (ML4_AMD, label, overrides, settings overrides, pinned, expected),
+]
+
+
+@pytest.fixture(autouse=True)
+def _aiter_env(monkeypatch):
+    # AMD directories decline with AITER off; DeploymentConfig doesn't carry it.
+    for name in ("", "_MOE", "_MLA", "_FP4BMM"):
+        monkeypatch.setenv(f"VLLM_ROCM_USE_AITER{name}", "1")
+
 
 @pytest.mark.parametrize("max_num_seqs", [1, 256])
 @pytest.mark.parametrize(
@@ -283,9 +345,10 @@ def test_routing_table(
     family, label, over, settings_over, pinned, expected, max_num_seqs
 ):
     settings = _settings(
-        **settings_over, **{"scheduler_config.max_num_seqs": max_num_seqs}
+        **{**FAMILY_BASE.get(family, ({}, {}))[1], **settings_over},
+        **{"scheduler_config.max_num_seqs": max_num_seqs},
     )
-    cfg = dataclasses.replace(_base(), settings=settings, **over)
+    cfg = dataclasses.replace(_base(family), settings=settings, **over)
     choice, why = _route(family, cfg, pinned)
     expected, _, reason = expected.partition(": ")
     assert choice == expected, why

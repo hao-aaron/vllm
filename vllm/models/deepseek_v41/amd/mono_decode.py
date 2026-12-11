@@ -518,7 +518,7 @@ class MonoDecodeLayer:
             except ImportError as err:
                 why = f"needs FlyDSL and AITER's FlyDSL helpers ({err})"
             else:
-                from vllm.models.deepseek_v41.amd.mono.common.arch import target_arch
+                from vllm.models.common.amd.flydsl.arch import target_arch
 
                 # every CTA of a launch stays resident: a partitioned GPU deadlocks
                 cus = _compute_units()

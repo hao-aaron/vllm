@@ -15,8 +15,8 @@ from aiter.ops.flydsl.kernels import buffer_ops as bo
 from flydsl.expr import gpu
 from flydsl.expr.typing import Int32, Int64, T
 
+from vllm.models.common.amd.flydsl.ops import rsrc
 from vllm.models.deepseek_v41.amd.mono.attention.device import kernel_symbol
-from vllm.models.deepseek_v41.amd.mono.common.ops import rsrc
 
 from .shapes import EXPERTS, GROUP, GROUP_WORDS, TOPK
 

@@ -47,17 +47,17 @@ from aiter.ops.flydsl.kernels import buffer_ops as bo  # noqa: E402
 from flydsl.expr import const_expr, gpu, range_constexpr  # noqa: E402
 from flydsl.expr.typing import Int64, T  # noqa: E402
 
+from vllm.models.common.amd.flydsl.gfx942 import (  # noqa: E402
+    fp4x8_fnuz,
+    mfma_bf16_k32,
+    ocp_to_fnuz,
+)
 from vllm.models.deepseek_v41.amd.mono.attention import gemv as G  # noqa: E402
 from vllm.models.deepseek_v41.amd.mono.attention.device import (  # noqa: E402
     THREADS,
     WAVES,
     fp8x8_bf16,
     rsrc,
-)
-from vllm.models.deepseek_v41.amd.mono.common.gfx942 import (  # noqa: E402
-    fp4x8_fnuz,
-    mfma_bf16_k32,
-    ocp_to_fnuz,
 )
 from vllm.models.deepseek_v41.amd.mono.stages import gemv as SG  # noqa: E402
 from vllm.models.deepseek_v41.amd.mono.stages import moe as M  # noqa: E402
@@ -645,7 +645,7 @@ def _build_nan_route(rs):
     The draft's all-NaN scores pick one expert twice. load_route counts picks
     with a token bitmap, so the order table is short and the unread entries stay
     at the sentinel. The flat load of that index is the gather that faults."""
-    from vllm.models.deepseek_v41.amd.mono.common.sync import Addr, Mailbox, Space
+    from vllm.models.common.amd.flydsl.sync import Addr, Mailbox, Space
 
     words = rs.tab_words
     tokens, topk = rs.tokens, rs.topk

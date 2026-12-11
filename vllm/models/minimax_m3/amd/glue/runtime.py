@@ -54,7 +54,7 @@ class StepPlan(NamedTuple):
 
 
 def _tp_agree(ok: bool, group) -> bool:
-    from vllm.models.deepseek_v41.amd.mono.common.peer_memory import tp_agree
+    from vllm.models.common.amd.flydsl.peer_memory import tp_agree
 
     return tp_agree(ok, group.cpu_group)
 

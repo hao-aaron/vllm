@@ -73,7 +73,7 @@ from flydsl.expr import const_expr, gpu, range_constexpr, rocdl
 from flydsl.expr import math as fmath
 from flydsl.expr.typing import Int32, Int64, T, as_ir_value
 
-from vllm.models.deepseek_v41.amd.mono.common.ops import (
+from vllm.models.common.amd.flydsl.ops import (
     bf2_f32,
     bf16_pair,
     bf16_round,
@@ -88,7 +88,7 @@ from vllm.models.deepseek_v41.amd.mono.common.ops import (
     peer_bases,
     traced,
 )
-from vllm.models.deepseek_v41.amd.mono.common.plan import (
+from vllm.models.common.amd.flydsl.plan import (
     BLOCKS,
     THREADS,
     WAVES,
@@ -96,7 +96,7 @@ from vllm.models.deepseek_v41.amd.mono.common.plan import (
     pair_layout,
     sel,
 )
-from vllm.models.deepseek_v41.amd.mono.common.sync import Addr, Space, preg, sreg
+from vllm.models.common.amd.flydsl.sync import Addr, Space, preg, sreg
 from vllm.models.minimax_m3.amd.specialized_decode.mono import lamport as lp
 from vllm.models.minimax_m3.amd.specialized_decode.mono import sync as msync
 from vllm.models.minimax_m3.amd.specialized_decode.mono.sync import (

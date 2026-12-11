@@ -5,7 +5,7 @@ rank's share of them, task counts and the scratch (mailbox) layout."""
 
 from dataclasses import dataclass
 
-from ..common.arch import GFX942
+from vllm.models.common.amd.flydsl.arch import GFX942
 
 HIDDEN = 5120
 Q_RANK = 1280

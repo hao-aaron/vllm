@@ -16,14 +16,14 @@ from flydsl.expr import math as fmath
 from flydsl.expr import range_constexpr
 from flydsl.expr.typing import Int64, T
 
-from vllm.models.deepseek_v41.amd.mono.attention.device import kernel_symbol
-from vllm.models.deepseek_v41.amd.mono.common.gfx942 import (
+from vllm.models.common.amd.flydsl.gfx942 import (
     fp4x8_fnuz,
     mfma_fp8,
     pair_i64,
     pin_acc,
 )
-from vllm.models.deepseek_v41.amd.mono.common.ops import CM_NT, bf16_pair, fresh, rsrc
+from vllm.models.common.amd.flydsl.ops import CM_NT, bf16_pair, fresh, rsrc
+from vllm.models.deepseek_v41.amd.mono.attention.device import kernel_symbol
 from vllm.models.deepseek_v41.amd.mono.stages.dims import MOE_INTER
 
 from .shapes import EXPERTS, GROUP_WORDS, HIDDEN

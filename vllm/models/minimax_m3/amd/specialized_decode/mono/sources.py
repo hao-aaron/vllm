@@ -6,7 +6,7 @@ every build's JIT cache key: an edit to either rebuilds."""
 import hashlib
 from pathlib import Path
 
-import vllm.models.deepseek_v41.amd.mono.common as ds_common
+import vllm.models.common.amd.flydsl as ds_common
 
 
 def _digest() -> str:

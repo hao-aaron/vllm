@@ -11,14 +11,14 @@ import flydsl.expr as fx
 from aiter.ops.flydsl.kernels import buffer_ops as bo
 from flydsl.expr.typing import Int32, Int64, T
 
-from vllm.models.deepseek_v41.amd.mono.attention.device import kernel_symbol
-from vllm.models.deepseek_v41.amd.mono.common.mx import FP8_MAX, code_ceil, rcp_pow2
-from vllm.models.deepseek_v41.amd.mono.common.ops import (
+from vllm.models.common.amd.flydsl.mx import FP8_MAX, code_ceil, rcp_pow2
+from vllm.models.common.amd.flydsl.ops import (
     butterfly,
     fp8_pack4,
     lane_gather,
     rsrc,
 )
+from vllm.models.deepseek_v41.amd.mono.attention.device import kernel_symbol
 
 from .shapes import HIDDEN
 

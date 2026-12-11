@@ -23,6 +23,19 @@ from flydsl._mlir.dialects import llvm
 from flydsl.expr import const_expr, gpu, range_constexpr, rocdl
 from flydsl.expr.typing import Int32, Int64, T
 
+from vllm.models.common.amd.flydsl.arch import GFX942
+from vllm.models.common.amd.flydsl.mx import clamp_fp8
+from vllm.models.common.amd.flydsl.ops import (
+    bf16_pair,
+    butterfly,
+    fp8_pack4,
+    fresh,
+    peer_bases,
+    traced,
+)
+from vllm.models.common.amd.flydsl.plan import first_task, key_tuple
+from vllm.models.common.amd.flydsl.sync import Mailbox, preg, publish, sreg
+
 from .attention import back as mb_back
 from .attention import front as mb_front
 from .attention.device import (
@@ -44,11 +57,6 @@ from .attention.plan import (
     front_scratch,
     index_qx_bytes,
 )
-from .common.arch import GFX942
-from .common.mx import clamp_fp8
-from .common.ops import bf16_pair, butterfly, fp8_pack4, fresh, peer_bases, traced
-from .common.plan import first_task, key_tuple
-from .common.sync import Mailbox, preg, publish, sreg
 from .sources import SOURCES
 from .stages import moe, seam
 from .stages.dims import Dims as StageDims

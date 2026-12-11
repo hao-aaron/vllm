@@ -36,7 +36,7 @@ class MonoHealth:
 
 
 def tp_agree(ok: bool) -> bool:
-    from vllm.models.deepseek_v41.amd.mono.common.peer_memory import tp_agree
+    from vllm.models.common.amd.flydsl.peer_memory import tp_agree
 
     return tp_agree(ok, get_tp_group().cpu_group)
 
@@ -55,7 +55,7 @@ class FfnExecutor:
         tp: int,
         reset_launches: int = RESET_LAUNCHES,
     ) -> None:
-        from vllm.models.deepseek_v41.amd.mono.common.peer_memory import PeerBuffer
+        from vllm.models.common.amd.flydsl.peer_memory import PeerBuffer
 
         group = get_tp_group()
         self.rank = group.rank_in_group
@@ -213,6 +213,6 @@ class FfnExecutor:
 
 
 def _device_words(ptr: int, n: int, device: torch.device) -> torch.Tensor:
-    from vllm.models.deepseek_v41.amd.mono.common.peer_memory import _DeviceBytes
+    from vllm.models.common.amd.flydsl.peer_memory import _DeviceBytes
 
     return torch.as_tensor(_DeviceBytes(ptr, 4 * n), device=device).view(torch.int32)

@@ -608,7 +608,7 @@ RESET_EVERY = 997  # launches between collective epoch resets
 
 
 def _stress_rank(rank, port, results):
-    from vllm.models.deepseek_v41.amd.mono.common import peer_memory
+    from vllm.models.common.amd.flydsl import peer_memory
     from vllm.models.minimax_m3.amd.specialized_decode.runtime import executor as ex
 
     torch.accelerator.set_device_index(rank)

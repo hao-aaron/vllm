@@ -18,8 +18,9 @@ from aiter.ops.flydsl.kernels import buffer_ops as bo
 from flydsl.expr import const_expr, gpu, range_constexpr
 from flydsl.expr.typing import T
 
-from ..common.arch import GFX942
-from ..common.gfx942 import mfma_fp8_scaled, pair_i64, pin_acc
+from vllm.models.common.amd.flydsl.arch import GFX942
+from vllm.models.common.amd.flydsl.gfx942 import mfma_fp8_scaled, pair_i64, pin_acc
+
 from .device import THREADS, WAVES, mfma_scaled, rsrc, tile_map, traced
 
 # a token's LDS row of MXFP8 words / E8M0 codes, padded by 16 B so 16 rows read
