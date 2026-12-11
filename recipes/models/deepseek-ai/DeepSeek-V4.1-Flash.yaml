@@ -155,7 +155,7 @@ variants:
         extra_env:
           VLLM_USE_V2_MODEL_RUNNER: "1"
           PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
-      # --monokernel is on main, not in the 0.31.0 wheel, which rejects the
+      # --specialized-model is on main, not in the 0.31.0 wheel, which rejects the
       # flag. MI355X also needs the ROCm MXFP4 indexer. Drop these once a
       # release ships them.
       mi325x:
@@ -293,7 +293,8 @@ strategy_overrides:
           - "--compilation-config"
           - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
           # gfx942 mono decode (vllm-project/vllm#60731): TP4, up to 42 rows.
-          - "--monokernel"
+          - "--specialized-model"
+          - "mono"
         extra_env:
           VLLM_USE_BREAKABLE_CUDAGRAPH: "0"
       mi355x:
@@ -311,8 +312,9 @@ strategy_overrides:
           # launches a layer on all 40 backbone layers for decode steps of up to
           # 48 rows, i.e. up to concurrency 8 with five DSpark drafts. Larger
           # steps take the regular path, so the gain fades as concurrency rises.
-          # Replaces the VLLM_ROCM_MONO_DECODE environment variable.
-          - "--monokernel"
+          # The mono specialized model (formerly --monokernel).
+          - "--specialized-model"
+          - "mono"
         extra_env:
           # Aiter's Gluon sparse-MLA kernel, gfx950 only
           # (vllm-project/vllm#53492).

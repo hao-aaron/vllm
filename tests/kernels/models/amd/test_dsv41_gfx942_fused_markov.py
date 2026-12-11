@@ -36,7 +36,7 @@ VOCAB, RANK, N_SPEC, MAX_REQS = 129280, 256, 5, 8
 def _set_gate(monkeypatch, on: bool):
     from vllm.models.deepseek_v41.amd import ops
 
-    # The model records --monokernel when it is created. These tests have no
+    # The mono directory's model turns the helpers on. These tests have no
     # model, so they set the recorded flag themselves.
     monkeypatch.setattr(ops, "_monokernel", on)
     ops.enabled.cache_clear()

@@ -146,6 +146,7 @@ steps:
       source_file_dependencies:
       - vllm/models/deepseek_v4/
       - vllm/models/deepseek_v41/
+      - vllm/models/common/amd/flydsl/
       - tests/models/test_deepseek_v4_vl_rocm.py
       - tests/models/test_deepseek_v4_vl.py
       - tests/models/test_hyv4_rocm.py
@@ -164,10 +165,10 @@ steps:
       - tests/models/test_dspark_mla.py
       - tests/models/test_deepseek_v4_rocm_wo_a.py
       - tests/models/test_deepseek_v4_rocm_compressor_gemm_fusion.py
-      - tests/models/test_dsv41_mono_decode.py
+      - tests/models/deepseek_v41/amd/specialized/mono/test_decode.py
       - tests/models/test_muse_spark_rocm_loading.py
       - tests/models/test_muse_spark_nvidia_shared_rope.py
-      - tests/models/test_dsv4_mono_decode.py
+      - tests/models/deepseek_v4/amd/specialized/mono/test_decode.py
       - tests/models/test_utils.py
       - tests/models/hy_v4/test_triton_ihc.py
       - tests/models/hy_v4/test_dfly_config.py
@@ -228,7 +229,7 @@ steps:
         tests/models/test_dspark_mla.py
         tests/models/test_deepseek_v4_rocm_wo_a.py
         tests/models/test_deepseek_v4_rocm_compressor_gemm_fusion.py
-        tests/models/test_dsv41_mono_decode.py
+        tests/models/deepseek_v41/amd/specialized/mono/test_decode.py
         tests/models/test_muse_spark_rocm_loading.py
         tests/models/test_muse_spark_nvidia_shared_rope.py
         tests/models/test_muse_spark_logits_local.py
@@ -251,7 +252,7 @@ steps:
       - pytest -v -s tests/models/hy_v4_flash/test_rocm_modules.py
       - pytest -v -s tests/models/hy_v4/test_flash_decode_bench_config.py
       - pytest -v -s tests/models/hy_v4/test_flash_dp_config.py
-      - pytest -v -s tests/models/test_dsv4_mono_decode.py
+      - pytest -v -s tests/models/deepseek_v4/amd/specialized/mono/test_decode.py
 
 - label: ":nvidia: (B200) Inkling"
   key: inkling-unit-tests-b200

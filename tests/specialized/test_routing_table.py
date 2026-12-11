@@ -293,15 +293,86 @@ TABLE = [
 
 # DeepSeek V4 on ROCm.
 DS4_AMD = "vllm.models.deepseek_v4" + AMD
+FAMILY_BASE[DS4_AMD] = (dict(tp=8, block_size=256), {})
 TABLE += [
-    # (DS4_AMD, label, overrides, settings overrides, pinned, expected),
+    (DS4_AMD, "base auto", {}, {}, False, "general: off by default"),
+    (DS4_AMD, "base pinned", {}, {}, True, "mono"),
+    (DS4_AMD, "gfx942", {"arch": "gfx942"}, {}, True, "general: arch"),
+    (DS4_AMD, "tp4", {"tp": 4}, {}, True, "general: tp"),
+    (DS4_AMD, "ep8", {"ep": 8}, {}, True, "general: ep"),
+    (DS4_AMD, "dp2", {"dp": 2}, {}, True, "general: dp"),
+    (DS4_AMD, "partitioned", {"compute_units": 128}, {}, True, "general: compute"),
+    (DS4_AMD, "no flydsl", {"libraries": {}}, {}, True, "general: flydsl"),
+    (
+        DS4_AMD,
+        "multimodal",
+        {"features": frozenset({"multimodal", "weight_reload"})},
+        {},
+        True,
+        "mono",
+    ),  # fmt: skip
+    (
+        DS4_AMD,
+        "lora",
+        {"features": frozenset({"lora"})},
+        {},
+        True,
+        "general: features ['lora']",
+    ),  # fmt: skip
 ]
 
 # DeepSeek V4.1 on ROCm.
 DS41_AMD = "vllm.models.deepseek_v41" + AMD
+FAMILY_BASE[DS41_AMD] = (dict(block_size=128), {})
+_DSPARK5 = {"speculation": "dspark", "num_speculative_tokens": 5}
 TABLE += [
-    # (DS41_AMD, label, overrides, settings overrides, pinned, expected),
+    (DS41_AMD, "base auto", {}, {}, False, "general: off by default"),
+    (DS41_AMD, "base pinned", {}, {}, True, "mono"),
+    (DS41_AMD, "dspark", _DSPARK5, {}, True, "mono"),
+    (DS41_AMD, "gfx950 tp2", {"tp": 2}, {}, True, "mono"),
+    (DS41_AMD, "gfx942 tp4", {"arch": "gfx942"}, {}, True, "mono"),
+    (DS41_AMD, "gfx942 tp2", {"arch": "gfx942", "tp": 2}, {}, True, "general: tp"),
+    (DS41_AMD, "gfx90a", {"arch": "gfx90a"}, {}, True, "general: arch"),
+    (DS41_AMD, "ep4", {"ep": 4}, {}, True, "general: ep"),
+    (DS41_AMD, "dp2", {"dp": 2}, {}, True, "general: dp"),
+    (DS41_AMD, "pcp2", {"pcp": 2}, {}, True, "general: pcp"),
+    (DS41_AMD, "partitioned", {"compute_units": 128}, {}, True, "general: compute"),
+    (
+        DS41_AMD,
+        "disaggregated decode",
+        {"role": "decode", "features": frozenset({"kv_transfer"})},
+        {},
+        True,
+        "mono",
+    ),  # fmt: skip
+    (
+        DS41_AMD,
+        "eplb",
+        {"features": frozenset({"eplb"})},
+        {},
+        True,
+        "general: features ['eplb']",
+    ),  # fmt: skip
 ]
+
+
+@pytest.mark.parametrize(
+    "family, env, reason",
+    [
+        (DS4_AMD, {"VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4": "1"}, "A8W4"),
+        (DS4_AMD, {"VLLM_ROCM_USE_AITER_LINEAR": "0"}, "FP8 linears"),
+        (DS4_AMD, {"VLLM_ROCM_FP8_PADDING": "0"}, "VLLM_ROCM_FP8_PADDING"),
+        (DS41_AMD, {"VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4": "1"}, "A8W4"),
+        (DS41_AMD, {"ARCH": "gfx942"}, "unset ARCH"),
+    ],
+)
+def test_deepseek_amd_env_declines(monkeypatch, family, env, reason):
+    # The DeepSeek mono kernels read AITER layouts that env vars select.
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    choice, why = _route(family, _base(family), pinned=True)
+    assert choice == "general" and any(reason in r for r in why), why
+
 
 # MiniMax-M3 on ROCm.
 MM_AMD = "vllm.models.minimax_m3" + AMD

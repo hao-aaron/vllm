@@ -249,14 +249,14 @@ def test_init_mxfp8_linear_kernel_rocm(weight_shape, expected_kernel_cls):
     assert isinstance(kernel, expected_kernel_cls)
 
 
-def test_init_mxfp8_linear_kernel_rocm_monokernel():
-    """--monokernel reads the checkpoint's 32x32 block scales, so a tuned shape
-    stays on the native kernel, which keeps them."""
+def test_init_mxfp8_linear_kernel_rocm_block_scales_read():
+    """A model whose kernels read the 32x32 block scales (DeepSeek V4.1's mono
+    directory) keeps a tuned shape on the native kernel, which keeps them."""
     with (
         _patch_rocm_platform(),
         patch(
-            "vllm.model_executor.kernels.linear.mxfp8.aiter._monokernel_enabled",
-            return_value=True,
+            "vllm.model_executor.kernels.linear.mxfp8.aiter._block_scales_read",
+            True,
         ),
     ):
         kernel = init_mxfp8_linear_kernel(weight_shape=_AITER_TUNED_SHAPE)

@@ -143,12 +143,15 @@ def _aiter_backend_forced() -> bool:
     return _get_linear_backend(quantization="mxfp8") == "aiter"
 
 
-def _monokernel_enabled() -> bool:
-    """Whether `--monokernel` is on; DSV4.1's reads 32x32 block scales."""
-    from vllm.config import get_current_vllm_config_or_none
+# Set by a model whose own kernels read the MXFP8 linears' 32x32 block scales.
+_block_scales_read = False
 
-    config = get_current_vllm_config_or_none()
-    return config is not None and config.kernel_config.monokernel
+
+def keep_block_scales() -> None:
+    """Decline this kernel for the process's MXFP8 linears built after the call,
+    which keeps their 32x32 block scales."""
+    global _block_scales_read
+    _block_scales_read = True
 
 
 class AiterTritonMxfp8LinearKernel(Mxfp8LinearKernel):
@@ -180,8 +183,8 @@ class AiterTritonMxfp8LinearKernel(Mxfp8LinearKernel):
             return False, "batched MXFP8 GEMM is not supported"
         if K % MXFP8_BLOCK_SIZE != 0:
             return False, f"K={K} is not a multiple of {MXFP8_BLOCK_SIZE}"
-        if _monokernel_enabled():
-            return False, "--monokernel reads the 32x32 block scales"
+        if _block_scales_read:
+            return False, "the model's kernels read the 32x32 block scales"
         if rocm_aiter_ops.is_triton_gemm_afp8wfp8_tuned(N, K):
             return True, None
         # Untuned shapes are slower than native, so take them only when forced.
