@@ -661,8 +661,8 @@ def model_class(
     arch: str,
 ) -> type:
     """The class to build for one architecture resolution: the agreed
-    directory's `replaces` entry, its speculator's `draft_model_class` for the draft,
-    otherwise the general class."""
+    directory's `replaces` entry, its speculator's `draft_model_class` (or its
+    entry for the draft architecture) for the draft, otherwise the general class."""
     choice = agree(vllm_config)
     if not choice:
         return general_cls
@@ -678,6 +678,13 @@ def model_class(
         assert qualname is not None
         speculator = speculator_class(vllm_config, resolve_obj_by_qualname(qualname))
         cls = getattr(speculator, "draft_model_class", None)
+        if isinstance(cls, Mapping):  # per draft architecture, "module:Class"
+            if arch not in cls:
+                raise ValueError(
+                    f"{choice}: {speculator.__qualname__} has no draft class for "
+                    f"{arch}; it builds {sorted(cls)}"
+                )
+            cls = _load(cls[arch], choice)
         if cls is None:
             return general_cls
         if not issubclass(cls, general_cls):
