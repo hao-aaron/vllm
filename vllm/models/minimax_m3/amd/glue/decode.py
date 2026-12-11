@@ -329,7 +329,7 @@ class DecodeGlue:
         blocks: int = K.BLOCKS,
     ) -> None:
         """A persistent grid: every CTA must be resident at once."""
-        from vllm.models.minimax_m3.amd.specialized_decode.mono.residency import (
+        from vllm.models.minimax_m3.amd.glue.residency import (
             active_workgroups_per_cu,
         )
 

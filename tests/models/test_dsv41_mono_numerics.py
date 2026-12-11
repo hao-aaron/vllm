@@ -793,7 +793,7 @@ def test_mono_decode_k2_tp4_no_scratch(
     """TP4 K2 at 14 rows, where the MoE push's peer bases spilled: no scratch."""
     flyc = pytest.importorskip("flydsl.compiler")
     from vllm.models.deepseek_v41.amd.mono.layer import MonoBuild, build_mono_k2
-    from vllm.models.minimax_m3.amd.specialized_decode.mono.residency import code_object
+    from vllm.models.minimax_m3.amd.glue.residency import code_object
 
     monkeypatch.setenv("COMPILE_ONLY", "1")
     monkeypatch.setenv("FLYDSL_RUNTIME_ENABLE_CACHE", "0")

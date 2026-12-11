@@ -1483,7 +1483,7 @@ steps:
     --ignore=tests/models/kimi_k3/test_prefix_cache.py
     --ignore=tests/models/kimi_k3/amd/specialized/low_latency
 
-- label: ":amd: (MI355) MiniMax M3 Specialized Decode"
+- label: ":amd: (MI355) MiniMax M3 Specialized"
   timeout_in_minutes: 45
   mirror_hardwares: [amdexperimental, amdproduction, amdgfx950nightly, amdmi355]
   dind: false
@@ -1494,10 +1494,12 @@ steps:
   source_file_dependencies:
   - vllm/models/minimax_m3/amd/
   - vllm/models/common/amd/flydsl/
-  - tests/models/minimax_m3/amd_specialized_decode/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - tests/models/minimax_m3/amd/
   - tests/models/minimax_m3/test_index_cache_overrides.py
-  - tests/models/minimax_m3/test_mono_host.py
-  - tests/models/minimax_m3/test_dspark_drafter.py
+  - tests/specialized/e2e.py
   - vllm/model_executor/models/config.py
   - vllm/platforms/rocm.py
   commands:
@@ -1505,14 +1507,22 @@ steps:
   # included, keeps check_test_tethering.py quiet about a new file.
   - >-
     pytest -v -s
-    tests/models/minimax_m3/amd_specialized_decode/test_ops.py
-    tests/models/minimax_m3/amd_specialized_decode/test_model.py
-    tests/models/minimax_m3/amd_specialized_decode/test_runtime.py
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_ops.py
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_model.py
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_runtime.py
   - pytest -v -s tests/models/minimax_m3/test_index_cache_overrides.py
-  - pytest -v -s tests/models/minimax_m3/test_mono_host.py
-  - pytest -v -s tests/models/minimax_m3/test_dspark_drafter.py
+  - pytest -v -s tests/models/minimax_m3/amd/specialized/mono/test_host.py
+  - pytest -v -s tests/models/minimax_m3/amd/specialized/mono/test_dspark_drafter.py
+  # Against the general model on real checkpoints; skipped unless
+  # $MINIMAX_M3 / $MINIMAX_M3_1_FLASH point at them.
+  - >-
+    pytest -v -s
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_e2e.py
+    tests/models/minimax_m3/amd/specialized/mono/test_e2e.py
   # the long TP4 hand-off stress, the one pytest.mark.optional in the directory
-  - pytest -v -s --optional -m optional tests/models/minimax_m3/amd_specialized_decode/test_ops.py
+  - >-
+    pytest -v -s --optional -m optional
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_ops.py
 
 - label: ":amd: (MI300 DPX) Mamba Kernels" # TBD
   timeout_in_minutes: 55

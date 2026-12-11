@@ -965,7 +965,7 @@ def test_mono_weights_same_on_aiter_flydsl_kernel(
     from vllm.model_executor.kernels.linear.mxfp8.rocm_native import (
         RocmDotScaledMxfp8LinearKernel,
     )
-    from vllm.models.minimax_m3.amd.mono.weights import (
+    from vllm.models.minimax_m3.amd.specialized.mono.weights import (
         _ptpc_fp8_from_mxfp8,
         mxfp8_a_tiles,
     )

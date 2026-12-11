@@ -147,7 +147,7 @@ features:
         args: []
   mono_decode:
     label: "Mono decode"
-    description: "AMD MI355X single node, MXFP4 (Quark) checkpoint, low concurrency: a decode step of up to 16 tokens (4 requests with DSpark 3) runs each layer as one fused kernel; larger steps and steps with prefill run on the normal path. Uses FP8 KV and indexer K caches and FULL_DECODE_ONLY graphs, so prefill and mixed steps run eager; without the FP8 cache overrides, `--monokernel` runs over the default NVFP4 caches instead (about 1.7x the KV tokens, 5-8% slower decode steps). With a seven-token DSpark draft, `--monokernel` also runs the draft steps as fused kernels."
+    description: "AMD MI355X single node, MXFP4 (Quark) checkpoint, low concurrency: a decode step of up to 16 tokens (4 requests with DSpark 3) runs each layer as one fused kernel; larger steps and steps with prefill run on the normal path. Uses FP8 KV and indexer K caches and FULL_DECODE_ONLY graphs, so prefill and mixed steps run eager; with NVFP4 KV and indexer K caches instead, `--specialized-model mono` runs over those (about 1.7x the KV tokens, 5-8% slower decode steps). With a seven-token DSpark draft, `--specialized-model mono` also runs the draft steps as fused kernels."
     strategies: [single_node_tp]
     modes:
       # The kernels read the experts as AITER MXFP4 tables, which only the
@@ -163,7 +163,8 @@ features:
           - '{"indexer_kv_dtype": "fp8"}'
           - "--compilation-config"
           - '{"cudagraph_mode": "FULL_DECODE_ONLY"}'
-          - "--monokernel"
+          - "--specialized-model"
+          - "mono"
         env:
           VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT: "1"
         # Measured on MI355X only.
@@ -2143,7 +2144,7 @@ guide: |
     expert weights and emulate per-token NVFP4 activations with the default
     MoE backend selection.
   - With a seven-token DSpark draft (`num_speculative_tokens: 7`),
-    `--monokernel` runs draft steps of up to 10 requests as fused FlyDSL
+    `--specialized-model mono` runs draft steps of up to 10 requests as fused FlyDSL
     kernels.
 
   ### Parallel index top-k (AMD MI355X)

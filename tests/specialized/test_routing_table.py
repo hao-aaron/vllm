@@ -305,9 +305,138 @@ TABLE += [
 
 # MiniMax-M3 on ROCm.
 MM_AMD = "vllm.models.minimax_m3" + AMD
+_MM_LAYERS = ["full_attention"] * 3 + ["minimax_m3_sparse"] * 57
+FAMILY_BASE[MM_AMD] = (
+    dict(
+        checkpoint="modelopt_mxfp8",
+        hf_config=NS(num_hidden_layers=60, layer_types=_MM_LAYERS),
+        moe_backend="aiter",
+        block_size=128,
+        graph_mode="FULL_DECODE_ONLY",
+    ),
+    {"kv_transfer_config": None},
+)
+_MM_PIECEWISE = {"graph_mode": "FULL_AND_PIECEWISE"}
+_MM_ALL_SPARSE = {
+    **_MM_PIECEWISE,
+    "hf_config": NS(num_hidden_layers=60, layer_types=["minimax_m3_sparse"] * 60),
+}
+_MM_KV = {"features": frozenset({"kv_transfer"})}
+_DRAFTER_ONLY = {"model_config.model_options": {"kernels": ["drafter"]}}
+
+
+def _connector(name: str):
+    from vllm.config import KVTransferConfig
+
+    return {
+        "kv_transfer_config": KVTransferConfig(kv_connector=name, kv_role="kv_both")
+    }
+
+
 TABLE += [
-    # (MM_AMD, label, overrides, settings overrides, pinned, expected),
+    (MM_AMD, "base", {}, {}, False, "general: off by default"),
+    (MM_AMD, "base pinned", {}, {}, True, "mono"),
+    (
+        MM_AMD,
+        "nvfp4 caches",
+        {"kv_cache_dtype": "nvfp4", "indexer_kv_dtype": "nvfp4"},
+        {},
+        True,
+        "mono",
+    ),
+    (MM_AMD, "piecewise", _MM_PIECEWISE, {}, True, "ffn_launch"),
+    (
+        MM_AMD,
+        "eagle3 piecewise",
+        {**_MM_PIECEWISE, "speculation": "eagle3", "num_speculative_tokens": 3},
+        {},
+        True,
+        "ffn_launch",
+    ),
+    (MM_AMD, "2M context", {"max_model_len": 1 << 21}, {}, True, "ffn_launch"),
+    (MM_AMD, "decode kernels off", {}, _DRAFTER_ONLY, True, "ffn_launch"),
+    (
+        MM_AMD,
+        "drafter only",
+        {"speculation": "dspark", "num_speculative_tokens": 7},
+        _DRAFTER_ONLY,
+        True,
+        "mono",
+    ),
+    (
+        MM_AMD,
+        "drafter only k3",
+        {"speculation": "dspark", "num_speculative_tokens": 3},
+        _DRAFTER_ONLY,
+        True,
+        "general: num_speculative_tokens",
+    ),
+    (
+        MM_AMD,
+        "all sparse piecewise",
+        _MM_ALL_SPARSE,
+        {},
+        True,
+        "general: sparse attention on layers 3",
+    ),
+    (
+        MM_AMD,
+        "no aiter moe",
+        {**_MM_PIECEWISE, "moe_backend": "auto"},
+        {},
+        True,
+        "general: moe_backend",
+    ),
+    (MM_AMD, "mi300x", {"arch": "gfx942"}, {}, True, "general: arch"),
+    (
+        MM_AMD,
+        "partitioned gpu",
+        {"compute_units": 128},
+        {},
+        True,
+        "general: compute_units",
+    ),
+    (MM_AMD, "tp8", {"tp": 8}, {}, True, "general: tp"),
+    (
+        MM_AMD,
+        "bf16 kv",
+        {"kv_cache_dtype": "bfloat16"},
+        {},
+        True,
+        "general: needs both fp8",
+    ),
+    (
+        MM_AMD,
+        "lora",
+        {"features": frozenset({"lora"})},
+        {},
+        True,
+        "general: features ['lora']",
+    ),
+    (
+        MM_AMD,
+        "canonical kv connector",
+        _MM_KV,
+        _connector("UMBPStoreConnector"),
+        True,
+        "mono",
+    ),
+    (
+        MM_AMD,
+        "other kv connector",
+        _MM_KV,
+        _connector("ExampleConnector"),
+        True,
+        "general: noncanonical",
+    ),
 ]
+
+
+@pytest.fixture(autouse=True)
+def _shuffle_kv_env(monkeypatch):
+    # MiniMax-M3 mono serves fp8 caches only on AITER's shuffled KV layout.
+    monkeypatch.setenv("VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT", "1")
+
 
 # Kimi-K3 on ROCm.
 KIMI_AMD = "vllm.models.kimi_k3" + AMD

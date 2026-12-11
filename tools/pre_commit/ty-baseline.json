@@ -1271,7 +1271,7 @@
         "lineCount": 1
       }
     ],
-    "tests/models/minimax_m3/amd_specialized_decode/test_runtime.py": [
+    "tests/models/minimax_m3/amd/specialized/ffn_launch/test_runtime.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 4,
@@ -10103,7 +10103,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/amd/mono/kernels/index_score.py": [
+    "vllm/models/minimax_m3/amd/specialized/mono/kernels/index_score.py": [
       {
         "rule": "not-callable",
         "startColumn": 12,
@@ -10147,7 +10147,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/amd/mono/kernels/post_attn.py": [
+    "vllm/models/minimax_m3/amd/specialized/mono/kernels/post_attn.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 35,
@@ -10161,7 +10161,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/amd/mono/kernels/pre_attn.py": [
+    "vllm/models/minimax_m3/amd/specialized/mono/kernels/pre_attn.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 29,
@@ -10287,7 +10287,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/amd/specialized_decode/mono/ffn.py": [
+    "vllm/models/minimax_m3/amd/specialized/ffn_launch/mono/ffn.py": [
       {
         "rule": "not-iterable",
         "startColumn": 15,
@@ -10295,7 +10295,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/amd/specialized_decode/runtime/executor.py": [
+    "vllm/models/minimax_m3/amd/specialized/ffn_launch/runtime/executor.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 12,

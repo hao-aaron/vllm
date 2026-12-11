@@ -216,20 +216,23 @@ steps:
   - image-build-amd
   source_file_dependencies:
   - vllm/models/minimax_m3/amd/
-  - tests/models/minimax_m3/amd_specialized_decode/
-  - tests/models/minimax_m3/test_mono_host.py
-  - tests/models/minimax_m3/test_dspark_drafter.py
+  - vllm/models/common/amd/flydsl/
+  - tests/models/minimax_m3/amd/
   commands:
   # Named one by one, not as a directory: a directory selection silently adopts
   # every new file into this blocking 4-GPU step, and check_test_tethering.py
   # counts it as covered, so nothing warns. Adding a file here is deliberate.
   - >-
     pytest -v -s
-    tests/models/minimax_m3/amd_specialized_decode/test_ops.py
-    tests/models/minimax_m3/amd_specialized_decode/test_model.py
-    tests/models/minimax_m3/amd_specialized_decode/test_runtime.py
-  - pytest -v -s tests/models/minimax_m3/test_mono_host.py
-  - pytest -v -s tests/models/minimax_m3/test_dspark_drafter.py
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_ops.py
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_model.py
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_runtime.py
+    tests/models/minimax_m3/amd/specialized/ffn_launch/test_e2e.py
+  - >-
+    pytest -v -s
+    tests/models/minimax_m3/amd/specialized/mono/test_host.py
+    tests/models/minimax_m3/amd/specialized/mono/test_dspark_drafter.py
+    tests/models/minimax_m3/amd/specialized/mono/test_e2e.py
 
 - label: ':amd: (MI355) Kimi-K3 Specialized Decode'
   key: kimi-k3-specialized-decode-amd
