@@ -255,6 +255,10 @@ class DeviceCommunicatorBase:
         """Whether TP can exchange vocab shards and gather sequential drafts."""
         return False
 
+    def has_nvlink_multicast(self) -> bool:
+        """Whether this group has an NVLink multicast buffer."""
+        return False
+
     def all_reduce(self, input_: torch.Tensor) -> torch.Tensor:
         dist.all_reduce(input_, group=self.device_group)
         return input_

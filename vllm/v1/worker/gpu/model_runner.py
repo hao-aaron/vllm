@@ -73,6 +73,8 @@ from vllm.model_executor.offloader import (
     set_offloader,
 )
 from vllm.model_executor.warmup.jit_warmup import JitWarmupRegistry
+from vllm.models._routing import agree as agree_specialized_choice
+from vllm.models._routing import recheck as recheck_specialized_choice
 from vllm.multimodal import MULTIMODAL_REGISTRY
 from vllm.multimodal.encoder_budget import (
     MultiModalBudget,
@@ -212,6 +214,9 @@ logger = init_logger(__name__)
 
 class GPUModelRunner(LoRAModelRunnerMixin):
     def __init__(self, vllm_config: VllmConfig, device: torch.device):
+        # Collective: every rank agrees on the specialized directory before
+        # anything is built from it.
+        agree_specialized_choice(vllm_config)
         self.vllm_config = vllm_config
         self.model_config = vllm_config.model_config
         self.cache_config = vllm_config.cache_config
@@ -806,6 +811,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             is_breakable_cudagraph_enabled(self.vllm_config.compilation_config)
             or has_compiled_submodule(self.model)
         )
+        agreed_mode = self.compilation_config.cudagraph_mode
         if self.adaptive_verification is not None:
             self.compilation_config.cudagraph_mode = resolve_adaptive_cudagraph_mode(
                 self.compilation_config.cudagraph_mode,
@@ -820,6 +826,8 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             is_profiling=is_profiling,
             piecewise_capture_available=piecewise_capture_available,
         )
+        if cudagraph_mode != agreed_mode:
+            recheck_specialized_choice(self.vllm_config, "the CUDA graph mode")
         self.cudagraph_manager = ModelCudaGraphManager(
             self.vllm_config,
             self.device,

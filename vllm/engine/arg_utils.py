@@ -804,6 +804,8 @@ class EngineArgs:
 
     generation_config: str = ModelConfig.generation_config
     enable_sleep_mode: bool = ModelConfig.enable_sleep_mode
+    specialized_model: str = ModelConfig.specialized_model
+    model_options: dict[str, Any] = get_field(ModelConfig, "model_options")
     sleep_mode_backend: str = ModelConfig.sleep_mode_backend
     sleep_mode_offload_cudagraph: bool = ModelConfig.sleep_mode_offload_cudagraph
     sleep_preserve_parameter_names: list[str] = get_field(
@@ -1059,6 +1061,10 @@ class EngineArgs:
         model_group.add_argument(
             "--enable-sleep-mode", **model_kwargs["enable_sleep_mode"]
         )
+        model_group.add_argument(
+            "--specialized-model", **model_kwargs["specialized_model"]
+        )
+        model_group.add_argument("--model-options", **model_kwargs["model_options"])
         model_group.add_argument(
             "--sleep-mode-backend", **model_kwargs["sleep_mode_backend"]
         )
@@ -2131,6 +2137,8 @@ class EngineArgs:
             generation_config=self.generation_config,
             override_generation_config=self.override_generation_config,
             enable_sleep_mode=self.enable_sleep_mode,
+            specialized_model=self.specialized_model,
+            model_options=self.model_options,
             sleep_mode_backend=self.sleep_mode_backend,
             sleep_mode_offload_cudagraph=self.sleep_mode_offload_cudagraph,
             sleep_preserve_parameter_names=self.sleep_preserve_parameter_names,
@@ -2362,6 +2370,10 @@ class EngineArgs:
             )
 
         model_config = self.create_model_config()
+        # A named specialized directory's preset fills unset flags first.
+        from vllm.models._routing import apply_preset
+
+        apply_preset(self, model_config)
         self.model = model_config.model
         self.model_weights = model_config.model_weights
         self.tokenizer = model_config.tokenizer

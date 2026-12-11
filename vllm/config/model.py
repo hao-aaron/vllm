@@ -404,6 +404,20 @@ class ModelConfig:
     enable_sleep_mode: bool = False
     """Enable sleep mode for the engine (only cuda and
     hip platforms are supported)."""
+    specialized_model: str = "auto"
+    """Which implementation runs: `auto` (the first specialized directory that
+    fits, else the general model), `off` (always the general model), or a
+    directory name such as `low_latency`, which applies its preset and fails
+    startup if it declines."""
+    model_options: dict[str, Any] = field(default_factory=dict)
+    """JSON settings for the options classes the model's family and its
+    specialized directories declare, e.g. `{"policy": {"moe": "1-4:grouped"}}`."""
+    specialized_candidates: list[str] | None = None
+    """Set by the engine's routing filter: modules of the specialized directories
+    the ranks choose from, in priority order; None before routing."""
+    specialized_choice: str | None = field(default=None, init=False)
+    """Set once the ranks agree: module of the directory every rank runs, "" for
+    the general model."""
     sleep_preserve_parameter_names: list[str] = field(default_factory=list)
     """Parameter-name globs to preserve across level-2 sleep.
     Use target globs for frozen Engram table weights and scales omitted by the
