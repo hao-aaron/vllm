@@ -1197,7 +1197,7 @@
         "lineCount": 1
       }
     ],
-    "tests/models/kimi_k3/amd_specialized_decode/test_numerics.py": [
+    "tests/models/kimi_k3/amd/specialized/low_latency/test_numerics.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 8,
@@ -9479,7 +9479,7 @@
         "lineCount": 8
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/mono/attention/mla_attn.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/mono/attention/mla_attn.py": [
       {
         "rule": "not-callable",
         "startColumn": 12,
@@ -9487,7 +9487,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/mono/attention/mla_back.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/mono/attention/mla_back.py": [
       {
         "rule": "not-callable",
         "startColumn": 12,
@@ -9495,7 +9495,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/mono/common/sync.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/mono/common/sync.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 21,
@@ -9521,7 +9521,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/mono/layer.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/mono/layer.py": [
       {
         "rule": "invalid-type-form",
         "startColumn": 13,
@@ -9529,7 +9529,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/mono/stages/moe.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/mono/stages/moe.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 25,
@@ -9537,7 +9537,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/runtime/layers.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/runtime/layers.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 8,
@@ -9563,7 +9563,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/amd/specialized_decode/runtime/runner.py": [
+    "vllm/models/kimi_k3/amd/specialized/low_latency/runtime/runner.py": [
       {
         "rule": "invalid-assignment",
         "startColumn": 8,

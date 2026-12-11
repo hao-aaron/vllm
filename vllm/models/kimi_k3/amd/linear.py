@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 import torch
 import torch.nn.functional as F
@@ -81,10 +81,6 @@ from vllm.models.kimi_k3.amd.kda import KimiK3DeltaAttention
 from vllm.models.kimi_k3.amd.latent_moe_runner import ROCmLatentMoERunner
 from vllm.models.kimi_k3.amd.mla import KimiK3MultiHeadLatentAttentionWrapper
 from vllm.models.kimi_k3.amd.ops.attn_res import attn_res
-from vllm.models.kimi_k3.amd.specialized_decode.hooks import SpecializedDecodeMixin
-from vllm.models.kimi_k3.amd.specialized_decode.runtime import (
-    specialized_decode_config,
-)
 from vllm.models.model import Model
 from vllm.sequence import IntermediateTensors
 from vllm.transformers_utils.configs.kimi_linear import KimiLinearConfig
@@ -93,10 +89,6 @@ from vllm.v1.worker.workspace import (
     current_workspace_manager,
     is_workspace_manager_initialized,
 )
-
-if TYPE_CHECKING:
-    from vllm.v1.kv_cache_interface import KVCacheConfig
-    from vllm.v1.worker.gpu.block_table import BlockTables
 
 # DSA indexer weight rename mapping. Specific rules must come before the
 # generic ".self_attn.indexer." rule: the loop breaks on the first match.
@@ -1116,7 +1108,7 @@ class KimiLinearModel(nn.Module, EagleModelMixin):
         positions: torch.Tensor,
         intermediate_tensors: IntermediateTensors | None,
         inputs_embeds: torch.Tensor | None = None,
-        step=None,  # specialized_decode's plan
+        step=None,  # a specialized model's per-layer kernels (`step.layer`)
         **kwargs,
     ) -> torch.Tensor | IntermediateTensors | tuple[torch.Tensor, list[torch.Tensor]]:
         if get_pp_group().is_first_rank:
@@ -1372,13 +1364,16 @@ class KimiLinearForCausalLM(
     SupportsPP,
     MixtureOfExperts,
     IsHybrid,
-    SpecializedDecodeMixin,
 ):
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
-        # raises for an unsupported deployment before any weight is allocated
-        decode_config = specialized_decode_config(vllm_config)
+        extra = vllm_config.additional_config
+        # --monokernel sets decode_backend too (VllmConfig).
+        if isinstance(extra, dict) and "decode_backend" in extra:
+            raise ValueError(
+                "Kimi-K3 on ROCm: --monokernel and additional_config decode_backend "
+                "are replaced by --specialized-model {auto,off,low_latency}"
+            )
         super().__init__()
-        self.init_specialized_decode(decode_config)
         self.model_config = vllm_config.model_config
         self.vllm_config = vllm_config
         self.config = self.model_config.hf_config
@@ -1401,21 +1396,6 @@ class KimiLinearForCausalLM(
             self.config.vocab_size, scale=logit_scale
         )
 
-    def warmup(self) -> None:
-        """Builds the specialized decode once the weights are loaded."""
-        super().warmup()
-        if self.specialized_decode_config is not None:
-            self.build_specialized_decode()
-
-    def initialize_kv_cache(
-        self, kv_cache_config: "KVCacheConfig", block_tables: "BlockTables"
-    ) -> None:
-        # Prepares the specialized decode for every bound KV cache (the CUDA-graph
-        # memory-profiling cache, then the real one).
-        super().initialize_kv_cache(kv_cache_config, block_tables)
-        if self.specialized_decode is not None:
-            self.specialized_decode.prepare_kv()
-
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)
 
@@ -1435,9 +1415,8 @@ class KimiLinearForCausalLM(
         inputs_embeds: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor | IntermediateTensors:
-        step = self.plan_specialized_decode(positions, intermediate_tensors)
         hidden_states = self.model(
-            input_ids, positions, intermediate_tensors, inputs_embeds, step, **kwargs
+            input_ids, positions, intermediate_tensors, inputs_embeds, **kwargs
         )
         return hidden_states
 
@@ -1483,7 +1462,6 @@ class KimiLinearForCausalLM(
         hidden_states: torch.Tensor,
     ) -> torch.Tensor | None:
         # The model's final norm is applied here, not at the end of forward.
-        self.after_specialized_decode_step()
         hidden_states = self.model.norm(hidden_states, None)
         return self.logits_processor(self.lm_head, hidden_states)
 

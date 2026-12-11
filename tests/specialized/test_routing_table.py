@@ -311,8 +311,120 @@ TABLE += [
 
 # Kimi-K3 on ROCm.
 KIMI_AMD = "vllm.models.kimi_k3" + AMD
+_K3_TEXT = NS(
+    hidden_size=7168,
+    num_experts=896,
+    attn_res_block_size=12,
+    linear_attn_config={"num_heads": 96, "head_dim": 128, "short_conv_kernel_size": 4},
+)
+_K3_SPEC = NS(
+    num_speculative_tokens=7,
+    enable_adaptive_verification=True,
+    uses_dynamic_speculative_decoding=lambda: False,
+)
+FAMILY_BASE[KIMI_AMD] = (
+    {"tp": 8, "dcp": 8, "hf_config": _K3_TEXT},
+    {
+        "model_config.dtype": torch.bfloat16,
+        "model_config.hf_text_config": _K3_TEXT,
+        "cache_config.cache_dtype": "fp8",
+        "parallel_config.decode_context_parallel_size": 8,
+        "speculative_config": None,
+        "kv_transfer_config": None,
+    },
+)
+
+
+def _k3_kv(connector: str) -> dict:
+    return {
+        "kv_transfer_config": NS(
+            kv_connector=connector, kv_connector_module_path=None, kv_role="kv_consumer"
+        )
+    }
+
+
 TABLE += [
-    # (KIMI_AMD, label, overrides, settings overrides, pinned, expected),
+    (KIMI_AMD, "base auto", {}, {}, False, "general: off by default"),
+    (KIMI_AMD, "base pinned", {}, {}, True, "low_latency"),
+    (KIMI_AMD, "dcp1", {"dcp": 1}, {}, True, "low_latency"),
+    (KIMI_AMD, "mi300x", {"arch": "gfx942"}, {}, True, "general: arch is 'gfx942'"),
+    (KIMI_AMD, "partitioned", {"compute_units": 128}, {}, True, "general: compute_u"),
+    (KIMI_AMD, "tp4", {"tp": 4, "dcp": 4}, {}, True, "general: tp is 4"),
+    (KIMI_AMD, "dcp2", {"dcp": 2}, {}, True, "general: dcp is 2"),
+    (KIMI_AMD, "ep", {"ep": 8}, {}, True, "general: ep is 8"),
+    (KIMI_AMD, "compiled", {"compile": True}, {}, True, "general: compile is on"),
+    (
+        KIMI_AMD,
+        "dspark16",
+        {"speculation": "dspark", "num_speculative_tokens": 16},
+        {"speculative_config": NS(**vars(_K3_SPEC) | {"num_speculative_tokens": 16})},
+        True,
+        "general: num_speculative_tokens is 16",
+    ),
+    (
+        KIMI_AMD,
+        "adaptive verification",
+        {"speculation": "dspark", "num_speculative_tokens": 7},
+        {"speculative_config": _K3_SPEC},
+        True,
+        "general: adaptive verification",
+    ),
+    (
+        KIMI_AMD,
+        "lora",
+        {"features": frozenset({"lora"})},
+        {},
+        True,
+        "general: features ['lora']",
+    ),  # fmt: skip
+    (
+        KIMI_AMD,
+        "multimodal",
+        {"features": frozenset({"multimodal", "prompt_embeds"})},
+        {},
+        True,
+        "low_latency",
+    ),  # fmt: skip
+    (
+        KIMI_AMD,
+        "mooncake consumer",
+        {"features": frozenset({"kv_transfer"}), "kv_connector": "MooncakeConnector"},
+        _k3_kv("MooncakeConnector"),
+        True,
+        "low_latency",
+    ),
+    (
+        KIMI_AMD,
+        "nixl consumer",
+        {"features": frozenset({"kv_transfer"}), "kv_connector": "NixlConnector"},
+        _k3_kv("NixlConnector"),
+        True,
+        "general: kv_connector is 'NixlConnector'",
+    ),
+    (
+        KIMI_AMD,
+        "kv offload",
+        {"features": frozenset({"kv_offload"})},
+        {},
+        True,
+        "general: features ['kv_offload']",
+    ),  # fmt: skip
+    (
+        KIMI_AMD,
+        "replayssm",
+        {},
+        {"cache_config.use_replayssm": True},
+        True,
+        "general: ReplaySSM",
+    ),  # fmt: skip
+    (
+        KIMI_AMD,
+        "k2 shapes",
+        {},
+        {"model_config.hf_text_config": NS(**vars(_K3_TEXT) | {"hidden_size": 4096})},
+        True,
+        "general: model shapes",
+    ),
 ]
 
 # MUSE-Spark on ROCm.
