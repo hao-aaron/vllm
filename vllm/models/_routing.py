@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import regex as re
+
 from vllm.logger import init_logger
 from vllm.models.model_info import ENGINE_FEATURES, DeploymentConfig, ModelInfo
 
@@ -75,16 +77,19 @@ def _compute_units(device: int) -> int:
 
 def _nvlink_multicast() -> bool:
     """Whether this rank's TP communicator has an NVLink multicast buffer."""
-    from vllm.distributed.parallel_state import get_tp_group
+    from vllm.distributed.parallel_state import (
+        get_tp_group,
+        model_parallel_is_initialized,
+    )
 
+    if not model_parallel_is_initialized():
+        return False
     comm = get_tp_group().device_communicator
     return comm is not None and comm.has_nvlink_multicast()
 
 
 def _vendored_version(module: str) -> str | None:
     """`__version__` of a package vendored in vLLM, read without importing it."""
-    import regex as re
-
     spec = importlib.util.find_spec("vllm.third_party")
     if spec is None or not spec.submodule_search_locations:
         return None
@@ -126,11 +131,17 @@ def family_of(model_config: "ModelConfig") -> str | None:
 
 
 def _folder(family: str, folder: str) -> Any:
-    """A family's import-light platform folder module, if it exists."""
-    module = f"{family}.{folder}"
-    if importlib.util.find_spec(module) is None:
-        return None
-    return importlib.import_module(module)
+    """A family's platform folder module, if it declares `SPECIALIZED` or
+    `OPTIONS`; other families' packages are never imported."""
+    spec = importlib.util.find_spec(family)
+    roots = spec.submodule_search_locations if spec is not None else None
+    for root in roots or ():
+        init = Path(root, folder, "__init__.py")
+        if init.is_file() and re.search(
+            r"^(SPECIALIZED|OPTIONS)\b", init.read_text(), re.M
+        ):
+            return importlib.import_module(f"{family}.{folder}")
+    return None
 
 
 def candidates(family: str, folder: str | None) -> list[str]:
@@ -503,6 +514,8 @@ def _cpu_all_reduce_min(values: list[int]) -> list[int]:
 
     from vllm.distributed.parallel_state import get_world_group
 
+    if not torch.distributed.is_initialized():
+        return values
     t = torch.tensor(values, dtype=torch.int64)
     torch.distributed.all_reduce(
         t, op=torch.distributed.ReduceOp.MIN, group=get_world_group().cpu_group
@@ -564,7 +577,9 @@ def agree(vllm_config: "VllmConfig") -> str:
     if not names:  # the engine already printed the general model
         target.specialized_choice = ""
         return ""
-    rank, world = torch.distributed.get_rank(), torch.distributed.get_world_size()
+    rank, world = 0, 1
+    if torch.distributed.is_initialized():  # else one process, e.g. offline tools
+        rank, world = torch.distributed.get_rank(), torch.distributed.get_world_size()
     mine = _rank_reasons(vllm_config, names, rank)
     family = family_of(target) or ""
     for name, why in mine.items():
@@ -652,7 +667,11 @@ def model_class(
     if not choice:
         return general_cls
     spec = vllm_config.speculative_config
-    if spec is not None and model_config is spec.draft_model_config:
+    if (
+        spec is not None
+        and model_config is spec.draft_model_config
+        and model_config is not vllm_config.model_config
+    ):
         from vllm.utils.import_utils import resolve_obj_by_qualname
 
         qualname = spec.speculator_config.speculator_class

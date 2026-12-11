@@ -1229,6 +1229,13 @@ class Glm5NextForCausalLM(
 ):
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__()
+        extra = vllm_config.additional_config
+        if isinstance(extra, dict) and {"decode_backend", "policy"} & extra.keys():
+            raise ValueError(
+                "GLM-5.3-Flash: additional_config decode_backend and policy are "
+                "replaced by --specialized-model {auto,off,low_latency} and "
+                "--model-options '{\"policy\": {...}}'"
+            )
         self.model_config = vllm_config.model_config
         self.vllm_config = vllm_config
         self.config = self.model_config.hf_text_config

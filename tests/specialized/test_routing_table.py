@@ -354,6 +354,7 @@ def test_ranks_take_first_candidate_all_accept(monkeypatch):
     monkeypatch.setattr(_routing, "family_of", lambda mc: "fam")
     monkeypatch.setattr(_routing, "route_config", lambda cfg, device: _base())
     monkeypatch.setattr(torch.accelerator, "current_device_index", lambda: 0)
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
     monkeypatch.setattr(torch.distributed, "get_rank", lambda: 0)
     monkeypatch.setattr(torch.distributed, "get_world_size", lambda: 2)
     monkeypatch.setattr(

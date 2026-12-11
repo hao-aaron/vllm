@@ -22,4 +22,7 @@ class LowLatencyMTP(MTPSpeculator):
         super().warmup()
         # Collective; after the target's warmup set up the key pool both share.
         if isinstance(self.model, LowLatencyGlm5NextMTP):
-            self.model.build_executor(decode_config(self.vllm_config))
+            spec = self.vllm_config.speculative_config
+            assert spec is not None
+            draft = spec.apply_draft_overrides(self.vllm_config)
+            self.model.build_executor(decode_config(draft))

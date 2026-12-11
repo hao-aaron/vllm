@@ -128,6 +128,9 @@ def _heavy_imports(path: Path, own: str) -> list[str]:
 def test_model_info(folder):
     module = _lint.module_of(folder / "__init__.py")
     heavy = _heavy_imports(folder / "__init__.py", module)
+    if folder in GENERAL:  # routing imports the family package too
+        family = folder.parent / "__init__.py"
+        heavy += _heavy_imports(family, _lint.module_of(family))
     assert not heavy, f"declarations import only vllm.models.model_info: {heavy}"
 
     declared = importlib.import_module(module)
