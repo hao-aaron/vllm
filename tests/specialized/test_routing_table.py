@@ -435,8 +435,85 @@ TABLE += [
 
 # Mistral Large 4 on ROCm.
 ML4_AMD = "vllm.models.mistral.mistral_large4" + AMD
+# An MXFP4 a4w4 checkpoint; block-FP8 ones need the re-quantization env.
+FAMILY_BASE[ML4_AMD] = ({}, {"model_config.quantization": "quark"})
 TABLE += [
-    # (ML4_AMD, label, overrides, settings overrides, pinned, expected),
+    (ML4_AMD, "base auto", {}, {}, False, "general: off by default"),
+    (ML4_AMD, "base pinned", {}, {}, True, "mono"),
+    (ML4_AMD, "mi300x", {"arch": "gfx942"}, {}, True, "general: arch"),
+    (ML4_AMD, "240 cus", {"compute_units": 240}, {}, True, "general: compute_units"),
+    (ML4_AMD, "no flydsl", {"libraries": {}}, {}, True, "general: flydsl"),
+    (ML4_AMD, "tp8", {"tp": 8}, {}, True, "general: tp"),
+    (ML4_AMD, "ep", {"ep": 4}, {}, True, "general: ep"),
+    (ML4_AMD, "dp2", {"dp": 2}, {}, True, "general: dp"),
+    (ML4_AMD, "dbo", {"micro_batching": True}, {}, True, "general: micro_batching"),
+    (ML4_AMD, "compiled", {"compile": True}, {}, True, "general: compile"),
+    (ML4_AMD, "bf16 kv", {"kv_cache_dtype": "bfloat16"}, {}, True, "mono"),
+    (
+        ML4_AMD,
+        "fp8 e5m2 kv",
+        {"kv_cache_dtype": "fp8_e5m2"},
+        {},
+        True,
+        "general: kv_cache_dtype",
+    ),  # fmt: skip
+    (ML4_AMD, "block 8", {"block_size": 8}, {}, True, "general: block_size"),
+    (
+        ML4_AMD,
+        "dspark3",
+        {"speculation": "dspark", "num_speculative_tokens": 3},
+        {},
+        True,
+        "mono",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "dspark12",
+        {"speculation": "dspark", "num_speculative_tokens": 12},
+        {},
+        True,
+        "general: num_speculative_tokens",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "mtp",
+        {"speculation": "mtp", "num_speculative_tokens": 1},
+        {},
+        True,
+        "general: speculation",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "multimodal",
+        {"features": frozenset({"multimodal"})},
+        {},
+        True,
+        "mono",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "lora",
+        {"features": frozenset({"lora"})},
+        {},
+        True,
+        "general: features ['lora']",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "kv transfer",
+        {"features": frozenset({"kv_transfer"})},
+        {},
+        True,
+        "general: features ['kv_transfer']",
+    ),  # fmt: skip
+    (
+        ML4_AMD,
+        "fp8 not requantized",
+        {},
+        {"model_config.quantization": "fp8"},
+        True,
+        "general: MXFP4 a4w4",
+    ),  # fmt: skip
 ]
 
 

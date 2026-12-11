@@ -949,7 +949,7 @@ steps:
   commands:
   - >-
     pytest -v -s tests/models/mistral
-    --ignore=tests/models/mistral/mistral_large4/amd_specialized_decode
+    --ignore=tests/models/mistral/mistral_large4/amd/specialized/mono
   mirror:
     amd:
       automatic_shard: true
