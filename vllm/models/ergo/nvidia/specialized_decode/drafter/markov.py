@@ -8,8 +8,8 @@ logits) and each step's token selected by `comm.MarkovSelect`."""
 import torch
 
 from vllm.logger import init_logger
-from vllm.models.kimi_k3.nvidia.specialized_decode.drafter.linears import DraftGemm
-from vllm.models.kimi_k3.nvidia.specialized_decode.drafter.markov import (
+from vllm.models.kimi_k3.nvidia.drafter.linears import DraftGemm
+from vllm.models.kimi_k3.nvidia.drafter.markov import (
     _DRAFT_NOISE_SALT,
     NOISE_BLOCK,
     NOISE_ROWS,

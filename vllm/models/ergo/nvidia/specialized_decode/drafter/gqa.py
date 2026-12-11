@@ -4,8 +4,8 @@
 (`comm.build`) and sharded Markov sampling (`markov.sample_sequential`)."""
 
 from vllm.model_executor.models.qwen3_dspark import Qwen3DSparkForCausalLM
-from vllm.models.kimi_k3.nvidia.specialized_decode.drafter import linears
-from vllm.models.kimi_k3.nvidia.specialized_decode.drafter.gqa import (
+from vllm.models.kimi_k3.nvidia.drafter import linears
+from vllm.models.kimi_k3.nvidia.drafter.gqa import (
     DRAFT_ARCH,
     SpecializedQwen3DSparkForCausalLM,
 )

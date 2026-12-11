@@ -40,15 +40,15 @@ from cutlass.experimental.cuda import (
     create_tensor_map_tiled,
 )
 
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.attention import (
+from vllm.models.muse_spark.nvidia.fused.cutedsl.attention import (
     qkv_front as muse,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.host import (
+from vllm.models.muse_spark.nvidia.fused.cutedsl.common.host import (
     assert_not_capturing,
     fp32,
     on_device,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.primitives import (  # noqa: E501
+from vllm.models.muse_spark.nvidia.fused.cutedsl.common.primitives import (  # noqa: E501
     add_rn,
     bf16x2_to_f32x2,
     fence_mbarrier_init_cluster,

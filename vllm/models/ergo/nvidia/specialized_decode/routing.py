@@ -38,11 +38,11 @@ from cutlass import BFloat16, Float32, Int32, Int64, Uint32, Uint64
 from cutlass.cute.runtime import make_fake_stream, make_fake_tensor
 from cutlass.cutlass_dsl import dsl_user_op
 
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.host import (
+from vllm.models.muse_spark.nvidia.fused.cutedsl.common.host import (
     assert_not_capturing,
     fp32,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.primitives import (  # noqa: E501
+from vllm.models.muse_spark.nvidia.fused.cutedsl.common.primitives import (  # noqa: E501
     _f32_op,
     add_rn,
     atomic_add1_acq_rel_u32_address,
@@ -55,7 +55,7 @@ from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.primitives 
     store_global_f32_address,
     store_global_u32x4,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.moe import (
+from vllm.models.muse_spark.nvidia.fused.cutedsl.moe import (
     routing as muse,
 )
 

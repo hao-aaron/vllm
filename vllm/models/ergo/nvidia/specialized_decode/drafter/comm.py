@@ -20,8 +20,20 @@ from cutlass import Float32, Int32, Int64, Uint32
 from cutlass.cute.runtime import make_fake_stream
 
 from vllm.logger import init_logger
-from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.common.host import fake
-from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.common.primitives import (  # noqa: E501
+from vllm.models.kimi_k3.nvidia.drafter.comm import (
+    AR_CTAS,
+    CONTEXT_ROWS_CAP,
+    PAIR_SENT,
+    ROWS_CAP,
+    LamportRows,
+    _compile_options,
+    clean,
+    compile_gather,
+    gather_ctas,
+    store_peer_float,
+)
+from vllm.models.kimi_k3.nvidia.ops.cute_dsl.common.host import fake
+from vllm.models.kimi_k3.nvidia.ops.cute_dsl.common.primitives import (  # noqa: E501
     add_rn,
     alloc,
     at,
@@ -41,20 +53,8 @@ from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.common.primitives imp
     warp_sum,
     zeros,
 )
-from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.common.primitives import (  # noqa: E501
+from vllm.models.kimi_k3.nvidia.ops.cute_dsl.common.primitives import (  # noqa: E501
     fma as fma_rn,
-)
-from vllm.models.kimi_k3.nvidia.specialized_decode.drafter.comm import (
-    AR_CTAS,
-    CONTEXT_ROWS_CAP,
-    PAIR_SENT,
-    ROWS_CAP,
-    LamportRows,
-    _compile_options,
-    clean,
-    compile_gather,
-    gather_ctas,
-    store_peer_float,
 )
 
 logger = init_logger(__name__)

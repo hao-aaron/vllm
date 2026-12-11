@@ -767,8 +767,8 @@ steps:
   - tests/models/transformers/test_layer_registry.py
   - tests/models/test_cohere2_moe.py
   - tests/models/test_cohere2_moe_parallel_block.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/ampere/test_prefill_row_shard.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/hopper/test_indexer_metadata.py
+  - tests/models/deepseek_v41/nvidia/ampere/test_prefill_row_shard.py
+  - tests/models/deepseek_v41/nvidia/hopper/test_indexer_metadata.py
   - tests/models/deepseek_v41/test_quant_config.py
   device: cpu-small
   working_dir: "/vllm-workspace/"
@@ -800,8 +800,8 @@ steps:
       tests/models/test_beam_numerics.py
       tests/models/test_cohere2_moe.py
       tests/models/test_cohere2_moe_parallel_block.py
-      tests/models/deepseek_v41/nvidia/specialized_decode/ampere/test_prefill_row_shard.py
-      tests/models/deepseek_v41/nvidia/specialized_decode/hopper/test_indexer_metadata.py
+      tests/models/deepseek_v41/nvidia/ampere/test_prefill_row_shard.py
+      tests/models/deepseek_v41/nvidia/hopper/test_indexer_metadata.py
       tests/models/deepseek_v41/test_quant_config.py
 
 - label: ":nvidia: (4xB200) DeepSeek-V4.1 NVIDIA Kernels"
@@ -820,12 +820,12 @@ steps:
   - vllm/model_executor/layers/fused_moe/config.py
   - vllm/model_executor/warmup/
   - tests/models/deepseek_v41/nvidia/test_swapab_decode.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_kernels.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_numerics.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_layers.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_decode_topk.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_sparse_mla_cute.py
-  - tests/models/deepseek_v41/nvidia/specialized_decode/test_all_gather.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_kernels.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_numerics.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_layers.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_decode_topk.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_sparse_mla_cute.py
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_all_gather.py
   - tests/distributed/test_custom_all_reduce.py
   - tests/kernels/test_engram.py
   - tests/single_rank_group.py
@@ -834,14 +834,14 @@ steps:
   # Swap-AB decode: the kernel tests need SM10x and a CuTe DSL built with
   # CUDA 13.2+; the dispatch and warmup-key tests run on the CPU.
   - pytest -v -s tests/models/deepseek_v41/nvidia/test_swapab_decode.py
-  # decode_backend=latency_specialized is for GB300 (SM103); no CI agent has four of them.
-  # B200 runs the kernels and the TP4 numerics; the model test skips.
-  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized_decode/test_kernels.py
-  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized_decode/test_numerics.py
-  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized_decode/test_layers.py
-  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized_decode/test_decode_topk.py
-  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized_decode/test_sparse_mla_cute.py
-  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized_decode/test_all_gather.py
+  # low_latency is for GB300 (SM103); no CI agent has four of them.
+  # B200 runs the kernels and the TP4 numerics; the model tests skip.
+  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized/low_latency/test_kernels.py
+  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized/low_latency/test_numerics.py
+  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized/low_latency/test_layers.py
+  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized/low_latency/test_decode_topk.py
+  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized/low_latency/test_sparse_mla_cute.py
+  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized/low_latency/test_all_gather.py
   - pytest -v -s tests/distributed/test_custom_all_reduce.py -k all_reduce_mhc
   - pytest -v -s tests/kernels/test_engram.py
 
@@ -903,15 +903,15 @@ steps:
   commands:
   - >-
     pytest -v -s
-    tests/models/deepseek_v41/nvidia/specialized_decode/ampere/test_gemv.py
-    tests/models/deepseek_v41/nvidia/specialized_decode/ampere/test_indexer_row_shard.py
-    tests/models/deepseek_v41/nvidia/specialized_decode/ampere/test_kernels.py
-    tests/models/deepseek_v41/nvidia/specialized_decode/ampere/test_mhc.py
-    tests/models/deepseek_v41/nvidia/specialized_decode/ampere/test_mhc_projection.py
-    tests/models/deepseek_v41/nvidia/specialized_decode/hopper/test_indexer.py
-    tests/models/deepseek_v41/nvidia/specialized_decode/hopper/test_selection.py
-    tests/models/deepseek_v41/nvidia/specialized_decode/hopper/test_sparse_mla.py
-    tests/models/deepseek_v41/nvidia/specialized_decode/test_metadata_graph_state.py
+    tests/models/deepseek_v41/nvidia/ampere/test_gemv.py
+    tests/models/deepseek_v41/nvidia/ampere/test_indexer_row_shard.py
+    tests/models/deepseek_v41/nvidia/ampere/test_kernels.py
+    tests/models/deepseek_v41/nvidia/ampere/test_mhc.py
+    tests/models/deepseek_v41/nvidia/ampere/test_mhc_projection.py
+    tests/models/deepseek_v41/nvidia/hopper/test_indexer.py
+    tests/models/deepseek_v41/nvidia/hopper/test_selection.py
+    tests/models/deepseek_v41/nvidia/hopper/test_sparse_mla.py
+    tests/models/deepseek_v41/nvidia/test_metadata_graph_state.py
     tests/models/deepseek_v41/nvidia/test_mhc_dispatch.py
     tests/models/deepseek_v41/nvidia/test_mxfp4_marlin_padding.py
     tests/models/deepseek_v41/nvidia/test_quantization.py
@@ -934,8 +934,8 @@ steps:
   # Only the two 8-GPU SM90 collective tests require an 8xH100 node.
   - >-
     pytest -v -s
-    tests/models/deepseek_v41/nvidia/specialized_decode/ampere/test_all_gather.py::test_hopper_column_gathers
-    tests/models/deepseek_v41/nvidia/specialized_decode/hopper/test_mhc_all_reduce.py::test_sm90_mhc_all_reduce
+    tests/models/deepseek_v41/nvidia/ampere/test_all_gather.py::test_hopper_column_gathers
+    tests/models/deepseek_v41/nvidia/hopper/test_mhc_all_reduce.py::test_sm90_mhc_all_reduce
 
 - label: ":nvidia: (B200) Mistral Large 4"
   key: mistral-large-4-unit-tests-b200

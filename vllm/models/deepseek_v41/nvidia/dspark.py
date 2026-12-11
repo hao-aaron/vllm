@@ -11,7 +11,7 @@ include the future query tokens in the top-k indices for each query token.
 """
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import Any
 
 import regex as re
 import torch
@@ -57,6 +57,8 @@ from vllm.models.deepseek_v4.common.spec_decode import (
 )
 
 from ..common.mm_preprocess import IMAGE_SENTINEL_BASE_ID
+from .ampere import is_ampere
+from .hopper import is_hopper
 from .model import (
     DeepseekV4DecoderLayer,
     DeepseekV4MixtureOfExperts,
@@ -77,14 +79,6 @@ from .ops.mhc import (
     mhc_all_reduce_ready,
     supports_ampere_mhc_overlap,
 )
-from .specialized_decode import decode_backend, register_draft
-from .specialized_decode.ampere import is_ampere
-from .specialized_decode.hopper import is_hopper
-
-if TYPE_CHECKING:
-    from .specialized_decode.runtime.decode import DecodeStep, SpecializedDecode
-    from .specialized_decode.runtime.draft import DraftDecode
-    from .specialized_decode.sampling.sharded_markov import ShardedMarkovSampling
 
 logger = init_logger(__name__)
 
@@ -260,7 +254,7 @@ class DSparkDeepseekV4Model(nn.Module):
         input_ids: torch.Tensor,
         positions: torch.Tensor,
         inputs_embeds: torch.Tensor | None = None,
-        decode_step: "DecodeStep | None" = None,
+        decode_step: Any = None,
     ) -> torch.Tensor:
         if inputs_embeds is None:
             inputs_embeds = self.embed_input_ids(input_ids)
@@ -374,7 +368,7 @@ class DSparkDeepseekV4ForCausalLM(nn.Module, DeepseekV4MixtureOfExperts):
         )
         logits_processor_cls = LogitsProcessor
         if is_ampere() or is_hopper():
-            from .specialized_decode.ampere.columns import (
+            from .ampere.columns import (
                 AmpereLogitsProcessor,
                 column_gathers_ready,
             )
@@ -384,41 +378,28 @@ class DSparkDeepseekV4ForCausalLM(nn.Module, DeepseekV4MixtureOfExperts):
                 # head).
                 logits_processor_cls = AmpereLogitsProcessor
         self.logits_processor = logits_processor_cls(self.config.vocab_size)
-        # decode_backend=latency_specialized: a decode executor over self.model, built
-        # by the target model's state on the target's executor.
-        specialized_decode_requested = (
-            decode_backend(vllm_config) == "latency_specialized"
-        )
-        self.specialized_decode: DraftDecode | None = None
-        if specialized_decode_requested:
-            register_draft(self)
-        # additional_config={"dspark_fused_markov": true}, implied by the
-        # specialized decode, replaces the speculator's loop when it would
-        # sample a full draft-logits cache with plain Gumbel noise. SM80 and
-        # SM90 replace it unless the option is false.
+        # additional_config={"dspark_fused_markov": true} replaces the
+        # speculator's loop when it would sample a full draft-logits cache with
+        # plain Gumbel noise. SM80 and SM90 replace it unless the option is false.
         spec_config = vllm_config.speculative_config
         extra = vllm_config.additional_config
         if not isinstance(extra, dict):
             extra = {}
         if (
-            (
-                specialized_decode_requested
-                or extra.get("dspark_fused_markov", is_ampere() or is_hopper())
-            )
+            self._fused_markov_requested(extra)
             and spec_config.draft_sample_method == "probabilistic"
             and not spec_config.enable_adaptive_verification
             and not vllm_config.model_config.use_fp64_gumbel
             and getattr(vllm_config, "watermark_config", None) is None
             and not vllm_config.parallel_config.enable_batch_sharded_sampling
         ):
-            self.sample_sequential: FusedMarkovSampler | ShardedMarkovSampling
-            self.sample_sequential = FusedMarkovSampler(
+            self.sample_sequential: Any = FusedMarkovSampler(
                 vllm_config.scheduler_config.max_num_seqs,
                 self.config.vocab_size,
                 self.config.dspark_markov_rank,
                 self.draft_model_config.dtype,
             )
-            # The sharded chain's settings, for build_specialized_decode.
+            # Settings of a vocabulary-sharded chain built over this one.
             self.markov_cache_dtype = vllm_config.model_config.head_dtype
             self.max_num_reqs = vllm_config.scheduler_config.max_num_seqs
             self.num_speculative_steps = spec_config.num_speculative_tokens
@@ -434,23 +415,8 @@ class DSparkDeepseekV4ForCausalLM(nn.Module, DeepseekV4MixtureOfExperts):
             moe_type=DeepseekV4MoE,
         )
 
-    def build_specialized_decode(self, target: "SpecializedDecode") -> "DraftDecode":
-        """Build this model's decode executor on `target`, the target
-        model's, compute logits with the low-batch LM head and, at small
-        batches, sample on the vocabulary-sharded Markov chain. Every TP rank
-        calls it, in the same order: the chain's set-up is collective."""
-        from .specialized_decode.logits.logits import SpecializedDecodeLogitsProcessor
-
-        self.specialized_decode = target.for_draft(self.model)
-        self.logits_processor = SpecializedDecodeLogitsProcessor(self.config.vocab_size)
-        fused = getattr(self, "sample_sequential", None)
-        if isinstance(fused, FusedMarkovSampler):
-            from .specialized_decode.sampling.sharded_markov import (
-                build_sharded_markov_sampling,
-            )
-
-            self.sample_sequential = build_sharded_markov_sampling(self, fused)
-        return self.specialized_decode
+    def _fused_markov_requested(self, extra: dict) -> bool:
+        return extra.get("dspark_fused_markov", is_ampere() or is_hopper())
 
     # --- Hooks used by the speculator -------------------------------------
 
@@ -482,9 +448,7 @@ class DSparkDeepseekV4ForCausalLM(nn.Module, DeepseekV4MixtureOfExperts):
         inputs_embeds: torch.Tensor | None = None,
     ) -> torch.Tensor:
         # Returns the pre-norm collapsed head hidden ([T, hidden_size]).
-        decode = self.specialized_decode
-        step = None if decode is None else decode.plan(positions)
-        return self.model(input_ids, positions, inputs_embeds, decode_step=step)
+        return self.model(input_ids, positions, inputs_embeds)
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
         """Base logits U_k = lm_head(norm(head_hidden))."""

@@ -14,7 +14,7 @@ The MiniMax-M3-preview config selects a single set of branches:
 
 from collections.abc import Iterable
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import torch
 from torch import nn
@@ -144,15 +144,8 @@ from vllm.v1.kv_cache_interface import (
     get_kv_quant_mode,
 )
 
-from .specialized_decode import specialized_decode_config
-
 if TYPE_CHECKING:
     from vllm.model_executor.kernels.linear.cute_dsl.gemm_rs_ar import GemmRsAr
-    from vllm.v1.worker.gpu.input_batch import InputBatch
-    from vllm.v1.worker.gpu.states import RequestState
-
-    from .specialized_decode.peer_logits import PeerPushedLogits
-    from .specialized_decode.runtime.decode import DecodeStep, SpecializedDecode
 
 logger = init_logger(__name__)
 
@@ -1429,6 +1422,8 @@ class MiniMaxM3DecoderLayer(nn.Module):
 
 class MiniMaxM3Model(nn.Module, EagleModelMixin):
     fall_back_to_pt_during_load = False
+    # Most tokens whose MoE top-k finalize may move into the next layer's input norm.
+    fused_finalize_max_tokens = FUSED_MOE_FINALIZE_MAX_TOKENS
     supports_aux_hidden_states_over_pp = True
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
@@ -1523,11 +1518,7 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
 
         if not supports_fused_moe_finalize(vllm_config):
             return
-        from .specialized_decode import fused_finalize_max_tokens
-
-        max_tokens = fused_finalize_max_tokens(
-            vllm_config, FUSED_MOE_FINALIZE_MAX_TOKENS
-        )
+        max_tokens = self.fused_finalize_max_tokens
         layers = self.layers[self.start_layer : self.end_layer]
         deferring = [
             layer.block_sparse_moe
@@ -1566,7 +1557,6 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
         positions: torch.Tensor,
         intermediate_tensors: IntermediateTensors | None,
         inputs_embeds: torch.Tensor | None = None,
-        decode_step: "DecodeStep | None" = None,
     ) -> torch.Tensor | IntermediateTensors | tuple[torch.Tensor, list[torch.Tensor]]:
         if get_pp_group().is_first_rank:
             if inputs_embeds is not None:
@@ -1578,11 +1568,6 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
             assert intermediate_tensors is not None
             hidden_states = intermediate_tensors["hidden_states"]
             residual = intermediate_tensors["residual"]
-
-        if decode_step is not None:
-            # decode_backend=latency_specialized: the executor runs the layers and the
-            # final norm (no pipeline parallelism, so no remote aux).
-            return decode_step.run(hidden_states, positions)
 
         num_tokens = positions.shape[0]
         forward_context = None
@@ -1678,10 +1663,7 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
 class MiniMaxM3SparseForCausalLM(Model, SupportsPP, SupportsEagle3):
     """MiniMax M3 (sparse/dense backbone) for causal language modeling."""
 
-    _peer_logits: "PeerPushedLogits | None" = None
-    # Peer logits serve one call per step (the sampler's): the buffer is safe to
-    # reuse only after the next forward's collectives (prompt logprobs fall back).
-    _peer_logits_armed = False
+    model_cls: type[MiniMaxM3Model] = MiniMaxM3Model
 
     packed_modules_mapping = {
         "qkv_proj": ["q_proj", "k_proj", "v_proj"],
@@ -1707,16 +1689,18 @@ class MiniMaxM3SparseForCausalLM(Model, SupportsPP, SupportsEagle3):
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__()
+        extra = vllm_config.additional_config
+        if isinstance(extra, dict) and "decode_backend" in extra:
+            raise ValueError(
+                "MiniMax-M3: additional_config decode_backend is replaced by "
+                "--specialized-model {auto,off,low_latency}"
+            )
         config = vllm_config.model_config.hf_text_config
         quant_config = vllm_config.quant_config
         self.config = config
         self.quant_config = quant_config
         self.vllm_config = vllm_config
-        # decode_backend=latency_specialized: a decode executor over self.model, built
-        # in warmup() once the weights are loaded.
-        self.specialized_decode_config = specialized_decode_config(vllm_config)
-        self.specialized_decode: SpecializedDecode | None = None
-        self.model = MiniMaxM3Model(
+        self.model = self.model_cls(
             vllm_config=vllm_config, prefix=maybe_prefix(prefix, "model")
         )
         if get_pp_group().is_last_rank:
@@ -1740,61 +1724,6 @@ class MiniMaxM3SparseForCausalLM(Model, SupportsPP, SupportsEagle3):
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)
 
-    def build_specialized_decode(self) -> "SpecializedDecode":
-        from .specialized_decode.runtime.decode import SpecializedDecode
-
-        assert self.specialized_decode_config is not None
-        self.specialized_decode = SpecializedDecode.for_target(
-            self.model, self.specialized_decode_config, self.lm_head
-        )
-        return self.specialized_decode
-
-    def warmup(self) -> None:
-        """With the specialized decode, build and warm up its executor, then the
-        peer logits and drafters: on every rank in the same order, before memory
-        profiling."""
-        super().warmup()
-        if self.specialized_decode_config is None:
-            return
-        from .specialized_decode import MAX_REQUESTS, MAX_SPECULATIVE_TOKENS
-        from .specialized_decode.peer_logits import (
-            peer_logits,
-            peer_logits_unsupported,
-        )
-        from .specialized_decode.runtime.warmup import warm_up
-
-        warm_up(self.build_specialized_decode(), self.vllm_config)
-        reason = peer_logits_unsupported(self.lm_head, self.logits_processor)
-        if reason:
-            logger.info("Target logits stay gathered: %s.", reason)
-        else:
-            self._peer_logits = peer_logits(
-                self.lm_head,
-                self.logits_processor,
-                MAX_REQUESTS * (1 + MAX_SPECULATIVE_TOKENS),
-                "target_logits",
-            )
-            logger.info("Target logits: through peer memory.")
-            self._peer_logits.warm_up()
-        spec = self.vllm_config.speculative_config
-        if spec is not None and spec.num_speculative_tokens:
-            from .specialized_decode.drafter import warm_up_drafters
-
-            warm_up_drafters(int(spec.num_speculative_tokens))
-
-    def prepare_inputs(
-        self,
-        input_batch: "InputBatch",
-        req_states: "RequestState",
-        scheduled_encoder_inputs: dict[str, list[int]] | None,
-    ) -> dict[str, Any]:
-        # Real steps only, and not when the sampler takes local logits instead.
-        self._peer_logits_armed = (
-            scheduled_encoder_inputs is not None
-            and not self.vllm_config.parallel_config.enable_batch_sharded_sampling
-        )
-        return super().prepare_inputs(input_batch, req_states, scheduled_encoder_inputs)
-
     def forward(
         self,
         input_ids: torch.Tensor | None,
@@ -1803,25 +1732,9 @@ class MiniMaxM3SparseForCausalLM(Model, SupportsPP, SupportsEagle3):
         inputs_embeds: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor | IntermediateTensors:
-        decode = self.specialized_decode
-        if decode is None:
-            return self.model(input_ids, positions, intermediate_tensors, inputs_embeds)
-        step = decode.plan(positions, intermediate_tensors)
-        return self.model(
-            input_ids,
-            positions,
-            intermediate_tensors,
-            inputs_embeds,
-            decode_step=step,
-        )
+        return self.model(input_ids, positions, intermediate_tensors, inputs_embeds)
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
-        # The same on every TP rank: every rank samples every request.
-        armed, self._peer_logits_armed = self._peer_logits_armed, False
-        if self._peer_logits is not None and armed:
-            logits = self._peer_logits(hidden_states)
-            if logits is not None:
-                return logits
         return self.logits_processor(self.lm_head, hidden_states)
 
     def compute_logits_local(self, hidden_states: torch.Tensor) -> torch.Tensor:

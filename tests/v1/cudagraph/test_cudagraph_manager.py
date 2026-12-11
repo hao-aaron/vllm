@@ -914,7 +914,7 @@ def test_deepseek_v41_metadata_graphs_match_the_forward_graphs(
     """DeepSeek-V4.1's recorded metadata builds serve exactly the FULL decode
     graphs: a budget-truncated boundary graph has its key, and no key is
     recorded past the budget or the widest query length's reach."""
-    from vllm.models.deepseek_v41.nvidia.specialized_decode.runtime import (
+    from vllm.models.deepseek_v41.nvidia import (
         metadata_graphs,
     )
 

@@ -40,17 +40,17 @@ from vllm.model_executor.layers.fused_moe.experts.trtllm_mxfp4_moe import (
     TrtLlmMxfp4Mxfp8ExpertsModular,
 )
 from vllm.model_executor.layers.fused_moe.utils import fi_moe_largest_bucket
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.attention.kv_format import (  # noqa: E501
+from vllm.models.muse_spark.nvidia.fused.cutedsl.attention.kv_format import (  # noqa: E501
     KvQuant,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.attention.qkv_front import (  # noqa: E501
+from vllm.models.muse_spark.nvidia.fused.cutedsl.attention.qkv_front import (  # noqa: E501
     inverse_scales as muse_inverse_scales,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.policy import (
+from vllm.models.muse_spark.nvidia.fused.cutedsl.common.policy import (
     OPROJ,
     UnpoolerShape,
 )
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.gemm.unpooler import (
+from vllm.models.muse_spark.nvidia.fused.cutedsl.gemm.unpooler import (
     Unpooler,
 )
 from vllm.platforms import current_platform

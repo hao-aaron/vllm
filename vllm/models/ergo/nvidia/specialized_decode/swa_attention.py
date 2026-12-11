@@ -18,7 +18,7 @@ from cutlass.cute.nvgpu.warp import LdMatrix8x8x16bOp, StMatrix8x8x16bOp
 from cutlass.cute.runtime import make_fake_stream, make_fake_tensor
 
 from vllm.cute_utils import mma_sync
-from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.common.host import (
+from vllm.models.muse_spark.nvidia.fused.cutedsl.common.host import (
     assert_not_capturing,
 )
 

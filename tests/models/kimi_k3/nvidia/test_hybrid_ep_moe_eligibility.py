@@ -14,10 +14,10 @@ import torch
 pytest.importorskip("cutlass")
 
 from vllm.models.kimi_k3.nvidia import model as kimi  # noqa: E402
-from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.moe.ep.layer import (  # noqa: E402, E501
+from vllm.models.kimi_k3.nvidia.ops.cute_dsl.moe.ep import dep_moe as dep  # noqa: E402
+from vllm.models.kimi_k3.nvidia.ops.cute_dsl.moe.ep.layer import (  # noqa: E402, E501
     FRONT_MAX,
 )
-from vllm.models.kimi_k3.nvidia.specialized_decode.runtime import dep  # noqa: E402
 
 ENV = "VLLM_KIMI_K3_HYBRID_EP_MOE"
 

@@ -4,6 +4,7 @@
 deployments and compared to the table below, so a routing change shows up in
 review. Tuning knobs (max_num_seqs) must not change the result."""
 
+import copy
 import dataclasses
 import importlib
 from types import SimpleNamespace as NS
@@ -45,7 +46,19 @@ def _settings(**over):
     return s
 
 
-def _base() -> DeploymentConfig:
+# Per family: DeploymentConfig fields and settings that differ from the GLM base.
+FAMILY_BASE: dict[str, tuple[dict, dict]] = {GLM: ({}, {})}
+
+
+def _base(family: str = GLM, **settings_over) -> DeploymentConfig:
+    # Copies: rows set attributes inside the family's shared settings objects.
+    over, settings = copy.deepcopy(FAMILY_BASE[family])
+    return dataclasses.replace(
+        _glm_base(), settings=_settings(**{**settings, **settings_over}), **over
+    )
+
+
+def _glm_base() -> DeploymentConfig:
     return DeploymentConfig(
         arch="sm100",
         libraries={"nvidia-cutlass-dsl": "4.3.0"},
@@ -272,6 +285,547 @@ TABLE = [
     (GLM, "pinned", {}, {}, True, "low_latency"),
 ]
 
+MM = "vllm.models.minimax_m3"
+_MM_DSPARK3 = {"speculation": "dspark", "num_speculative_tokens": 3}
+FAMILY_BASE[MM] = (
+    {
+        "checkpoint": "modelopt_mxfp8",
+        "hf_config": NS(),
+        "block_size": 128,
+    },
+    {
+        "quant_config": NS(moe_quant_algo="NVFP4"),
+        "scheduler_config.async_scheduling": True,
+        "attention_config.indexer_decode_cp": False,
+        "attention_config.minimax_m3_indexer_cp": False,
+        "speculative_config": None,
+        "compilation_config": NS(cudagraph_capture_sizes=[1, 2, 4, 8, 16, 32, 64]),
+    },
+)
+TABLE += [
+    (MM, "auto", {}, {}, False, "general: off by default"),
+    (MM, "pinned", {}, {}, True, "low_latency"),
+    (MM, "gb300", {"arch": "sm103"}, {}, True, "low_latency"),
+    (
+        MM,
+        "multimodal",
+        {"features": frozenset({"multimodal"})},
+        {},
+        True,
+        "low_latency",
+    ),
+    (MM, "dspark3", _MM_DSPARK3, {}, True, "low_latency"),
+    (
+        MM,
+        "dspark8",
+        {**_MM_DSPARK3, "num_speculative_tokens": 8},
+        {},
+        True,
+        "general: num_speculative_tokens",
+    ),
+    (
+        MM,
+        "adaptive verification",
+        _MM_DSPARK3,
+        {"speculative_config": NS(enable_adaptive_verification=True)},
+        True,
+        "general: adaptive verification",
+    ),
+    (
+        MM,
+        "eagle3",
+        {"speculation": "eagle3", "num_speculative_tokens": 3},
+        {},
+        True,
+        "general: speculation",
+    ),
+    (MM, "hopper", {"arch": "sm90"}, {}, True, "general: arch"),
+    (MM, "tp8", {"tp": 8}, {}, True, "general: --tensor-parallel-size"),
+    (MM, "ep", {"ep": 4}, {}, True, "general: ep"),
+    (
+        MM,
+        "bf16 kv",
+        {"kv_cache_dtype": "bfloat16"},
+        {},
+        True,
+        "general: --kv-cache-dtype",
+    ),
+    (
+        MM,
+        "nvfp4 kv",
+        {"kv_cache_dtype": "nvfp4"},
+        {},
+        True,
+        "general: --kv-cache-dtype",
+    ),
+    (MM, "bf16 index", {"indexer_kv_dtype": "bf16"}, {}, True, "general: -ac.indexer"),
+    (MM, "block 64", {"block_size": 64}, {}, True, "general: --block-size"),
+    (
+        MM,
+        "2M context",
+        {"max_model_len": 1 << 21},
+        {},
+        True,
+        "general: --max-model-len",
+    ),
+    (MM, "eager", {"graph_mode": "NONE"}, {}, True, "general: graph_mode"),
+    (MM, "full mixed", {"graph_mode": "FULL"}, {}, True, "general: graph_mode"),
+    (MM, "compiled", {"compile": True}, {}, True, "general: compile"),
+    (MM, "fp8 checkpoint", {"checkpoint": "fp8"}, {}, True, "general: checkpoint"),
+    (
+        MM,
+        "nvfp4 experts only",
+        {},
+        {"quant_config.moe_quant_algo": None},
+        True,
+        "general: moe_quant_algo",
+    ),
+    (
+        MM,
+        "megamoe",
+        {"moe_backend": "deep_gemm_mega_moe"},
+        {},
+        True,
+        "general: --moe-backend",
+    ),
+    (
+        MM,
+        "sync scheduling",
+        {},
+        {"scheduler_config.async_scheduling": False},
+        True,
+        "general: async scheduling",
+    ),
+    (
+        MM,
+        "indexer cp",
+        {},
+        {"attention_config.indexer_decode_cp": True},
+        True,
+        "general: indexer context parallelism",
+    ),
+    (
+        MM,
+        "large graphs only",
+        {},
+        {"compilation_config": NS(cudagraph_capture_sizes=[128, 256])},
+        True,
+        "general: capture size",
+    ),
+    (
+        MM,
+        "cpu offload",
+        {
+            "kv_connector": "SimpleCPUOffloadConnector",
+            "features": frozenset({"kv_offload"}),
+        },
+        {},
+        True,
+        "low_latency",
+    ),
+    (
+        MM,
+        "nixl",
+        {"kv_connector": "NixlConnector", "features": frozenset({"kv_transfer"})},
+        {},
+        True,
+        "general: --kv-transfer-config",
+    ),
+    (MM, "lora", {"features": frozenset({"lora"})}, {}, True, "general: features"),
+]
+
+DS = "vllm.models.deepseek_v41"
+FAMILY_BASE[DS] = (
+    {
+        "arch": "sm103",
+        "libraries": {"deep_gemm": "2.8.1"},
+        "hf_config": NS(hidden_size=5120, hc_mult=4),
+        "indexer_kv_dtype": "mxfp4",
+        "attention_backend": "FLASHINFER_MLA_SPARSE_DSV41",
+        "speculation": "dspark",
+        "num_speculative_tokens": 5,
+    },
+    {
+        "attention_config.indexer_sparse_logits": True,
+        "speculative_config": NS(enable_adaptive_verification=False),
+    },
+)
+TABLE += [
+    (DS, "base pinned", {}, {}, True, "low_latency"),
+    (DS, "base auto", {}, {}, False, "general: off by default"),
+    (DS, "gb200", {"arch": "sm100"}, {}, True, "general: arch is 'sm100'"),
+    (DS, "tp8", {"tp": 8}, {}, True, "general: --tensor-parallel-size"),
+    (DS, "ep", {"ep": 4}, {}, True, "general: ep is 4"),
+    (DS, "dbo", {"micro_batching": True}, {}, True, "general: micro_batching"),
+    (DS, "no spec", {"speculation": None}, {}, True, "general: --speculative-config"),
+    (
+        DS,
+        "adaptive verification",
+        {},
+        {"speculative_config": NS(enable_adaptive_verification=True)},
+        True,
+        "general: adaptive verification",
+    ),
+    (DS, "bf16 kv", {"kv_cache_dtype": "bfloat16"}, {}, True, "general: --kv-cache"),
+    (
+        DS,
+        "fp8 indexer",
+        {"indexer_kv_dtype": "fp8"},
+        {},
+        True,
+        "general: -ac.indexer_kv_dtype",
+    ),  # fmt: skip
+    (
+        DS,
+        "other backend",
+        {"attention_backend": "FLASHMLA_SPARSE"},
+        {},
+        True,
+        "general: --attention-backend",
+    ),  # fmt: skip
+    (
+        DS,
+        "dense logits",
+        {},
+        {"attention_config.indexer_sparse_logits": False},
+        True,
+        "general: -ac.indexer_sparse_logits",
+    ),
+    (DS, "full graphs", {"graph_mode": "FULL"}, {}, True, "general: graph_mode"),
+    (DS, "compiled", {"compile": True}, {}, True, "general: compile"),
+    (DS, "no multicast", {"nvlink_multicast": False}, {}, True, "general: nvlink"),
+    (DS, "no deep_gemm", {"libraries": {}}, {}, True, "general: deep_gemm"),
+    (
+        DS,
+        "multimodal",
+        {"features": frozenset({"multimodal"})},
+        {},
+        True,
+        "low_latency",
+    ),  # fmt: skip
+    (
+        DS,
+        "lora",
+        {"features": frozenset({"lora"})},
+        {},
+        True,
+        "general: features ['lora']",
+    ),  # fmt: skip
+]
+
+
+KIMI = "vllm.models.kimi_k3"
+_KIMI_LL = f"{KIMI}.nvidia.specialized.low_latency"
+_KIMI_DSA = NS(index_rope_dim=0, index_k_norm_type="layernorm")
+_KIMI_K3 = NS(**importlib.import_module(_KIMI_LL).MOE_SHAPE)  # MLA only
+_KIMI_EP = {"parallel_config.enable_expert_parallel": True}
+_KIMI_TP4_EP = {"tp": 4, "dcp": 4, "ep": 4, "moe_backend": "deep_gemm_mega_moe"}
+# Kimi K3.1 (DSA) at TP8 / DCP8 with DSpark k4 on an fp8_ds_mla cache.
+FAMILY_BASE[KIMI] = (
+    {
+        "hf_config": NS(**vars(_KIMI_K3), dsa_config=_KIMI_DSA),
+        "tp": 8,
+        "dcp": 8,
+        "kv_cache_dtype": "fp8_ds_mla",
+        "speculation": "dspark",
+        "num_speculative_tokens": 4,
+    },
+    {
+        "cache_config.cache_dtype": "fp8_ds_mla",
+        "parallel_config.enable_expert_parallel": False,
+        "speculative_config": NS(enable_adaptive_verification=False),
+    },
+)
+TABLE += [
+    (KIMI, "auto", {}, {}, False, "general: off by default"),
+    (KIMI, "pinned", {}, {}, True, "low_latency"),
+    (KIMI, "gb300", {"arch": "sm103"}, {}, True, "low_latency"),
+    (KIMI, "hopper", {"arch": "sm90"}, {}, True, "general: arch"),
+    (
+        KIMI,
+        "no spec",
+        {"speculation": None},
+        {"speculative_config": None},
+        True,
+        "low_latency",
+    ),  # fmt: skip
+    (
+        KIMI,
+        "kv transfer",
+        {"features": frozenset({"kv_transfer"})},
+        {},
+        True,
+        "low_latency",
+    ),  # fmt: skip
+    (KIMI, "eplb", {"features": frozenset({"eplb"})}, {}, True, "low_latency"),
+    (KIMI, "lora", {"features": frozenset({"lora"})}, {}, True, "general: features"),
+    (
+        KIMI,
+        "pp2",
+        {"pp": 2, "features": frozenset({"pp"})},
+        {},
+        True,
+        "general: features",
+    ),  # fmt: skip
+    (
+        KIMI,
+        "tp4 no ep",
+        {"tp": 4, "dcp": 4},
+        {},
+        True,
+        "general: --tensor-parallel-size",
+    ),  # fmt: skip
+    (KIMI, "tp4 ep megamoe", _KIMI_TP4_EP, _KIMI_EP, True, "low_latency"),
+    (
+        KIMI,
+        "tp4 ep other moe",
+        {**_KIMI_TP4_EP, "moe_backend": "auto"},
+        _KIMI_EP,
+        True,
+        "general: deep_gemm_mega_moe",
+    ),  # fmt: skip
+    (KIMI, "dcp2", {"dcp": 2}, {}, True, "general: dcp"),
+    (KIMI, "dbo", {"micro_batching": True}, {}, True, "general: micro_batching"),
+    (KIMI, "eager", {"graph_mode": "NONE"}, {}, True, "general: graph_mode"),
+    (KIMI, "compiled", {"compile": True}, {}, True, "general: compile"),
+    (KIMI, "eagle3", {"speculation": "eagle3"}, {}, True, "general: speculation"),
+    (
+        KIMI,
+        "dspark8",
+        {"num_speculative_tokens": 8},
+        {},
+        True,
+        "general: num_speculative_tokens",
+    ),  # fmt: skip
+    (
+        KIMI,
+        "adaptive",
+        {},
+        {"speculative_config": NS(enable_adaptive_verification=True)},
+        True,
+        "general: adaptive",
+    ),  # fmt: skip
+    (
+        KIMI,
+        "bf16 ssm",
+        {},
+        {"cache_config.mamba_ssm_cache_dtype": "bfloat16"},
+        True,
+        "general: KDA cache",
+    ),  # fmt: skip
+    (
+        KIMI,
+        "other moe",
+        {"hf_config": NS(**{**vars(_KIMI_K3), "num_experts": 384})},
+        {},
+        True,
+        "general: num_experts",
+    ),  # fmt: skip
+    (
+        KIMI,
+        "indexer rope",
+        {
+            "hf_config": NS(
+                **vars(_KIMI_K3),
+                dsa_config=NS(index_rope_dim=64, index_k_norm_type="layernorm"),
+            )
+        },
+        {},
+        True,
+        "general: RoPE",
+    ),  # fmt: skip
+    (
+        KIMI,
+        "bf16 dsa kv",
+        {},
+        {"cache_config.cache_dtype": "bfloat16"},
+        True,
+        "general: DSA layers",
+    ),  # fmt: skip
+    (
+        KIMI,
+        "k3 mla",
+        {"hf_config": _KIMI_K3},
+        {"cache_config.cache_dtype": "fp8"},
+        True,
+        "low_latency",
+    ),  # fmt: skip
+    (
+        KIMI,
+        "k3 mla bf16 kv",
+        {"hf_config": _KIMI_K3},
+        {"cache_config.cache_dtype": "bfloat16"},
+        True,
+        "general: MLA layers",
+    ),  # fmt: skip
+    (
+        KIMI,
+        "k3 dep",
+        {"hf_config": _KIMI_K3, "tp": 1, "dcp": 1, "ep": 8},
+        {**_KIMI_EP, "cache_config.cache_dtype": "fp8"},
+        True,
+        "general: TP1 (DEP) without DSA",
+    ),  # fmt: skip
+]
+
+
+MUSE = "vllm.models.muse_spark"
+_MUSE_LL = f"{MUSE}.nvidia.specialized.low_latency"
+
+
+def _muse_spec(**over):
+    draft = NS(vocab_size=8, draft_vocab_size=8, sample_from_anchor=True)
+    spec = {
+        "enable_adaptive_verification": False,
+        "draft_sample_method": "probabilistic",
+        "draft_model_config": NS(hf_config=draft),
+    }
+    return NS(**{**spec, **over})
+
+
+FAMILY_BASE[MUSE] = (
+    {
+        "hf_config": NS(**importlib.import_module(_MUSE_LL).MUSE_SPARK_CONFIG),
+        "checkpoint": "modelopt_fp4",
+        "kv_cache_dtype": "bfloat16",
+        "block_size": 16,
+        "ep": 4,
+        "speculation": "dspark",
+        "num_speculative_tokens": 7,
+    },
+    {
+        "model_config.head_dtype": "bfloat16",
+        "model_config.use_fp64_gumbel": False,
+        "model_config.hf_text_config": NS(mlp_layer_types=["sparse"]),
+        "attention_config.use_trtllm_attention": None,
+        "parallel_config.enable_batch_sharded_sampling": None,
+        "compilation_config": NS(mode=0),
+        "watermark_config": None,
+        "speculative_config": _muse_spec(),
+    },
+)
+TABLE += [
+    (MUSE, "auto", {}, {}, False, "general: off by default"),
+    (MUSE, "pinned", {}, {}, True, "low_latency"),
+    (MUSE, "gb300 tp8", {"arch": "sm103", "tp": 8, "ep": 8}, {}, True, "low_latency"),
+    (MUSE, "fp8 kv", {"kv_cache_dtype": "fp8"}, {}, True, "low_latency"),
+    (MUSE, "hopper", {"arch": "sm90"}, {}, True, "general: arch"),
+    (MUSE, "tp2", {"tp": 2, "ep": 2}, {}, True, "general: --tensor-parallel-size"),
+    (MUSE, "no ep", {"ep": 1}, {}, True, "general: --enable-expert-parallel"),
+    (MUSE, "dp2", {"dp": 2, "ep": 8}, {}, True, "general: --data-parallel-size"),
+    (MUSE, "dcp2", {"dcp": 2}, {}, True, "general: --decode-context-parallel"),
+    (MUSE, "dbo", {"micro_batching": True}, {}, True, "general: micro_batching"),
+    (MUSE, "eager", {"graph_mode": "NONE"}, {}, True, "general: graph_mode"),
+    (MUSE, "no spec", {"speculation": None}, {}, True, "general: speculation"),
+    (
+        MUSE,
+        "dspark3",
+        {"num_speculative_tokens": 3},
+        {},
+        True,
+        "general: num_speculative_tokens",
+    ),  # fmt: skip
+    (MUSE, "fp8 e5m2 kv", {"kv_cache_dtype": "fp8_e5m2"}, {}, True, "general: kv"),
+    (MUSE, "block 64", {"block_size": 64}, {}, True, "general: --block-size"),
+    (
+        MUSE,
+        "other geometry",
+        {"hf_config": NS(hidden_size=5120)},
+        {},
+        True,
+        "general: hidden_size",
+    ),  # fmt: skip
+    (
+        MUSE,
+        "triton attn",
+        {"attention_backend": "TRITON_ATTN"},
+        {},
+        True,
+        "general: --attention-backend",
+    ),  # fmt: skip
+    (
+        MUSE,
+        "mega moe",
+        {"moe_backend": "deep_gemm_mega_moe"},
+        {},
+        True,
+        "general: MegaMoE",
+    ),  # fmt: skip
+    (
+        MUSE,
+        "compiled",
+        {},
+        {"compilation_config": NS(mode=3)},
+        True,
+        "general: torch.compile",
+    ),  # fmt: skip
+    (
+        MUSE,
+        "adaptive",
+        {},
+        {"speculative_config": _muse_spec(enable_adaptive_verification=True)},
+        True,
+        "general: adaptive verification",
+    ),  # fmt: skip
+    (
+        MUSE,
+        "greedy draft",
+        {},
+        {"speculative_config": _muse_spec(draft_sample_method="greedy")},
+        True,
+        "general: draft_sample_method",
+    ),  # fmt: skip
+    (
+        MUSE,
+        "dense mlp",
+        {},
+        {"model_config.hf_text_config": NS(mlp_layer_types=["dense"])},
+        True,
+        "general: dense MLP",
+    ),  # fmt: skip
+    (
+        MUSE,
+        "no trtllm decode",
+        {},
+        {"attention_config.use_trtllm_attention": False},
+        True,
+        "general: TRT-LLM decode",
+    ),  # fmt: skip
+    (
+        MUSE,
+        "batch-sharded sampling",
+        {},
+        {"parallel_config.enable_batch_sharded_sampling": True},
+        True,
+        "general: batch-sharded",
+    ),  # fmt: skip
+    (MUSE, "lora", {"features": frozenset({"lora"})}, {}, True, "general: lora"),
+    (
+        MUSE,
+        "kv transfer",
+        {"features": frozenset({"kv_transfer"})},
+        {},
+        True,
+        "general: kv_transfer",
+    ),  # fmt: skip
+    (
+        MUSE,
+        "multimodal",
+        {"features": frozenset({"multimodal"})},
+        {},
+        True,
+        "low_latency",
+    ),  # fmt: skip
+]
+
+
+@pytest.fixture(autouse=True)
+def _deep_gemm_usable(monkeypatch):
+    # DeepGEMM's usability probes the GPU and nvcc; rows assume a usable one.
+    from vllm.utils import deep_gemm
+
+    monkeypatch.setattr(deep_gemm, "is_deep_gemm_supported", lambda: True)
+
 
 @pytest.mark.parametrize("max_num_seqs", [1, 256])
 @pytest.mark.parametrize(
@@ -282,10 +836,10 @@ TABLE = [
 def test_routing_table(
     family, label, over, settings_over, pinned, expected, max_num_seqs
 ):
-    settings = _settings(
-        **settings_over, **{"scheduler_config.max_num_seqs": max_num_seqs}
+    base = _base(
+        family, **settings_over, **{"scheduler_config.max_num_seqs": max_num_seqs}
     )
-    cfg = dataclasses.replace(_base(), settings=settings, **over)
+    cfg = dataclasses.replace(base, **over)
     choice, why = _route(family, cfg, pinned)
     expected, _, reason = expected.partition(": ")
     assert choice == expected, why
@@ -456,3 +1010,34 @@ def test_draft_only_directory(monkeypatch):
     cfg = NS(model_config=target, speculative_config=spec)
     assert _routing.model_class(cfg, target, Speculator, "Arch") is Speculator
     assert _routing.speculator_class(cfg, Speculator) is FastDraft
+
+
+def test_draft_class_per_architecture(monkeypatch):
+    """A speculator may name one draft class per draft architecture; a draft
+    architecture it doesn't list fails startup naming it."""
+    from vllm.models import _routing
+    from vllm.utils import import_utils
+
+    class General:
+        pass
+
+    class Mla(General):
+        pass
+
+    class Spec:
+        draft_model_class = {"MlaDraft": "draft:Mla"}
+
+    monkeypatch.setattr(_routing, "_load", lambda ref, package: {"draft:Mla": Mla}[ref])
+    monkeypatch.setattr(import_utils, "resolve_obj_by_qualname", lambda q: object)
+    draft = NS()
+    spec = NS(
+        method="dspark",
+        draft_model_config=draft,
+        speculator_config=NS(speculator_class="x.Spec"),
+    )
+    target = NS(specialized_choice="fam.nvidia.specialized.ll")
+    cfg = NS(model_config=target, speculative_config=spec)
+    monkeypatch.setattr(_routing, "speculator_class", lambda cfg, general: Spec)
+    assert _routing.model_class(cfg, draft, General, "MlaDraft") is Mla
+    with pytest.raises(ValueError, match="no draft class for GqaDraft"):
+        _routing.model_class(cfg, draft, General, "GqaDraft")
