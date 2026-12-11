@@ -35,8 +35,8 @@ logger = init_logger(__name__)
 
 
 class SpecializedDraft(LayerStages):
-    """Built on the first eager draft forward (the weights are processed by
-    then). Reads the MTP layers, never modifies them."""
+    """Built in the speculator's warmup, after the weights are processed. Reads
+    the MTP layers, never modifies them."""
 
     def __init__(self, predictor, config):
         self.config = config
@@ -44,6 +44,8 @@ class SpecializedDraft(LayerStages):
         self.q = config.q
         self.mtp_layers = list(predictor._mtp_layers)
         self.layers = [layer.mtp_block for layer in self.mtp_layers]
+        # Captured token counts it planned: what the fast path covers.
+        self.fast_sizes: set[int] = set()
         self.text_config = self.mtp_layers[0].config
         # Every MTP MoE output feeds a fused boundary.
         self.moe_layers = self.layers
@@ -155,7 +157,12 @@ class SpecializedDraft(LayerStages):
         rows = list(by_layer.values())
         for q in dict.fromkeys((self.q, 1)):
             if b % q == 0 and all(is_decode(md, q, b) for md in rows):
-                logger.info_once("Specialized draft captures %d-token steps", b)
+                self.fast_sizes.add(b)
+                logger.info_once(
+                    "GLM-5.3-Flash specialized draft captures %d-token steps",
+                    b,
+                    scope="process",
+                )
                 return Step(q, positions, by_layer)
         logger.info_once("Specialized draft skips a %d-token capture", b)
         return None

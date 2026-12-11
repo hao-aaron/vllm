@@ -75,7 +75,7 @@ def _inputs(tokens, rank, device):
 
 
 def _boundary(rank, device):
-    from vllm.models.glm5next.nvidia.specialized_decode.all_reduce_mhc import (
+    from vllm.models.glm5next.nvidia.specialized.low_latency.all_reduce_mhc import (
         AllReduceMhcBoundary,
     )
 
@@ -219,7 +219,7 @@ class _HopperLoaderInWorkers:
 def hopper_model_config(tmp_path):
     from transformers import Glm5NextConfig, Glm5NextTextConfig
 
-    from vllm.models.glm5next.nvidia.specialized_decode.runtime import GEOMETRY
+    from vllm.models.glm5next.nvidia.specialized.low_latency import GEOMETRY
 
     text_config = Glm5NextTextConfig(
         **GEOMETRY,
@@ -276,20 +276,20 @@ def hopper_model_config(tmp_path):
     ["auto", "stock", "eager", "unsupported_policy", "other_attention", "bf16_ssm"],
 )
 @pytest.mark.parametrize("tp", [4, 8])
-def test_hopper_default_dispatch(hopper_model_config, mode, tp):
+def test_hopper_default_dispatch(hopper_model_config, mode, tp, monkeypatch):
     """Enable the Hopper stages with stock KV and retain stage-specific fallbacks."""
     from vllm.engine.arg_utils import EngineArgs
-    from vllm.models.glm5next.nvidia.specialized_decode.policy import Policy
-    from vllm.models.glm5next.nvidia.specialized_decode.runtime import (
-        specialized_decode_config,
+    from vllm.models import _routing
+    from vllm.models.glm5next.nvidia.specialized.low_latency import MODEL_INFO
+    from vllm.models.glm5next.nvidia.specialized.low_latency.policy import Policy
+    from vllm.models.glm5next.nvidia.specialized.low_latency.runtime import (
+        decode_config,
     )
     from vllm.v1.attention.backends.registry import AttentionBackendEnum
 
-    extra = {}
-    if mode == "stock":
-        extra["decode_backend"] = "stock"
+    options = {}
     if mode == "unsupported_policy":
-        extra["policy"] = {"moe": "1:per_route"}
+        options["policy"] = {"moe": "1:per_route"}
     config = EngineArgs(
         model=hopper_model_config,
         skip_tokenizer_init=True,
@@ -303,13 +303,19 @@ def test_hopper_default_dispatch(hopper_model_config, mode, tp):
             AttentionBackendEnum.FLASHMLA_SPARSE if mode == "other_attention" else None
         ),
         mamba_ssm_cache_dtype="bfloat16" if mode == "bf16_ssm" else "auto",
-        additional_config=extra,
+        specialized_model="off" if mode == "stock" else "auto",
+        model_options=options,
     ).create_engine_config()
-    decode = specialized_decode_config(config)
-    if mode in ("stock", "eager", "unsupported_policy"):
-        assert decode is None
+    if mode == "stock":
+        assert config.model_config.specialized_candidates == []
         return
-    assert decode is not None
+    monkeypatch.setattr(_routing, "_nvlink_multicast", lambda: True)
+    assert MODEL_INFO.supports is not None
+    declined = MODEL_INFO.supports(_routing.route_config(config, 0))
+    assert bool(declined) == (mode in ("eager", "unsupported_policy")), declined
+    if declined:
+        return
+    decode = decode_config(config)
     assert config.cache_config.cache_dtype == "auto"
     policy = Policy(dict(decode.policy))
     assert policy("boundary", 1) == 1
@@ -320,20 +326,17 @@ def test_hopper_default_dispatch(hopper_model_config, mode, tp):
     assert policy.enabled("kda") == (mode != "bf16_ssm")
     assert policy.enabled("dsa_attn") == (mode != "other_attention")
     assert policy.enabled("dsa_kpool") == (mode != "other_attention")
-    if mode == "auto":
-        config.additional_config = {"decode_backend": "latency_specialized"}
-        assert decode == specialized_decode_config(config)
 
 
 def _specialized_decode_stages(worker):
     runner = worker.model_runner
-    decode = runner.model.specialized_decode
+    decode = runner.model._decode
     target = bool(decode and decode.kda and decode.dense and decode.moe)
     speculator = runner.speculator
     if speculator is None:
         return target, None
     assert speculator.share_mtp_topk_indices
-    draft = speculator.model.model.specialized_decode
+    draft = speculator.model.model._decode
     return target, bool(draft and draft.ar_norm)
 
 
@@ -361,7 +364,7 @@ def test_hopper_default_preserves_generation(
     spec = {"method": "mtp", "num_speculative_tokens": 5} if mtp else None
     capture_sizes = [1, 2, 4, 6, 12, 24] if mtp else [1, 2, 4]
     outputs = []
-    for backend in ("stock", "auto"):
+    for backend in ("off", "auto"):
         with vllm_runner(
             hopper_model_config,
             load_format=HOPPER_LOAD_FORMAT,
@@ -378,7 +381,7 @@ def test_hopper_default_preserves_generation(
             enable_prefix_caching=False,
             compilation_config={"cudagraph_capture_sizes": capture_sizes},
             speculative_config=spec,
-            additional_config={"decode_backend": backend},
+            specialized_model=backend,
             seed=256,
         ) as runner:
             enabled = backend == "auto"
@@ -390,6 +393,6 @@ def test_hopper_default_preserves_generation(
     check_logprobs_close(
         outputs_0_lst=outputs[0],
         outputs_1_lst=outputs[1],
-        name_0="stock",
+        name_0="general",
         name_1="Hopper default",
     )
