@@ -177,8 +177,6 @@ class DeepseekV4AiterMegaMoEExperts(nn.Module):
     _runtime_cache: dict[tuple, Any] = {}
     # DeepSeek-V4.1 amd_kernels route `fused_ep8` (akr_experts), set at load
     akr: Any = None
-    # The loader fills EPLB's initial placement: weight updates refuse EPLB.
-    loads_initial_eplb_placement = True
 
     def __init__(
         self,
@@ -275,12 +273,16 @@ class DeepseekV4AiterMegaMoEExperts(nn.Module):
         return True if return_success else None
 
     def _map_global_expert_id(self, expert_id: int) -> list[int]:
-        """Local slots that logical expert `expert_id` occupies on this rank
-        under EPLB's initial placement."""
+        """Local slots that logical expert `expert_id` occupies on this rank,
+        following EPLB's moves once it has started."""
         start = self.experts_start_idx
+        end = start + self.num_routed_local_experts
+        l2p = self.eplb_state.logical_to_physical_map
+        if l2p is not None and expert_id < self.num_logical_experts:
+            return [p - start for p in l2p[expert_id].tolist() if start <= p < end]
         return [
             p - start
-            for p in range(start, start + self.num_routed_local_experts)
+            for p in range(start, end)
             if (
                 self.phys2log[p]
                 if self.phys2log is not None

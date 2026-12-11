@@ -336,8 +336,6 @@ class DeepGemmMegaMoEExperts(nn.Module):
 
     _symm_buffers: ClassVar[dict[tuple, Any]] = {}
     _synchronized_ep_groups: ClassVar[set[tuple[int, int]]] = set()
-    # The loader fills EPLB's initial placement: weight updates refuse EPLB.
-    loads_initial_eplb_placement: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -637,12 +635,16 @@ class DeepGemmMegaMoEExperts(nn.Module):
         return self._kernel_weights("w2")
 
     def _map_global_expert_id(self, expert_id: int) -> list[int]:
-        """Local slots that logical expert `expert_id` occupies on this rank."""
-        physical_ids: list[int] = []
-        for p in range(self.experts_start_idx, self.experts_end_idx):
-            if p % self.num_logical_experts == expert_id:
-                physical_ids.append(p - self.experts_start_idx)
-        return physical_ids
+        """Local slots that logical expert `expert_id` occupies on this rank,
+        following EPLB's moves once it has started."""
+        start, end = self.experts_start_idx, self.experts_end_idx
+        l2p = self.eplb_state.logical_to_physical_map
+        if l2p is not None and expert_id < self.num_logical_experts:
+            slots = l2p[expert_id].tolist()  # -1 pads unused replica columns
+        else:  # cold start places replicas round-robin
+            n = self.num_logical_experts
+            slots = [p for p in range(start, end) if p % n == expert_id]
+        return [p - start for p in slots if start <= p < end]
 
     def weight_loader(
         self,
