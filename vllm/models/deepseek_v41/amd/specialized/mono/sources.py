@@ -3,6 +3,8 @@
 """The mono layer's kernel sources, in every build's JIT cache key
 (`common.plan.key_tuple`): an edit anywhere in this package rebuilds."""
 
+from pathlib import Path
+
 from vllm.models.common.amd.flydsl.plan import source_digest
 
-SOURCES = source_digest(".")
+SOURCES = source_digest(str(Path(__file__).parent))

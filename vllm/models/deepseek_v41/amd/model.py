@@ -24,6 +24,7 @@ from vllm.forward_context import (
     is_forward_context_available,
 )
 from vllm.logger import init_logger
+from vllm.model_executor.kernels.linear.mxfp8 import aiter
 from vllm.model_executor.kernels.mhc.triton import MHC_POST_COLLAPSE_RMS_NORM_KERNEL
 from vllm.model_executor.layers.fused_moe import (
     fused_moe_make_expert_params_mapping,
@@ -70,7 +71,7 @@ from vllm.models.deepseek_v4.amd.model import (
 )
 from vllm.models.deepseek_v4.amd.model import takes_rocm_mxfp8_input
 from vllm.models.deepseek_v4.common.spec_decode import needs_mtp_hidden_buffer
-from vllm.models.deepseek_v41.amd import akr_draft, akr_hooks, akr_mhc, akr_moe
+from vllm.models.deepseek_v41.amd import akr_draft, akr_hooks, akr_mhc, akr_moe, ops
 from vllm.models.deepseek_v41.amd.engram import RocmEngram
 from vllm.models.deepseek_v41.amd.mhc import (
     MHC_OVERLAP_MAX_TOKENS,
@@ -1690,9 +1691,15 @@ class DeepseekV41LLMForCausalLM(
 
     # The MTP draft head is not LoRA-adapted.
     lora_skip_prefixes = ["mtp."]
+    # The mono directory's kernels: gfx942 helpers on, MXFP8 block scales kept.
+    mono_helpers = False
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__()
+        # Per model, before the layers are built: the attention picks its
+        # indexer by it, and the MXFP8 linears choose their kernel.
+        ops.use_mono_helpers(self.mono_helpers)
+        aiter.keep_block_scales(self.mono_helpers)
 
         extra = vllm_config.additional_config
         if vllm_config.kernel_config.monokernel or (

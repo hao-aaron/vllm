@@ -10,9 +10,7 @@ from typing import Any
 import torch
 
 from vllm.distributed import tensor_model_parallel_all_reduce
-from vllm.model_executor.kernels.linear.mxfp8 import aiter
 from vllm.model_executor.layers.fusion.quant_activation import QuantizedActivation
-from vllm.models.deepseek_v41.amd import ops
 from vllm.models.deepseek_v41.amd.model import (
     DeepseekV4DecoderLayer,
     DeepseekV4Model,
@@ -146,13 +144,7 @@ class MonoDeepseekV4Model(DeepseekV4Model):
 
 class MonoDeepseekV41LLM(DeepseekV41LLMForCausalLM):
     model_cls = MonoDeepseekV4Model
-
-    def __init__(self, *, vllm_config, prefix: str = "") -> None:
-        # Before the layers are built: the attention picks its indexer by it,
-        # and the kernels read the MXFP8 linears' 32x32 block scales.
-        ops.use_mono_helpers()
-        aiter.keep_block_scales()
-        super().__init__(vllm_config=vllm_config, prefix=prefix)
+    mono_helpers = True
 
     def _fast_path(self) -> dict[str, Any]:
         """What the fast path covers, for `tests/specialized/e2e.py`."""

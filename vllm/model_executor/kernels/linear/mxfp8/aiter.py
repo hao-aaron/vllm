@@ -147,11 +147,11 @@ def _aiter_backend_forced() -> bool:
 _block_scales_read = False
 
 
-def keep_block_scales() -> None:
-    """Decline this kernel for the process's MXFP8 linears built after the call,
+def keep_block_scales(on: bool = True) -> None:
+    """Whether to decline this kernel for the MXFP8 linears built after the call,
     which keeps their 32x32 block scales."""
     global _block_scales_read
-    _block_scales_read = True
+    _block_scales_read = on
 
 
 class AiterTritonMxfp8LinearKernel(Mxfp8LinearKernel):

@@ -97,14 +97,20 @@ def _base(family: str = GLM) -> DeploymentConfig:
     return dataclasses.replace(base, settings=_settings(**settings), **over)
 
 
-def _route(family: str, cfg: DeploymentConfig, pinned: bool) -> tuple[str, list[str]]:
-    """The first directory the engine keeps and `supports()` accepts, or the
-    general model; and every reason the directories considered gave."""
-    from vllm.models._routing import candidates, dropped, reasons
+def _route(
+    family: str, cfg: DeploymentConfig, pinned: bool | str
+) -> tuple[str, list[str]]:
+    """The directory routing runs, or the general model; and every reason the
+    directories considered gave. `pinned`: the directory named (True: the
+    first); otherwise auto, the first accepted in `SPECIALIZED` order."""
+    from vllm.models._routing import _matches_pin, candidates, dropped, reasons
 
     family, _, folder = family.partition(":")
+    names = candidates(family, folder or "nvidia")
+    if pinned:
+        names = [n for n in names if pinned is True or _matches_pin(n, pinned)][:1]
     why: list[str] = []
-    for name in candidates(family, folder or "nvidia"):
+    for name in names:
         if gone := dropped(name, cfg.features, "pinned" if pinned else "auto"):
             why.append(gone)
         elif not (found := reasons(name, cfg)):
@@ -119,8 +125,9 @@ _HOPPER = {
     "libraries": {"nvidia-cutlass-dsl": "4.3.0", "tilelang": "0.1"},
 }
 # (family, label, DeploymentConfig overrides, settings overrides, pinned) -> choice;
+# pinned is True (the first directory), a directory name, or False (auto);
 # "general: <text>" also requires a decline reason containing <text>.
-TABLE = [
+TABLE: list[tuple] = [
     (GLM, "base", {}, {}, False, "low_latency"),
     (GLM, "gb300", {"arch": "sm103"}, {}, False, "low_latency"),
     (GLM, "hopper", _HOPPER, {}, False, "low_latency"),
@@ -415,17 +422,33 @@ TABLE += [
         True,
         "mono",
     ),
-    (MM_AMD, "piecewise", _MM_PIECEWISE, {}, True, "ffn_launch"),
+    (MM_AMD, "piecewise", _MM_PIECEWISE, {}, True, "general: graph_mode"),
+    (MM_AMD, "piecewise ffn_launch", _MM_PIECEWISE, {}, "ffn_launch", "ffn_launch"),
     (
         MM_AMD,
         "eagle3 piecewise",
         {**_MM_PIECEWISE, "speculation": "eagle3", "num_speculative_tokens": 3},
         {},
-        True,
+        "ffn_launch",
         "ffn_launch",
     ),
-    (MM_AMD, "2M context", {"max_model_len": 1 << 21}, {}, True, "ffn_launch"),
-    (MM_AMD, "decode kernels off", {}, _DRAFTER_ONLY, True, "ffn_launch"),
+    (
+        MM_AMD,
+        "2M context",
+        {"max_model_len": 1 << 21},
+        {},
+        True,
+        "general: max_model_len",
+    ),
+    (
+        MM_AMD,
+        "2M context ffn_launch",
+        {"max_model_len": 1 << 21},
+        {},
+        "ffn_launch",
+        "ffn_launch",
+    ),
+    (MM_AMD, "decode kernels off", {}, _DRAFTER_ONLY, True, "general: speculation"),
     (
         MM_AMD,
         "drafter only",
@@ -447,7 +470,7 @@ TABLE += [
         "all sparse piecewise",
         _MM_ALL_SPARSE,
         {},
-        True,
+        "ffn_launch",
         "general: sparse attention on layers 3",
     ),
     (
@@ -455,7 +478,7 @@ TABLE += [
         "no aiter moe",
         {**_MM_PIECEWISE, "moe_backend": "auto"},
         {},
-        True,
+        "ffn_launch",
         "general: moe_backend",
     ),
     (MM_AMD, "mi300x", {"arch": "gfx942"}, {}, True, "general: arch"),

@@ -99,7 +99,7 @@ step width (`runner.ug_groups_at`). The MoE's down stage runs by queue units
 ## DSpark draft head and glue (outside the layer launches; `amd/ops/`)
 
 These stay in the general model's `amd/ops/`, on while this directory runs
-(`ops.use_mono_helpers()`).
+(`mono_helpers = True`).
 
 - `draft_head.py`: with greedy drafts, the 5 Markov positions run vocab-sharded
   in one Triton launch (each rank's lm_head shard, the bias of the previous

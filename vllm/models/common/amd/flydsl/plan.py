@@ -99,22 +99,21 @@ def padded(n: int, align: int) -> int:
 
 # ---------------------------------------------------------------- build keys
 _SCALARS = (int, float, bool, str, enum.Enum)
-_ROOT = Path(__file__).resolve().parents[1]  # the mono package
 
 
 @functools.cache
 def source_digest(*paths: str) -> str:
-    """sha256 of every `.py` file under `paths` (files or directories,
-    relative to the mono package), each file's path and contents: one model's
-    kernel sources, so an edit to another model's rebuilds none of these."""
+    """sha256 of every `.py` file under `paths` (absolute files or directories),
+    each file's path and contents: one model's kernel sources, so an edit to
+    another model's rebuilds none of these."""
     h = hashlib.sha256()
-    for rel in paths:
-        root = _ROOT / rel
+    for path in paths:
+        root = Path(path)
         files = [root] if root.is_file() else sorted(root.rglob("*.py"))
         if not files:
             raise FileNotFoundError(f"no kernel sources at {root}")
         for f in files:
-            h.update(str(f.relative_to(_ROOT)).encode())
+            h.update(str(f.relative_to(root.parent)).encode())
             h.update(f.read_bytes())
     return h.hexdigest()[:16]
 

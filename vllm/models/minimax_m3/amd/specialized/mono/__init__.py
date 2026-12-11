@@ -113,5 +113,7 @@ MODEL_INFO = ModelInfo(
         "kv_cache_dtype": "fp8",
         "block_size": SPARSE_BLOCK,
         "attention_config": {"indexer_kv_dtype": "fp8"},
+        # Mixed and prefill steps run eager; the decode runs in FULL graphs.
+        "compilation_config": {"cudagraph_mode": "FULL_DECODE_ONLY"},
     },
 )
