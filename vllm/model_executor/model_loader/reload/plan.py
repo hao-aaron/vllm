@@ -15,11 +15,14 @@ fallback, which the engine sends in full through `load_weights`.
 The plan holds for every later update of the same model.
 
 `load_planned` loads full checkpoint tensors through `get_dest`; the NCCL
-engine uses it. `get_boxes` (with `get_dest`) is for engines that send or
-read only the slices a rank needs (sharded RDT, NCCL M2N follow-ups).
+engine uses it. `SparsePlan` scatters sparse patches into the same
+destinations (sparse NCCL). `get_boxes` (with `get_dest`) is for engines
+that send or read only the slices a rank needs (sharded RDT, NCCL M2N).
 """
 
+import functools
 import heapq
+import operator
 import time
 from collections import defaultdict
 from collections.abc import Iterable
@@ -30,12 +33,20 @@ from typing import TYPE_CHECKING
 import torch
 
 from vllm.logger import init_logger
+from vllm.model_executor.model_loader.checkpoint_weight_patch import (
+    CheckpointWeightPatch,
+    load_checkpoint_weight_patches,
+)
 from vllm.model_executor.utils import storage_view
 
 from .bake import Copy, Targets, Traced, trace_loads
 from .direct import (
-    check_in_place_reloadable,
+    _LOADER_ATTRS,
+    _check_params_kept,
+    _checkpoint_views,
+    _owned,
     direct_reload_active,
+    loadable_tensors,
     mark_loaded,
     reloads_directly,
 )
@@ -58,6 +69,7 @@ logger = init_logger(__name__)
 __all__ = [
     "Box",
     "LoadPlan",
+    "SparsePlan",
     "check_plannable",
     "check_sparse_plannable",
     "load_planned",
@@ -95,8 +107,9 @@ class LoadPlan:
         its tensor's shape, into that tensor is exactly what the loader would
         have written. `None`: fallback, send the full tensor through
         `load_weights`. Write only between `start_reload` and
-        `finish_reload`; never read. A tensor may be in another dtype than
-        the checkpoint tensor, so write it with `copy_`, not as raw bytes.
+        `finish_reload`, or anytime with an `in_place` plan; never read. A
+        tensor may be in another dtype than the checkpoint tensor, so write
+        it with `copy_`, not as raw bytes.
 
         `load_planned` copies full tensors through it; an engine that sends
         only `get_boxes` copies its slices the same way."""
@@ -114,11 +127,11 @@ def plan_loads(
     """Trace `model.load_weights` over the declared checkpoint tensors once
     and return where each lands on this rank.
 
-    Call between `start_reload` and `finish_reload` (the default): the plan
-    traces the real tensors in the layout `begin_direct_reload` applied. With
-    `in_place=True` (for sparse in-place updates), `start_reload` is not
-    required; `check_sparse_plannable` verifies the live tensors already keep
-    their cold-start checkpoint layout and byte order. Incoming
+    Call between `start_reload` and `finish_reload`: the plan traces the
+    real tensors in the layout `begin_direct_reload` applied. With
+    `in_place=True` (sparse updates), trace the live tensors instead, which
+    `check_sparse_plannable` requires to hold checkpoint bytes. Then loaders'
+    constant writes (padding fills) run on the live, serving tensors. Incoming
     tensors are data-free traces, so nothing is loaded. Loaders' constant
     writes land, as on the `load_weights` path; so do writes into
     non-checkpoint GPU tensors fed by a read of a checkpoint tensor (a
@@ -236,6 +249,155 @@ def _copy_all(batch: dict[tuple[str, int], tuple[torch.Tensor, torch.Tensor]]) -
                 ) from e
 
 
+_SCATTER_CHUNK = 1 << 22  # patch elements mapped at once
+
+
+class SparsePlan:
+    """Writes sparse checkpoint patches (flat indices) into a plan's live
+    destinations. Writes that share a storage and geometry (the experts of one
+    fused parameter) differ only in offset, so each such group is one
+    `index_copy_`."""
+
+    def __init__(self, plan: LoadPlan):
+        self.plan = plan
+        self._flat: dict[tuple[int, torch.dtype], torch.Tensor] = {}
+        self._writes: dict[str, list[tuple[tuple, int]]] = {}  # (geometry, offset)
+        for name, entry in plan.entries.items():
+            for box, dst in plan.get_dest(name) or ():
+                storage = dst.untyped_storage()
+                key = (storage.data_ptr(), dst.dtype)
+                if key not in self._flat:
+                    numel = storage.nbytes() // dst.itemsize
+                    self._flat[key] = storage_view(
+                        storage, 0, (numel,), (1,), dst.dtype
+                    )
+                geometry = (key, *_merge_box(entry.shape, box))
+                geometry += _merge_strided(tuple(dst.shape), dst.stride())
+                self._writes.setdefault(name, []).append(
+                    (geometry, dst.storage_offset())
+                )
+
+    @torch.no_grad()
+    def apply(
+        self, model: torch.nn.Module, patches: Iterable[CheckpointWeightPatch]
+    ) -> None:
+        """Apply validated sparse patches in order: direct names by scatter,
+        fallbacks through `load_checkpoint_weight_patches`, unneeded skipped."""
+        groups: dict[tuple, list] = {}
+        fallbacks: list[CheckpointWeightPatch] = []
+        names: set[str] = set()
+        for patch in patches:
+            writes = self._writes.get(patch.name)
+            fallback = self.plan.entries[patch.name].writes is None
+            if not (writes or fallback) or not patch.values.numel():
+                continue  # not needed on this rank
+            if patch.name in names:  # applied after the earlier patch of the name
+                self._flush(model, groups, fallbacks)
+                names.clear()
+            names.add(patch.name)
+            if fallback:
+                fallbacks.append(patch)
+            for geometry, offset in writes or ():
+                groups.setdefault(geometry, []).append(
+                    (offset, patch.indices, patch.values)
+                )
+        self._flush(model, groups, fallbacks)
+
+    def _flush(self, model, groups, fallbacks) -> None:
+        for geometry, writes in groups.items():
+            chunk: list = []
+            size = 0
+            for offset, indices, values in writes:
+                n = _SCATTER_CHUNK
+                parts = (
+                    [(offset, indices, values)]
+                    if len(indices) <= n
+                    else [
+                        (offset, indices[lo : lo + n], values[lo : lo + n])
+                        for lo in range(0, len(indices), n)
+                    ]
+                )
+                for part in parts:
+                    if chunk and size + len(part[1]) > n:
+                        self._scatter(geometry, chunk)
+                        chunk, size = [], 0
+                    chunk.append(part)
+                    size += len(part[1])
+            self._scatter(geometry, chunk)
+        groups.clear()
+        if fallbacks:
+            load_checkpoint_weight_patches(
+                model, fallbacks, validate_unique_indices=False
+            )
+            fallbacks.clear()
+
+    def _scatter(self, geometry: tuple, writes: list) -> None:
+        key, shape, box, dst_shape, dst_stride = geometry
+        index = torch.cat([i for _, i, _ in writes]).long()  # bounds may pass 2**31
+        values = torch.cat([v for _, _, v in writes])
+        offset: int | torch.Tensor = writes[0][0]
+        if len(writes) > 1:
+            offset = torch.repeat_interleave(
+                torch.tensor([o for o, _, _ in writes], device=index.device),
+                torch.tensor([len(i) for _, i, _ in writes], device=index.device),
+                output_size=len(index),
+            )
+        if box != tuple((0, n) for n in shape):  # keep what lands in the box
+            coords = _unravel(index, shape)
+            inside = [
+                (c >= a) & (c < b)
+                for c, (a, b), n in zip(coords, box, shape)
+                if (a, b) != (0, n)
+            ]
+            keep = functools.reduce(operator.and_, inside).nonzero().squeeze(1)
+            index = None  # row-major position in the box
+            for c, (a, b) in zip(coords, box):
+                c = c[keep] - a if a else c[keep]
+                index = c if index is None else index * (b - a) + c
+            values = values[keep]
+            if isinstance(offset, torch.Tensor):
+                offset = offset[keep]
+        for c, s in zip(_unravel(index, dst_shape), dst_stride):
+            offset = (c * s if s != 1 else c) + offset
+        flat = self._flat[key]
+        flat.index_copy_(0, offset, values.to(flat.dtype))
+
+
+def _unravel(index: torch.Tensor, shape: tuple[int, ...]) -> list[torch.Tensor]:
+    """Row-major coordinates of flat `index` in `shape`."""
+    coords = []
+    for n in reversed(shape[1:]):
+        coords.append(index % n)
+        index = index // n
+    return [index, *reversed(coords)]
+
+
+def _merge_box(shape: tuple[int, ...], box: Box) -> tuple[tuple, Box]:
+    """Fold each dim the box spans whole into the dim outside it: a row slice
+    becomes one flat range, a whole tensor one whole dim."""
+    dims: list[tuple[int, tuple[int, int]]] = []
+    for n, (a, b) in zip(shape, box):
+        if dims and (a, b) == (0, n):
+            m, (pa, pb) = dims[-1]
+            dims[-1] = (m * n, (pa * n, pb * n))
+        else:
+            dims.append((n, (a, b)))
+    return tuple(n for n, _ in dims), tuple(r for _, r in dims)
+
+
+def _merge_strided(shape: tuple[int, ...], stride: tuple[int, ...]) -> tuple:
+    """Drop size-1 dims and merge dims contiguous with each other."""
+    dims: list[tuple[int, int]] = []
+    for n, s in zip(shape, stride):
+        if n == 1:
+            continue
+        if dims and dims[-1][1] == s * n:
+            dims[-1] = (dims[-1][0] * n, s)
+        else:
+            dims.append((n, s))
+    return tuple(n for n, _ in dims) or (1,), tuple(s for _, s in dims) or (1,)
+
+
 def check_plannable(model: torch.nn.Module) -> None:
     """Refuse a configuration no load plan supports: a reload mode other than
     direct, EPLB, and online quantization (its loaders quantize what they
@@ -262,14 +424,13 @@ def check_plannable(model: torch.nn.Module) -> None:
 
 
 def check_sparse_plannable(model: torch.nn.Module) -> None:
-    """Refuse a model that cannot take sparse in-place writes through a load
-    plan. In addition to `check_plannable`, every checkpoint tensor must stay
-    in its cold-start checkpoint layout and byte order (no quant repack, MoE
-    weight shuffle/swap/interleave, or derived weight split that only quant
-    PWAL rebuilds).
+    """Refuse a model whose live tensors are not its checkpoint bytes, beyond
+    `check_plannable`: post-load processing changed a layout or loader
+    attribute, quantized, or repacked MoE weights (FlashInfer, AITER, MoonEP,
+    CPU, XPU and out-of-tree backends), so sparse writes would land wrong.
 
     Raises:
-        RuntimeError: the model cannot use a sparse in-place load plan.
+        RuntimeError: the model cannot take sparse in-place writes.
 
     """
     from vllm.model_executor.layers.fused_moe.oracle.unquantized import (
@@ -285,41 +446,45 @@ def check_sparse_plannable(model: torch.nn.Module) -> None:
     )
 
     check_plannable(model)
-    check_in_place_reloadable(model)
-
-    in_place_moe_backends = {
-        UnquantizedMoeBackend.TRITON,
-        UnquantizedMoeBackend.BATCHED_TRITON,
+    _check_params_kept(model)
+    if views := _checkpoint_views(model):
+        raise RuntimeError(
+            f"sparse load plan: post-load processing changed the layout of "
+            f"{len(views)} checkpoint tensors (e.g. their shape or strides)"
+        )
+    for name, t in loadable_tensors(model):
+        attrs = {k: t.__dict__[k] for k in _LOADER_ATTRS if k in t.__dict__}
+        if _owned(model, t) and attrs != t._ckpt[2]:
+            raise RuntimeError(
+                f"sparse load plan: post-load processing changed the loader "
+                f"attributes of {name!r}"
+            )
+    # These repack, reorder or pad expert weights after loading.
+    repacked = {
+        UnquantizedMoeBackend.FLASHINFER_TRTLLM,
+        UnquantizedMoeBackend.FLASHINFER_CUTLASS,
+        UnquantizedMoeBackend.FLASHINFER_CUTEDSL,
+        UnquantizedMoeBackend.AITER,
+        UnquantizedMoeBackend.MOONEP,
+        UnquantizedMoeBackend.CPU,
+        UnquantizedMoeBackend.XPU,
         UnquantizedMoeBackend.OOT,
     }
     for name, module in model.named_modules():
-        if getattr(module, "allow_rocm_bf16x3_router_gemm", False):
-            raise RuntimeError(
-                f"sparse load plan: ROCm BF16x3 router GEMM keeps derived weight "
-                f"state that sparse updates do not rebuild ({name})"
-            )
         method = getattr(module, "quant_method", None)
-        if not isinstance(method, QuantizeMethodBase):
+        if getattr(module, "allow_rocm_bf16x3_router_gemm", False):
+            reason = "ROCm BF16x3 router GEMM keeps derived weights"
+        elif not isinstance(method, QuantizeMethodBase) or isinstance(
+            method, (UnquantizedLinearMethod, UnquantizedEmbeddingMethod)
+        ):
             continue
-        if isinstance(method, (UnquantizedLinearMethod, UnquantizedEmbeddingMethod)):
-            continue
-        if isinstance(method, UnquantizedFusedMoEMethod):
-            backend = getattr(method, "unquantized_backend", None)
-            if backend not in in_place_moe_backends:
-                raise RuntimeError(
-                    f"sparse load plan: MoE backend {backend!r} reorders or transforms "
-                    f"weights after loading ({name})"
-                )
-            for p_name, p in module.named_parameters(recurse=False):
-                if getattr(p, "is_shuffled", False):
-                    raise RuntimeError(
-                        f"sparse load plan: shuffled parameter {name}.{p_name}"
-                    )
-            continue
-        raise RuntimeError(
-            f"sparse load plan: quant method {type(method).__name__} is not "
-            f"supported for in-place sparse updates ({name})"
-        )
+        elif isinstance(method, UnquantizedFusedMoEMethod):
+            if method.unquantized_backend not in repacked:
+                continue
+            reason = f"MoE backend {method.unquantized_backend} repacks weights"
+        else:
+            reason = f"quant method {type(method).__name__}"
+        raise RuntimeError(f"sparse load plan: {reason} ({name})")
 
 
 def _entry(meta: "ParamMeta", traced: Traced, targets: Targets) -> Entry:
