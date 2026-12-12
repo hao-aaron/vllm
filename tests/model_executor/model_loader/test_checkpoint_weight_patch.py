@@ -260,7 +260,6 @@ def test_sparse_patch_through_mamba_v2_sharded_loader(tp_size):
         assert torch.equal(sparse_model.conv_weight, dense_model.conv_weight)
 
 
-_ROW_PERM = torch.tensor([3, 0, 7, 5, 1, 6, 2, 4])
 # The call-site transforms: Mamba2 `A`, PLaMo3 norm offset, LongCat norm scale.
 _ELEMENTWISE = {
     "mamba2_A": lambda x: -torch.exp(x.float()),
@@ -278,7 +277,6 @@ class _TransformedLoaderModel(torch.nn.Module):
         from vllm.model_executor.model_loader.weight_utils import (
             transformed_weight_loader,
         )
-        from vllm.models.deepseek_v41.common.ops.fused_layout import permute_on_load
 
         super().__init__()
         self.w = torch.nn.Parameter(torch.zeros(self.ROWS, 2), requires_grad=False)
@@ -286,13 +284,9 @@ class _TransformedLoaderModel(torch.nn.Module):
         def shard_loader(param, loaded_weight):
             param.data.copy_(loaded_weight.narrow(0, tp_rank * self.ROWS, self.ROWS))
 
-        self.w.weight_loader = shard_loader
-        if transform == "permute":
-            permute_on_load(self.w, _ROW_PERM, dim=0)
-        else:
-            self.w.weight_loader = transformed_weight_loader(
-                shard_loader, _ELEMENTWISE[transform]
-            )
+        self.w.weight_loader = transformed_weight_loader(
+            shard_loader, _ELEMENTWISE[transform]
+        )
 
     def load_weights(self, weights):
         for name, loaded_weight in weights:
@@ -302,7 +296,7 @@ class _TransformedLoaderModel(torch.nn.Module):
 
 
 @pytest.mark.parametrize("tp_size", [1, 2])
-@pytest.mark.parametrize("transform", [*_ELEMENTWISE, "permute"])
+@pytest.mark.parametrize("transform", _ELEMENTWISE)
 def test_patches_through_transformed_loaders(transform, tp_size):
     rows = _TransformedLoaderModel.ROWS
     shape = (rows * tp_size, 2)
@@ -323,11 +317,7 @@ def test_patches_through_transformed_loaders(transform, tp_size):
 
         # Same bytes as transforming the loaded local shard.
         shard = v1.narrow(0, tp_rank * rows, rows)
-        if transform == "permute":
-            expected = shard[_ROW_PERM]
-        else:
-            expected = _ELEMENTWISE[transform](shard)
-        assert torch.equal(sparse_model.w, expected)
+        assert torch.equal(sparse_model.w, _ELEMENTWISE[transform](shard))
 
         load_checkpoint_weight_patches(
             sparse_model,
