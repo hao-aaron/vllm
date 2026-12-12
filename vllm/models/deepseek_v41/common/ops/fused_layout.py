@@ -12,7 +12,7 @@ per-step shuffle.
 
 import torch
 
-from vllm.model_executor.model_loader.weight_utils import composed_weight_loader
+from vllm.model_executor.model_loader.weight_utils import transformed_weight_loader
 
 HEAD_DIM = 512
 Q_CHUNK = 16
@@ -63,12 +63,19 @@ def _bytes_view(t: torch.Tensor) -> torch.Tensor:
 
 
 def permute_on_load(param: torch.Tensor, perm: torch.Tensor, dim: int) -> None:
-    """Make `param`'s weight loader gather the loaded shard by `perm`."""
+    """Make `param`'s weight loader gather each local shard by `perm`.
+
+    The perm is applied to the incoming weight, repeated over the equal
+    contiguous shards the loader splits `dim` into.
+    """
+    shard_size = param.shape[dim]
 
     def gather(t: torch.Tensor) -> torch.Tensor:
-        return _bytes_view(t).index_select(dim, perm.to(t.device)).view(t.dtype)
+        offsets = torch.arange(0, t.shape[dim], shard_size).unsqueeze(1)
+        full_perm = (perm + offsets).flatten().to(t.device)
+        return _bytes_view(t).index_select(dim, full_perm).view(t.dtype)
 
-    param.weight_loader = composed_weight_loader(  # type: ignore[attr-defined]
+    param.weight_loader = transformed_weight_loader(  # type: ignore[attr-defined]
         param.weight_loader,  # type: ignore[attr-defined]
         gather,
     )

@@ -260,62 +260,85 @@ def test_sparse_patch_through_mamba_v2_sharded_loader(tp_size):
         assert torch.equal(sparse_model.conv_weight, dense_model.conv_weight)
 
 
-class _ComposedLoaderModel(torch.nn.Module):
-    """A parameter loaded through composed_weight_loader (Mamba2 `A` by default)."""
+_ROW_PERM = torch.tensor([3, 0, 7, 5, 1, 6, 2, 4])
+# The call-site transforms: Mamba2 `A`, PLaMo3 norm offset, LongCat norm scale.
+_ELEMENTWISE = {
+    "mamba2_A": lambda x: -torch.exp(x.float()),
+    "norm_offset": lambda x: x + 1.0,
+    "scale": lambda x: x * 0.25,
+}
 
-    def __init__(self, fn=None, elementwise: bool = True):
+
+class _TransformedLoaderModel(torch.nn.Module):
+    """One TP rank of a row-sharded parameter whose loader transforms the weight."""
+
+    ROWS = 8
+
+    def __init__(self, transform: str, tp_size: int, tp_rank: int):
         from vllm.model_executor.model_loader.weight_utils import (
-            composed_weight_loader,
-            default_weight_loader,
+            transformed_weight_loader,
         )
+        from vllm.models.deepseek_v41.common.ops.fused_layout import permute_on_load
 
         super().__init__()
-        self.A = torch.nn.Parameter(torch.zeros(4), requires_grad=False)
-        self.A.weight_loader = composed_weight_loader(
-            default_weight_loader,
-            fn if fn is not None else (lambda x: -torch.exp(x.float())),
-            elementwise=elementwise,
-        )
+        self.w = torch.nn.Parameter(torch.zeros(self.ROWS, 2), requires_grad=False)
+
+        def shard_loader(param, loaded_weight):
+            param.data.copy_(loaded_weight.narrow(0, tp_rank * self.ROWS, self.ROWS))
+
+        self.w.weight_loader = shard_loader
+        if transform == "permute":
+            permute_on_load(self.w, _ROW_PERM, dim=0)
+        else:
+            self.w.weight_loader = transformed_weight_loader(
+                shard_loader, _ELEMENTWISE[transform]
+            )
 
     def load_weights(self, weights):
         for name, loaded_weight in weights:
-            assert name == "A_log"
-            self.A.weight_loader(self.A, loaded_weight)
-        return {"A"}
+            assert name == "w"
+            self.w.weight_loader(self.w, loaded_weight)
+        return {"w"}
 
 
-def test_sparse_patch_through_composed_loader_transforms_once():
-    v1 = [0.0, 0.5, 1.0, 1.5]
-    v2 = [0.0, 0.5, -2.0, 1.5]
-    model = _ComposedLoaderModel()
-    load_checkpoint_weight_patches(model, [_make_patch("A_log", values=v1)])
+@pytest.mark.parametrize("tp_size", [1, 2])
+@pytest.mark.parametrize("transform", [*_ELEMENTWISE, "permute"])
+def test_patches_through_transformed_loaders(transform, tp_size):
+    rows = _TransformedLoaderModel.ROWS
+    shape = (rows * tp_size, 2)
+    numel = math.prod(shape)
+    v1 = torch.arange(numel, dtype=torch.float32).view(shape) / numel
+    v2 = v1.clone()
+    changed = torch.tensor([1, 6, numel - 1])
+    v2.view(-1)[changed] = -v2.view(-1)[changed] - 1
 
-    load_checkpoint_weight_patches(
-        model, [_make_patch("A_log", indices=[2], values=[-2.0])]
-    )
-    assert torch.equal(model.A, -torch.exp(torch.tensor(v2, dtype=torch.float32)))
+    def dense(values):
+        return CheckpointWeightPatch("w", shape, torch.float32, values.flatten())
 
+    for tp_rank in range(tp_size):
+        sparse_model = _TransformedLoaderModel(transform, tp_size, tp_rank)
+        dense_model = _TransformedLoaderModel(transform, tp_size, tp_rank)
+        load_checkpoint_weight_patches(sparse_model, [dense(v1)])
+        load_checkpoint_weight_patches(dense_model, [dense(v2)])
 
-def test_sparse_patch_through_composed_loader_keeps_mask_when_fn_drops_nan():
-    model = _ComposedLoaderModel(fn=torch.nan_to_num)
-    load_checkpoint_weight_patches(
-        model, [_make_patch("A_log", values=[3.0, 4.0, 5.0, 6.0])]
-    )
+        # Same bytes as transforming the loaded local shard.
+        shard = v1.narrow(0, tp_rank * rows, rows)
+        if transform == "permute":
+            expected = shard[_ROW_PERM]
+        else:
+            expected = _ELEMENTWISE[transform](shard)
+        assert torch.equal(sparse_model.w, expected)
 
-    load_checkpoint_weight_patches(
-        model, [_make_patch("A_log", indices=[1], values=[7.0])]
-    )
-    assert torch.equal(model.A, torch.tensor([3.0, 7.0, 5.0, 6.0]))
-
-
-def test_sparse_patch_rejects_composed_loader_not_marked_elementwise():
-    model = _ComposedLoaderModel(fn=lambda x: x * 2, elementwise=False)
-    load_checkpoint_weight_patches(
-        model, [_make_patch("A_log", values=[1.0, 2.0, 3.0, 4.0])]
-    )
-    assert torch.equal(model.A, torch.tensor([2.0, 4.0, 6.0, 8.0]))
-
-    with pytest.raises(NotImplementedError, match="elementwise=True"):
         load_checkpoint_weight_patches(
-            model, [_make_patch("A_log", indices=[1], values=[7.0])]
+            sparse_model,
+            [
+                CheckpointWeightPatch(
+                    "w",
+                    shape,
+                    torch.float32,
+                    v2.view(-1)[changed],
+                    changed.to(torch.int32),
+                )
+            ],
         )
+        assert torch.equal(sparse_model.w, dense_model.w)
