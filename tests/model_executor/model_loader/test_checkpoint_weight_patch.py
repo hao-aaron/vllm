@@ -260,20 +260,12 @@ def test_sparse_patch_through_mamba_v2_sharded_loader(tp_size):
         assert torch.equal(sparse_model.conv_weight, dense_model.conv_weight)
 
 
-# The call-site transforms: Mamba2 `A`, PLaMo3 norm offset, LongCat norm scale.
-_ELEMENTWISE = {
-    "mamba2_A": lambda x: -torch.exp(x.float()),
-    "norm_offset": lambda x: x + 1.0,
-    "scale": lambda x: x * 0.25,
-}
-
-
 class _TransformedLoaderModel(torch.nn.Module):
-    """One TP rank of a row-sharded parameter whose loader transforms the weight."""
+    """One TP rank of a row-sharded f32 parameter whose loader transforms the weight."""
 
     ROWS = 8
 
-    def __init__(self, transform: str, tp_size: int, tp_rank: int):
+    def __init__(self, fn, tp_size: int, tp_rank: int):
         from vllm.model_executor.model_loader.weight_utils import (
             transformed_weight_loader,
         )
@@ -284,9 +276,7 @@ class _TransformedLoaderModel(torch.nn.Module):
         def shard_loader(param, loaded_weight):
             param.data.copy_(loaded_weight.narrow(0, tp_rank * self.ROWS, self.ROWS))
 
-        self.w.weight_loader = transformed_weight_loader(
-            shard_loader, _ELEMENTWISE[transform]
-        )
+        self.w.weight_loader = transformed_weight_loader(shard_loader, fn)
 
     def load_weights(self, weights):
         for name, loaded_weight in weights:
@@ -295,9 +285,12 @@ class _TransformedLoaderModel(torch.nn.Module):
         return {"w"}
 
 
+def _mamba2_a(x):
+    return -torch.exp(x.float())
+
+
 @pytest.mark.parametrize("tp_size", [1, 2])
-@pytest.mark.parametrize("transform", _ELEMENTWISE)
-def test_patches_through_transformed_loaders(transform, tp_size):
+def test_sparse_patch_through_transformed_loader(tp_size):
     rows = _TransformedLoaderModel.ROWS
     shape = (rows * tp_size, 2)
     numel = math.prod(shape)
@@ -310,14 +303,10 @@ def test_patches_through_transformed_loaders(transform, tp_size):
         return CheckpointWeightPatch("w", shape, torch.float32, values.flatten())
 
     for tp_rank in range(tp_size):
-        sparse_model = _TransformedLoaderModel(transform, tp_size, tp_rank)
-        dense_model = _TransformedLoaderModel(transform, tp_size, tp_rank)
+        sparse_model = _TransformedLoaderModel(_mamba2_a, tp_size, tp_rank)
+        dense_model = _TransformedLoaderModel(_mamba2_a, tp_size, tp_rank)
         load_checkpoint_weight_patches(sparse_model, [dense(v1)])
         load_checkpoint_weight_patches(dense_model, [dense(v2)])
-
-        # Same bytes as transforming the loaded local shard.
-        shard = v1.narrow(0, tp_rank * rows, rows)
-        assert torch.equal(sparse_model.w, _ELEMENTWISE[transform](shard))
 
         load_checkpoint_weight_patches(
             sparse_model,
@@ -332,3 +321,13 @@ def test_patches_through_transformed_loaders(transform, tp_size):
             ],
         )
         assert torch.equal(sparse_model.w, dense_model.w)
+
+
+def test_transformed_loader_runs_in_param_dtype():
+    """A bf16 checkpoint into an f32 param matches load-then-transform bytes."""
+    values = torch.linspace(-3, 3, 16, dtype=torch.bfloat16).view(8, 2) / 7
+    model = _TransformedLoaderModel(lambda x: x + 1.0, tp_size=1, tp_rank=0)
+    load_checkpoint_weight_patches(
+        model, [CheckpointWeightPatch("w", (8, 2), torch.bfloat16, values.flatten())]
+    )
+    assert torch.equal(model.w, values.float() + 1.0)

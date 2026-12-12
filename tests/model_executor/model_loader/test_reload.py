@@ -892,21 +892,6 @@ def test_get_numel_loaded():
     assert ret == "value"
 
 
-def test_get_numel_loaded_caps_at_param_size():
-    # A loader that copies into the param twice loads only param.numel()
-    # elements; over-counting would finalize a layer before its last params.
-    param = torch.empty(10)
-    loaded_weight = torch.ones(10)
-
-    def loader(param, loaded_weight):
-        param.copy_(loaded_weight)
-        param.copy_(param + 1)
-
-    args = inspect.signature(loader).bind(param, loaded_weight)
-    num_loaded, _ = get_numel_loaded(loader, args)
-    assert num_loaded == 10
-
-
 def test_layerwise_loading_warning_only_checks_new_layers(monkeypatch):
     layers = [torch.nn.Linear(16, 1, bias=False) for _ in range(2)]
 

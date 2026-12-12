@@ -1686,10 +1686,11 @@ def transformed_weight_loader(
     """Create a weight loader that applies `fn` to the incoming weight, then loads it.
 
     `fn` must commute with `loader`'s sharding and keep NaN as NaN, so sparse
-    checkpoint patches keep their markers.
+    checkpoint patches keep their markers. It runs in the param's dtype and device.
     """
 
     def transformed_loader(param: torch.Tensor, loaded_weight: torch.Tensor) -> None:
+        loaded_weight = loaded_weight.to(device=param.device, dtype=param.dtype)
         return loader(param, fn(loaded_weight))
 
     return transformed_loader
