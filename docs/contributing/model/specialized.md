@@ -148,6 +148,10 @@ end-to-end test that runs it against the general model and checks that its
 fast path engaged on every rank, rows in the routing table, and a CI step per
 deployment it is tested on.
 
+## Before opening a PR
+
+Go through the [checklist in `vllm/models/AGENTS.md`](../../../vllm/models/AGENTS.md#checklist): one line per item, grouped by phase, each marked as enforced by a lint or test or left to review.
+
 ## When a shared change breaks a directory
 
 The shared PR does not wait. Its author sets the directory's

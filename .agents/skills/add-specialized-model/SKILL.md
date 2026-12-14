@@ -8,7 +8,7 @@ description: "Add a specialized directory (a fast path for some deployments of a
 Read [`vllm/models/AGENTS.md`](../../../vllm/models/AGENTS.md) first: it holds
 the rules (general vs directory, hooks, features, never-do list). This skill is
 the order of work. Read one existing directory end to end before starting
-(search `SPECIALIZED = ` under `vllm/models/`; GLM-5-Next's NVIDIA
+(search `SPECIALIZED =` under `vllm/models/`; GLM-5-Next's NVIDIA
 `low_latency` is the smallest complete one).
 
 ## 1. Decide and scope
@@ -136,7 +136,8 @@ class LowLatencyX(GeneralX):            # the general model is a Model
 
 ## 8. Validate
 
-CPU, always:
+Go through the [checklist](../../../vllm/models/AGENTS.md#checklist) in the
+guide; it says which items a lint or test enforces. Then run, on CPU:
 
 ```bash
 pre-commit run --files $(git diff --name-only origin/main)

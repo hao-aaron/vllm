@@ -209,45 +209,85 @@ directory off, never a fast path on. No model-named env var, config field or
 
 ## Tests and CI
 
-- Tests mirror the source. `test_e2e.py` calls `check_against_general` (search
-  `tests/specialized/e2e.py`): it pins the directory, compares logprobs with
-  `--specialized-model off` in the same job, and fails unless every rank's
-  target (and speculator) `_fast_path()` reports what it covered. A fast path
-  that silently doesn't run still passes accuracy tests.
-- Rows in `tests/specialized/test_routing_table.py` (`TABLE`, `FAMILY_BASE`):
-  one accept row per arch and layout `supports` accepts, a decline row per
-  check and per unlisted feature, a pinned row.
-- A CI step per tested deployment (recipe flag set) naming the directory,
-  under 15 minutes on one node per PR (longer runs nightly); add the platform
-  folder's `__init__.py` and `specialized/` to the `tests/specialized` step's
-  `source_file_dependencies`. `specialized_lint.py --affected FILE...` lists
-  the directories a change runs.
+- `test_e2e.py` calls `check_against_general` (search `tests/specialized/e2e.py`):
+  it pins the directory, compares logprobs with `--specialized-model off` in the
+  same job, and fails unless every rank's target (and speculator)
+  `_fast_path()` reports what it covered. A fast path that silently doesn't
+  run still passes accuracy tests.
 - Compare against the general model on the same node in the same job, never
   against a stored result: autotuned choices differ between nodes.
 - A shared PR that breaks a directory sets its `default_on=False` and marks its
   cells `xfail` in the same PR; the owners undo both.
 
-```bash
-pre-commit run --files <changed>   # specialized-lint, check-model-hooks
-.venv/bin/python -m pytest tests/specialized tests/models/test_registry.py -v
-```
-
 ## Common mistakes
 
 - Building an executor, peer buffers or JIT kernels in
   `process_weights_after_loading()`: graphs capture stale addresses after
-  reload, and dtype-less tensors there become bf16 (a GLM MoE kernel then read
-  an FP32 bias as BF16).
+  reload, and dtype-less tensors there become bf16.
 - Storing step metadata from `prepare_attn` for the next `forward`: it belonged
   to another capture size and decoding degenerated.
-- Building a collective runtime lazily on the first eager forward instead of
-  in `warmup()`.
+- Building a collective runtime lazily on the first eager forward.
 - A wrapper calling `language_model.model(...)`: the fast path never ran, yet
-  GSM8K and the e2e logprob test passed. Only `_fast_path()` caught it.
+  GSM8K and the e2e logprob test passed; only `_fast_path()` caught it.
 - Reading the checkpoint format from `hf_config` instead of the resolved
   `cfg.checkpoint` / `cfg.expert_quantization`.
-- A process-wide flag set by a directory and never reset for the next model.
-- A JIT cache key missing the source of helpers moved out of the directory.
-- Naming a swap point `language_model_cls` on a wrapper whose inner model isn't
-  its language model: registry inference then reads it as a capability (DSv4.1
-  uses `text_model_cls`).
+- A process-wide flag set by a directory and never reset for the next model;
+  a JIT cache key missing the source of helpers moved out of the directory.
+
+## Checklist
+
+Run before opening a PR that adds or changes a general model or a directory.
+**auto**: a check fails without it (pre-commit hook or test in
+`tests/specialized/test_rules.py` unless named otherwise); **review**: only
+reviewers catch it. Sections named are in this file.
+
+### Decide
+
+- [ ] General vs directory by the table; new hardware is general (review: General model or specialized directory)
+- [ ] Only startup facts select it; per-step branches read host state all ranks share (review: same)
+- [ ] Code the general model also runs lives in the platform folder or `common/<platform>/` (review: Layout)
+
+### Declare
+
+- [ ] Listed in the platform folder's `SPECIALIZED`, most specific first (auto: `test_model_info`)
+- [ ] `MODEL_INFO` has `supports` and `replaces` or `speculators`; named classes exist (auto: `test_model_info`)
+- [ ] Declarations import only `model_info` and the stdlib (auto: `test_model_info`)
+- [ ] Directory fields never on registry entries; registry facts match the class (auto: `test_directory_fields_only_on_directories`, `tests/models/test_registry.py`)
+- [ ] `supports` returns every reason naming the flag; no device probes, no tuning-knob declines (review: Declarations)
+- [ ] `features` lists only what is handled and tested; PR lists deployments that now fall back (review: Features vs supports)
+- [ ] New directory has `default_on=False`; `preset` holds only flags it needs (review: Declarations)
+
+### Implement
+
+- [ ] Each piece of setup in the hook the table names (review: Hooks)
+- [ ] Hook overrides name core's parameters (auto: `check-model-hooks`, `tests/models/test_registry.py`)
+- [ ] Step metadata read from the forward context; wrappers call the language model's `forward` (review: Hooks)
+- [ ] Swap points are one line with unchanged defaults; the general model never names a directory (review: Swap points)
+- [ ] Nothing at import, no cross-directory imports, literal `import_module` (auto: `specialized-lint`, `test_no_effect_until_chosen`)
+- [ ] Nothing outside the directory imports into it (auto: `test_tests_mirror_source`)
+- [ ] Settings are options; no model env vars, config fields or switches outside routing (review: Options, Never)
+- [ ] Patches listed by `specialized_lint.py -v` reviewed; no state outlives the model (review: Never)
+
+### Arch-branch checks
+
+- [ ] Arches named exactly; every declared feature handled or refused per branch, naming both (review: Arch branches)
+- [ ] Refusals in `supports` / `SUPPORTS`, with routing-table rows (auto once rows exist: `test_routing_table.py`)
+
+### Kernel checks
+
+- [ ] JIT kernels in the directory, compiled in `warmup()`, cache keys complete (review: Kernels)
+- [ ] Ahead-of-time kernels arch-guarded to what `supports` accepts (review: Kernels, `csrc/AGENTS.md`)
+
+### Test and CI checks
+
+- [ ] Tests mirror the source; `test_e2e.py` calls `check_against_general`; `_fast_path()` implemented (auto: `test_tests_mirror_source`; GPU: `check_fast_path`)
+- [ ] Routing-table rows: accept per arch and layout, decline per check and unlisted feature, pinned (review; auto once added)
+- [ ] A CI step per tested deployment, per-PR part under 15 minutes (auto: `check-test-tethering`; time: review)
+- [ ] Platform folder `__init__.py` and `specialized/` in the `tests/specialized` step's deps (review)
+- [ ] GPU results on one node: named, `auto`, `off` bit-exact with base (review: Tests and CI)
+- [ ] Scope: `python tools/pre_commit/specialized_lint.py --fast-track <files>` (tool)
+
+### Docs and recipes
+
+- [ ] Recipes use `--specialized-model` / `--model-options`, no removed switches (review)
+- [ ] Options and scope documented in the recipe or the directory's `README.md` / `AGENTS.md` (review)
