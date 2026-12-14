@@ -853,9 +853,25 @@ steps:
   num_devices: 4
   source_file_dependencies:
   - vllm/models/glm5next/nvidia/specialized/low_latency/
-  - vllm/models/glm5next/common/mtp.py
-  - vllm/models/glm5next/nvidia/sparse_indexer.py
-  - vllm/models/common/ops/moe_tail_fusion/
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - vllm/models/glm5next/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
   - vllm/model_executor/layers/fused_moe/experts/triton_moe.py
   - vllm/v1/attention/backends/mla/flashinfer_mla_sparse_sm90.py
   - tests/models/glm5next/
@@ -874,7 +890,25 @@ steps:
   num_devices: 4
   source_file_dependencies:
   - vllm/models/glm5next/nvidia/specialized/low_latency/
-  - vllm/models/common/ops/moe_tail_fusion/
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - vllm/models/glm5next/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
   - tests/models/glm5next/
   working_dir: "/vllm-workspace/"
   commands:
