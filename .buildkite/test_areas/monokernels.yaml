@@ -403,13 +403,15 @@ steps:
   - image-build-amd
   source_file_dependencies:
   - vllm/models/qwen4_exp/
-  - tests/models/qwen4_exp/amd_specialized_decode/
+  - tests/models/qwen4_exp/amd/specialized/mono/
+  - tests/specialized/e2e.py
   commands:
   - >-
     pytest -v -s
-    tests/models/qwen4_exp/amd_specialized_decode/test_mono_forward_dispatch.py
-    tests/models/qwen4_exp/amd_specialized_decode/test_mono_gdn.py
-    tests/models/qwen4_exp/amd_specialized_decode/test_mono_full.py
+    tests/models/qwen4_exp/amd/specialized/mono/test_mono_forward_dispatch.py
+    tests/models/qwen4_exp/amd/specialized/mono/test_mono_gdn.py
+    tests/models/qwen4_exp/amd/specialized/mono/test_mono_full.py
+    tests/models/qwen4_exp/amd/specialized/mono/test_e2e.py
 
 - label: ":amd: (MI355) Mistral Large 4 mono"
   key: mistral-large-4-mono-mi355

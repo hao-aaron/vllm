@@ -5,31 +5,29 @@ launch."""
 
 import msgspec
 
-# the text config's shapes, which the kernel builds in
-HIDDEN = 2048
-HC = 4
+from ..shape import (  # noqa: F401 (re-exported to the kernels)
+    GDN_CONV_K,
+    GDN_DK,
+    GDN_DV,
+    GDN_HK,
+    GDN_HV,
+    HC,
+    HC_LOWRANK,
+    HIDDEN,
+    MAX_L,
+    MAX_R,
+    MAX_T,
+    MOE_INTER,
+    N_EXPERTS,
+    TOPK,
+)
+
 HC_DIM = HIDDEN * HC  # 8192: the hyper-connection residual streams
-HC_LOWRANK = 256
 EPS = 1e-6
-# Gated DeltaNet
-GDN_HK = 16
-GDN_HV = 32
-GDN_DK = 128
-GDN_DV = 128
 GDN_KEY_DIM = GDN_HK * GDN_DK  # 2048
 GDN_VAL_DIM = GDN_HV * GDN_DV  # 4096
 GDN_CONV_DIM = 2 * GDN_KEY_DIM + GDN_VAL_DIM  # 8192
 GDN_QKVZ = 2 * GDN_KEY_DIM + 2 * GDN_VAL_DIM  # 12288
-GDN_CONV_K = 4  # conv1d kernel width
-# MoE: 256 routed experts, top-8, and the shared expert at index 256
-N_EXPERTS = 256
-TOPK = 8
-MOE_INTER = 512
-
-# a launch's rows: R requests x L verify tokens (row t: request t // L, step t % L)
-MAX_R = 16
-MAX_L = 4
-MAX_T = 32
 
 # weight formats a launch is built for
 MOE_FORMATS = ("mxfp4", "bf16")  # routed + shared experts

@@ -17,6 +17,7 @@ import functools
 import hashlib
 import sys
 from pathlib import Path
+from types import NoneType
 
 import msgspec
 
@@ -43,10 +44,10 @@ def padded(n: int, align: int) -> int:
 
 
 # ---------------------------------------------------------------- build keys
-_SCALARS = (int, float, bool, str, enum.Enum, type(None))
+_SCALARS = (int, float, bool, str, enum.Enum, NoneType)
 # FlyDSL keys a kernel only on its own directory's helpers, so its imports are hashed in
 _TRACED = (
-    "vllm.models.qwen4_exp.amd.specialized_decode.mono",
+    "vllm.models.qwen4_exp.amd.specialized.mono",
     "aiter.ops.flydsl.kernels",
 )
 _DOCUMENTED = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)

@@ -875,6 +875,112 @@ TABLE += [
     ),  # fmt: skip
 ]
 
+# Qwen4Exp (Qwen4-35B-A3B) on ROCm.
+QWEN4_AMD = "vllm.models.qwen4_exp" + AMD
+FAMILY_BASE[QWEN4_AMD] = (
+    dict(
+        hf_config=NS(
+            **importlib.import_module(
+                "vllm.models.qwen4_exp.amd.specialized.mono.shape"
+            ).MODEL_SHAPE
+        ),
+        kv_cache_dtype="bfloat16",
+        tp=1,
+        speculation="mtp",
+        num_speculative_tokens=3,
+    ),
+    {"parallel_config.enable_expert_parallel": False},
+)
+TABLE += [
+    (QWEN4_AMD, "auto", {}, {}, False, "general: off by default"),
+    (QWEN4_AMD, "pinned", {}, {}, True, "mono"),
+    (
+        QWEN4_AMD,
+        "no spec",
+        {"speculation": None, "num_speculative_tokens": 0},
+        {},
+        True,
+        "mono",
+    ),
+    (
+        QWEN4_AMD,
+        "mtp4",
+        {"num_speculative_tokens": 4},
+        {},
+        True,
+        "general: num_speculative_tokens",
+    ),
+    (QWEN4_AMD, "dspark", {"speculation": "dspark"}, {}, True, "general: speculation"),
+    (QWEN4_AMD, "mi300x", {"arch": "gfx942"}, {}, True, "general: arch"),
+    (QWEN4_AMD, "tp2", {"tp": 2}, {}, True, "general: tp is 2"),
+    (QWEN4_AMD, "fp16", {"dtype": "float16"}, {}, True, "general: dtype"),
+    (QWEN4_AMD, "no flydsl", {"libraries": {}}, {}, True, "general: flydsl"),
+    (
+        QWEN4_AMD,
+        "partitioned gpu",
+        {"compute_units": 32},
+        {},
+        True,
+        "general: compute_units",
+    ),
+    (
+        QWEN4_AMD,
+        "other geometry",
+        {"hf_config": NS(hidden_size=4096)},
+        {},
+        True,
+        "general: hidden_size",
+    ),
+    (
+        QWEN4_AMD,
+        "ep",
+        {},
+        {"parallel_config.enable_expert_parallel": True},
+        True,
+        "general: expert parallelism",
+    ),
+    (
+        QWEN4_AMD,
+        "sequence-parallel moe",
+        {},
+        {"parallel_config.use_sequence_parallel_moe": True},
+        True,
+        "general: sequence-parallel",
+    ),
+    (
+        QWEN4_AMD,
+        "replayssm",
+        {},
+        {"cache_config.use_replayssm": True},
+        True,
+        "general: ReplaySSM",
+    ),
+    (
+        QWEN4_AMD,
+        "multimodal",
+        {"features": frozenset({"multimodal"})},
+        {},
+        True,
+        "mono",
+    ),
+    (
+        QWEN4_AMD,
+        "prompt embeds",
+        {"features": frozenset({"prompt_embeds"})},
+        {},
+        True,
+        "general: features ['prompt_embeds']",
+    ),
+    (
+        QWEN4_AMD,
+        "pp2",
+        {"pp": 2, "features": frozenset({"pp"})},
+        {},
+        True,
+        "general: features ['pp']",
+    ),
+]
+
 
 @pytest.fixture(autouse=True)
 def _aiter_env(monkeypatch):

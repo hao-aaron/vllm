@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Which steps `Qwen4ExpModel.mono_forward` hands to the --monokernel launches."""
+"""Which steps `MonoQwen4ExpModel._fused_forward` hands to the launches."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from vllm.models.qwen4_exp.amd.model import Qwen4ExpModel
+from vllm.models.qwen4_exp.amd.specialized.mono.model import MonoQwen4ExpModel
 
 
 def _model():
@@ -20,7 +20,7 @@ def _model():
 
 
 def _call(model, input_ids, inputs_embeds=None, intermediate_tensors=None):
-    return Qwen4ExpModel.mono_forward(
+    return MonoQwen4ExpModel._fused_forward(
         model,
         input_ids,
         torch.arange(4),

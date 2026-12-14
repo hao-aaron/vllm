@@ -197,7 +197,8 @@ hardware_overrides:
     extra_args:
       - "--max-model-len"
       - "auto"
-      - "--monokernel"
+      - "--specialized-model"
+      - "mono"
     extra_env:
       VLLM_ROCM_USE_AITER: "1"
 
@@ -284,10 +285,10 @@ guide: |
     block-FP8 experts (`--quantization-config '{"moe":"mxfp4"}'`) and keeps
     the other layers FP8 as shipped. AITER kernels are on
     (`VLLM_ROCM_USE_AITER=1`). MTP drafts with an FP8 `lm_head`
-    (`draft_lm_head_quantization`). `--monokernel` runs decode steps of up to
-    16 rows (4 requests with MTP) as persistent kernel launches, -22% per
-    decode step at concurrency 1; larger steps and prefill take the standard
-    path, so it stays on for every workload.
+    (`draft_lm_head_quantization`). `--specialized-model mono` runs decode
+    steps of up to 16 rows (4 requests with MTP) as persistent kernel launches,
+    -22% per decode step at concurrency 1; larger steps and prefill take the
+    standard path, so it stays on for every workload.
   - **Zhenwu:** M890 (TP1) serves BF16 and FP8 on the Zhenwu PPU image.
     810E (TP2 with expert parallelism) offers BF16 only.
 
