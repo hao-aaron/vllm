@@ -387,6 +387,22 @@ steps:
   commands:
     - pytest -v -s tests/models/ergo/test_mega_moe.py
 
+- label: ":nvidia: (B200) Ergo low_latency kernels"
+  key: ergo-nvidia-low-latency-b200
+  timeout_in_minutes: 30
+  device: b200-k8s
+  num_devices: 1
+  source_file_dependencies:
+  - vllm/models/ergo/
+  - vllm/models/muse_spark/nvidia/fused/cutedsl/
+  - vllm/models/kimi_k3/nvidia/drafter/
+  - vllm/models/kimi_k3/nvidia/ops/cute_dsl/
+  - tests/models/ergo/nvidia/specialized/low_latency/
+  working_dir: "/vllm-workspace/"
+  commands:
+    # The 8-GPU collectives and the TP8 e2e cell need hardware no job has.
+    - pytest -v -s tests/models/ergo/nvidia/specialized/low_latency/test_kernels.py
+
 - label: ":nvidia: (B200) MiniMax-M3 Model Tests"
   key: minimax-m3-model-tests-b200
   automatic_shard: true

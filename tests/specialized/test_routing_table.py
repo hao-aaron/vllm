@@ -909,6 +909,88 @@ TABLE += [
 ]
 
 
+ERGO = "vllm.models.ergo"
+_ERGO_LL = f"{ERGO}.nvidia.specialized.low_latency"
+_ERGO_DSPARK8 = {"speculation": "dspark", "num_speculative_tokens": 8}
+# TP8 / EP8 on one node of 8 SM100 GPUs.
+FAMILY_BASE[ERGO] = (
+    {
+        "hf_config": NS(**importlib.import_module(_ERGO_LL).ERGO_CONFIG),
+        "tp": 8,
+        "ep": 8,
+        "kv_cache_dtype": "bfloat16",
+    },
+    {"speculative_config": NS(enable_adaptive_verification=False)},
+)
+TABLE += [
+    (ERGO, "auto", {}, {}, False, "general: off by default"),
+    (ERGO, "pinned", {}, {}, True, "low_latency"),
+    (ERGO, "gb300", {"arch": "sm103"}, {}, True, "low_latency"),
+    (ERGO, "fp8 kv", {"kv_cache_dtype": "fp8"}, {}, True, "low_latency"),
+    (ERGO, "dspark8", _ERGO_DSPARK8, {}, True, "low_latency"),
+    (
+        ERGO,
+        "dspark16",
+        {**_ERGO_DSPARK8, "num_speculative_tokens": 16},
+        {},
+        True,
+        "general: num_speculative_tokens",
+    ),
+    (
+        ERGO,
+        "adaptive verification",
+        _ERGO_DSPARK8,
+        {"speculative_config": NS(enable_adaptive_verification=True)},
+        True,
+        "general: adaptive verification",
+    ),
+    (ERGO, "hopper", {"arch": "sm90"}, {}, True, "general: arch"),
+    (ERGO, "tp4", {"tp": 4, "ep": 4}, {}, True, "general: --tensor-parallel-size"),
+    (ERGO, "no ep", {"ep": 1}, {}, True, "general: ep is 1"),
+    (ERGO, "dp2", {"dp": 2, "ep": 16}, {}, True, "general: --data-parallel-size"),
+    (ERGO, "pp2", {"pp": 2}, {}, True, "general: --pipeline-parallel-size"),
+    (ERGO, "dcp2", {"dcp": 2}, {}, True, "general: dcp"),
+    (ERGO, "dbo", {"micro_batching": True}, {}, True, "general: micro_batching"),
+    (
+        ERGO,
+        "megamoe",
+        {"moe_backend": "deep_gemm_mega_moe"},
+        {},
+        True,
+        "general: --moe-backend",
+    ),
+    (ERGO, "piecewise", {"graph_mode": "PIECEWISE"}, {}, True, "general: graph_mode"),
+    (ERGO, "eager", {"graph_mode": "NONE"}, {}, True, "general: graph_mode"),
+    (
+        ERGO,
+        "other geometry",
+        {"hf_config": NS(hidden_size=6144)},
+        {},
+        True,
+        "general: hidden_size",
+    ),
+    (ERGO, "lora", {"features": frozenset({"lora"})}, {}, True, "general: features"),
+    (
+        ERGO,
+        "sleep",
+        {"features": frozenset({"sleep_mode"})},
+        {},
+        True,
+        "general: features",
+    ),
+    (
+        ERGO,
+        "kv transfer",
+        {"features": frozenset({"kv_transfer"})},
+        {},
+        True,
+        "general: features",
+    ),
+    (ERGO, "eplb", {"features": frozenset({"eplb"})}, {}, True, "general: features"),
+    (ERGO, "off", {}, {}, "off", "general"),
+]
+
+
 @pytest.fixture(autouse=True)
 def _deep_gemm_usable(monkeypatch):
     # DeepGEMM's usability probes the GPU and nvcc; rows assume a usable one.

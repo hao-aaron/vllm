@@ -13,7 +13,6 @@ their output; the norms, residual mixes and MoE layers run on the shard. With
 """
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
 
 import torch
 from torch import nn
@@ -48,13 +47,6 @@ from .mega_moe import ErgoMegaMoE, trtllm_max_tokens
 from .moe import ErgoMLP, ErgoMoE, non_expert_linear_quant_config
 from .norm import ErgoResidual
 from .ops.norm import residual_norm
-from .specialized_decode import specialized_decode_config
-
-if TYPE_CHECKING:
-    from vllm.v1.kv_cache_interface import KVCacheConfig
-    from vllm.v1.worker.gpu.block_table import BlockTables
-
-    from .specialized_decode.decode import SpecializedDecode
 
 
 def use_sequence_parallel(vllm_config: VllmConfig) -> bool:
@@ -285,6 +277,12 @@ class ErgoForCausalLM(Model, SupportsEagle3, MixtureOfExperts):
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
         super().__init__()
+        extra = vllm_config.additional_config
+        if isinstance(extra, dict) and "decode_backend" in extra:
+            raise ValueError(
+                "Ergo: additional_config decode_backend is replaced by "
+                "--specialized-model {auto,off,low_latency}"
+            )
         config: ErgoConfig = vllm_config.model_config.hf_config
         self.config = config
         self.model = ErgoModel(vllm_config=vllm_config, prefix=f"{prefix}model")
@@ -307,30 +305,6 @@ class ErgoForCausalLM(Model, SupportsEagle3, MixtureOfExperts):
         # The shared expert is never a routed (EPLB) expert slot.
         self.num_shared_experts = 0
         self.num_redundant_experts = example.n_redundant_experts
-        # decode_backend=latency_specialized: a specialized decode executor
-        # over self.model, built in warmup() once the weights are loaded.
-        self.specialized_decode_config = specialized_decode_config(vllm_config)
-        self.specialized_decode: SpecializedDecode | None = None
-
-    def build_specialized_decode(self) -> None:
-        from .specialized_decode.decode import SpecializedDecode
-
-        assert self.specialized_decode_config is not None
-        self.specialized_decode = SpecializedDecode(
-            self.model, self.specialized_decode_config
-        )
-
-    def warmup(self) -> None:
-        super().warmup()
-        if self.specialized_decode_config is not None:
-            self.build_specialized_decode()
-
-    def initialize_kv_cache(
-        self, kv_cache_config: "KVCacheConfig", block_tables: "BlockTables"
-    ) -> None:
-        super().initialize_kv_cache(kv_cache_config, block_tables)
-        if self.specialized_decode is not None:
-            self.specialized_decode.prepare_kv()
 
     def update_physical_experts_metadata(
         self,
@@ -349,9 +323,6 @@ class ErgoForCausalLM(Model, SupportsEagle3, MixtureOfExperts):
         intermediate_tensors: IntermediateTensors | None = None,
         inputs_embeds: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, list[torch.Tensor]]:
-        decode = self.specialized_decode
-        if decode is not None and decode.plan(positions):
-            return decode.run(positions, input_ids, inputs_embeds)
         return self.model(input_ids, positions, inputs_embeds)
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
