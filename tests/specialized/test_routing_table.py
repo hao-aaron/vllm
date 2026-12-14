@@ -80,14 +80,18 @@ def _base() -> DeploymentConfig:
     )
 
 
-def _route(family: str, cfg: DeploymentConfig, pinned: bool) -> tuple[str, list[str]]:
+def _route(
+    family: str, cfg: DeploymentConfig, pinned: bool | str
+) -> tuple[str, list[str]]:
     """The first directory the engine keeps and `supports()` accepts, else the
     general model unless its `SUPPORTS` declines ("none"); and every reason the
-    candidates considered gave."""
+    candidates considered gave. `pinned="off"`: only the general model."""
     from vllm.models._routing import candidates, dropped, general_candidate, reasons
 
+    off = pinned == "off"
+    pinned = pinned and not off
     why: list[str] = []
-    for name in candidates(family, "nvidia"):
+    for name in [] if off else candidates(family, "nvidia"):
         if gone := dropped(name, cfg.features, "pinned" if pinned else "auto"):
             why.append(gone)
         elif not (found := reasons(name, cfg)):
@@ -104,7 +108,8 @@ _HOPPER = {
     "arch": "sm90",
     "libraries": {"nvidia-cutlass-dsl": "4.3.0", "tilelang": "0.1"},
 }
-# (family, label, DeploymentConfig overrides, settings overrides, pinned) -> choice;
+# (family, label, DeploymentConfig overrides, settings overrides, pinned or "off")
+# -> choice;
 # "general: <text>" also requires a decline reason containing <text>; "none":
 # the general model declines too, so startup fails.
 TABLE = [
@@ -276,6 +281,7 @@ TABLE = [
         "general: nvidia-cutlass-dsl",
     ),  # fmt: skip
     (GLM, "pinned", {}, {}, True, "low_latency"),
+    (GLM, "off", {}, {}, "off", "general"),
 ]
 
 
