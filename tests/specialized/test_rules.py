@@ -95,6 +95,34 @@ def _class_exists(directory: Path, ref: str) -> bool:
     return any(isinstance(n, ast.ClassDef) and n.name == cls for n in tree.body)
 
 
+def _has_fast_path(directory: Path, path: Path, name: str) -> bool:
+    """Whether class `name` in `path` defines `_fast_path`, or inherits it or
+    names a class that does (a wrapper's text model) within the directory."""
+    tree = ast.parse(path.read_text())
+    cls = next(
+        (n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name), None
+    )
+    if cls is not None:
+        if any(
+            isinstance(n, ast.FunctionDef) and n.name == "_fast_path" for n in cls.body
+        ):
+            return True
+        refs = [ast.unparse(b) for b in cls.bases]
+        refs += [
+            n.value.id
+            for n in cls.body
+            if isinstance(n, ast.Assign) and isinstance(n.value, ast.Name)
+        ]
+        return any(_has_fast_path(directory, path, r) for r in refs if r != name)
+    package = _lint.module_of(path).rsplit(".", 1)[0]
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and any(a.name == name for a in node.names):
+            found = _lint._module_path(_lint._resolve(node, package))
+            if found is not None and found.is_relative_to(directory):
+                return _has_fast_path(directory, found, name)
+    return False
+
+
 def _heavy_imports(path: Path, own: str) -> list[str]:
     """Modules a declaration imports at import time beyond the standard library,
     vllm.models.model_info and its own import-light modules."""
@@ -148,6 +176,10 @@ def test_model_info(folder):
         )
         for ref in [*info.replaces.values(), *info.speculators.values()]:
             assert _class_exists(folder, ref), ref
+            # tests/specialized/e2e.py reads what the fast path covered.
+            module, _, cls = ref.partition(":")
+            path = folder / (module.replace(".", "/") + ".py")
+            assert _has_fast_path(folder, path, cls), f"{ref}: no _fast_path()"
     else:
         assert not hasattr(declared, "MODEL_INFO"), (
             "a platform folder lists SPECIALIZED"

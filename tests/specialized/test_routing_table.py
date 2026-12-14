@@ -1095,3 +1095,34 @@ def test_draft_only_directory(monkeypatch):
     cfg = NS(model_config=target, speculative_config=spec)
     assert _routing.model_class(cfg, target, Speculator, "Arch") is Speculator
     assert _routing.speculator_class(cfg, Speculator) is FastDraft
+
+
+def test_draft_class_per_architecture(monkeypatch):
+    """A speculator may name one draft class per draft architecture; a draft
+    architecture it doesn't list fails startup naming it."""
+    from vllm.models import _routing
+    from vllm.utils import import_utils
+
+    class General:
+        pass
+
+    class Mla(General):
+        pass
+
+    class Spec:
+        draft_model_class = {"MlaDraft": "draft:Mla"}
+
+    monkeypatch.setattr(_routing, "_load", lambda ref, package: {"draft:Mla": Mla}[ref])
+    monkeypatch.setattr(import_utils, "resolve_obj_by_qualname", lambda q: object)
+    draft = NS()
+    spec = NS(
+        method="dspark",
+        draft_model_config=draft,
+        speculator_config=NS(speculator_class="x.Spec"),
+    )
+    target = NS(specialized_choice="fam.nvidia.specialized.ll")
+    cfg = NS(model_config=target, speculative_config=spec)
+    monkeypatch.setattr(_routing, "speculator_class", lambda cfg, general: Spec)
+    assert _routing.model_class(cfg, draft, General, "MlaDraft") is Mla
+    with pytest.raises(ValueError, match="no draft class for GqaDraft"):
+        _routing.model_class(cfg, draft, General, "GqaDraft")
