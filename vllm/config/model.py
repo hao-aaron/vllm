@@ -414,7 +414,8 @@ class ModelConfig:
     specialized directories declare, e.g. `{"policy": {"moe": "1-4:grouped"}}`."""
     specialized_candidates: list[str] | None = None
     """Set by the engine's routing filter: modules of the specialized directories
-    the ranks choose from, in priority order; None before routing."""
+    the ranks choose from, in priority order, then the platform folder when the
+    general model declares `SUPPORTS`; None before routing."""
     specialized_choice: str | None = field(default=None, init=False)
     """Set once the ranks agree: module of the directory every rank runs, "" for
     the general model."""

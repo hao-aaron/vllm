@@ -100,13 +100,23 @@ def _base(family: str = GLM) -> DeploymentConfig:
 def _route(
     family: str, cfg: DeploymentConfig, pinned: bool | str
 ) -> tuple[str, list[str]]:
-    """The directory routing runs, or the general model; and every reason the
-    directories considered gave. `pinned`: the directory named (True: the
-    first); otherwise auto, the first accepted in `SPECIALIZED` order."""
-    from vllm.models._routing import _matches_pin, candidates, dropped, reasons
+    """The directory routing runs, else the general model unless its `SUPPORTS`
+    declines ("none"); and every reason the candidates considered gave.
+    `pinned`: the directory named (True: the first), "off" (only the general
+    model), or False (auto, the first accepted in `SPECIALIZED` order)."""
+    from vllm.models._routing import (
+        _matches_pin,
+        candidates,
+        dropped,
+        general_candidate,
+        reasons,
+    )
 
     family, _, folder = family.partition(":")
-    names = candidates(family, folder or "nvidia")
+    folder = folder or "nvidia"
+    off = pinned == "off"
+    names = [] if off else candidates(family, folder)
+    pinned = False if off else pinned
     if pinned:
         names = [n for n in names if pinned is True or _matches_pin(n, pinned)][:1]
     why: list[str] = []
@@ -117,6 +127,9 @@ def _route(
             return name.rsplit(".", 1)[-1], why
         else:
             why += found
+    general = None if pinned else general_candidate(family, folder)
+    if general and (found := reasons(general, cfg)):
+        return "none", why + found
     return "general", why
 
 
@@ -125,8 +138,9 @@ _HOPPER = {
     "libraries": {"nvidia-cutlass-dsl": "4.3.0", "tilelang": "0.1"},
 }
 # (family, label, DeploymentConfig overrides, settings overrides, pinned) -> choice;
-# pinned is True (the first directory), a directory name, or False (auto);
-# "general: <text>" also requires a decline reason containing <text>.
+# pinned is True (the first directory), a directory name, "off", or False (auto);
+# "general: <text>" also requires a decline reason containing <text>; "none":
+# the general model declines too, so startup fails.
 TABLE: list[tuple] = [
     (GLM, "base", {}, {}, False, "low_latency"),
     (GLM, "gb300", {"arch": "sm103"}, {}, False, "low_latency"),
@@ -296,6 +310,7 @@ TABLE: list[tuple] = [
         "general: nvidia-cutlass-dsl",
     ),  # fmt: skip
     (GLM, "pinned", {}, {}, True, "low_latency"),
+    (GLM, "off", {}, {}, "off", "general"),
 ]
 
 # DeepSeek V4 on ROCm.
@@ -928,10 +943,12 @@ def test_indexer_kv_dtype_resolved():
     assert resolved("LlamaForCausalLM", indexer_kv_dtype="fp8") is None
 
 
-def test_ranks_take_first_candidate_all_accept(monkeypatch):
+def test_ranks_take_first_candidate_all_accept(monkeypatch, tmp_path):
     # Every rank runs each candidate's supports(); a decline on any rank (a
     # raise included) falls through to the next candidate, and a named
-    # directory that a rank declines fails startup naming that rank.
+    # directory that a rank declines fails startup naming that rank. The
+    # general model's SUPPORTS is the last candidate: its decline fails startup
+    # with every candidate's reasons, also under `off`.
     from vllm.models import _routing
 
     assert _routing._matches_pin(GLM_LL, "nvidia/specialized/low_latency")
@@ -945,7 +962,7 @@ def test_ranks_take_first_candidate_all_accept(monkeypatch):
     )
     infos = {"fam.nvidia.specialized.a": accept, "fam.nvidia.specialized.b": accept}
     names = list(infos)
-    other_rank = [2, 2]  # rank 1's vote per candidate; 2 (world size) accepts
+    other_rank = [2, 2, 2]  # rank 1's vote per candidate; 2 (world size) accepts
     monkeypatch.setattr(_routing, "_info", infos.__getitem__)
     monkeypatch.setattr(_routing, "family_of", lambda mc: "fam")
     monkeypatch.setattr(_routing, "route_config", lambda cfg, device: _base())
@@ -981,6 +998,32 @@ def test_ranks_take_first_candidate_all_accept(monkeypatch):
         agree("a", names[:1])
     other_rank[1] = 1
     assert agree() == ""
+
+    # A family with SUPPORTS and no SPECIALIZED, found the way routing finds it.
+    (tmp_path / "fam" / "nvidia").mkdir(parents=True)
+    (tmp_path / "fam" / "__init__.py").touch()
+    (tmp_path / "fam" / "nvidia" / "__init__.py").write_text(
+        "WHY = []\n\n\ndef SUPPORTS(cfg):\n    return WHY\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(_routing, "platform_folder", lambda: "nvidia")
+    general = _routing.general_candidate("fam", "nvidia")
+    assert general == "fam.nvidia"
+    general_why = importlib.import_module(general).WHY
+    off = NS(specialized_model="off", architectures=["Arch"])
+    assert _routing.route(NS(model_config=off)).candidates == [general]
+    assert agree(candidates=[*names, general]) == ""
+    general_why.append("LoRA on sm80")
+    with pytest.raises(
+        ValueError, match="b: declined on rank 1; see its log; general: LoRA on sm80$"
+    ):
+        agree(candidates=[*names, general])
+    with pytest.raises(ValueError, match="nothing runs this deployment: general: LoRA"):
+        agree("off", [general])
+    general_why.clear()
+    other_rank[2] = 1
+    with pytest.raises(ValueError, match="general: declined on rank 1"):
+        agree(candidates=[*names, general])
 
 
 def test_model_options(monkeypatch):

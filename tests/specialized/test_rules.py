@@ -79,8 +79,13 @@ def test_fast_track_scope():
     assert _lint.fast_track([general])[0] == ""
 
 
-# Platform folders that list specialized directories.
-GENERAL = sorted(p.parent for p in _lint.platform_inits() if _lint.declared(p))
+# Platform folders that routing imports: they list directories or the general
+# model's SUPPORTS.
+GENERAL = sorted(
+    p.parent
+    for p in _lint.platform_inits()
+    if _lint.declared(p) or _lint.declares_supports(p)
+)
 
 
 def _class_exists(directory: Path, ref: str) -> bool:
@@ -147,7 +152,9 @@ def test_model_info(folder):
         assert not hasattr(declared, "MODEL_INFO"), (
             "a platform folder lists SPECIALIZED"
         )
-        listed = {folder / Path(*rel.split(".")) for rel in declared.SPECIALIZED}
+        assert callable(getattr(declared, "SUPPORTS", callable)), "SUPPORTS: a function"
+        names = getattr(declared, "SPECIALIZED", [])
+        listed = {folder / Path(*rel.split(".")) for rel in names}
         assert all((d / "__init__.py").exists() for d in listed), listed
         # A directory on disk that no platform folder lists never runs.
         on_disk = {p.parent for p in folder.glob("specialized/*/__init__.py")}
