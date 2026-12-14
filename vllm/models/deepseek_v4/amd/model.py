@@ -1693,13 +1693,13 @@ class DeepseekV4ForCausalLM(DeepseekV41StepHooks, SupportsPP, SupportsEagle3):
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__()
         extra = vllm_config.additional_config
-        if vllm_config.kernel_config.monokernel or (
+        if (
             isinstance(extra, dict)
             and extra.get("decode_backend") == "latency_specialized"
         ):
             raise ValueError(
-                "DeepSeek V4 on ROCm: --monokernel and additional_config "
-                "decode_backend are replaced by --specialized-model mono"
+                "DeepSeek V4 on ROCm: additional_config decode_backend is replaced "
+                "by --specialized-model mono"
             )
 
         config = vllm_config.model_config.hf_config

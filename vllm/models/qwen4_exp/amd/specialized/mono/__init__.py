@@ -49,7 +49,7 @@ MODEL_INFO = ModelInfo(
     supports=supports,
     # Image prefill runs the general layers; the launches embed decode token ids.
     features={"multimodal"},
-    # Was behind --monokernel: runs only when named.
+    # Off by default: runs only when named.
     default_on=False,
     speculators={"mtp": "speculator:MonoMTP"},
 )

@@ -72,7 +72,7 @@ MODEL_INFO = ModelInfo(
     # The launch starts after attention: multimodal prefill and input embeds run
     # as in the general model.
     features={"multimodal", "prompt_embeds", "kv_transfer"},
-    # Was behind --monokernel: runs only when named.
+    # Off by default: runs only when named.
     default_on=False,
     preset={
         "kv_cache_dtype": "fp8",

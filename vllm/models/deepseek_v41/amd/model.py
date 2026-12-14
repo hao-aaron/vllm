@@ -1702,13 +1702,13 @@ class DeepseekV41LLMForCausalLM(
         aiter.keep_block_scales(self.mono_helpers)
 
         extra = vllm_config.additional_config
-        if vllm_config.kernel_config.monokernel or (
+        if (
             isinstance(extra, dict)
             and extra.get("decode_backend") == "latency_specialized"
         ):
             raise ValueError(
-                "DeepSeek V4.1 on ROCm: --monokernel and additional_config "
-                "decode_backend are replaced by --specialized-model mono"
+                "DeepSeek V4.1 on ROCm: additional_config decode_backend is replaced "
+                "by --specialized-model mono"
             )
         config = vllm_config.model_config.hf_config
         self.config = config

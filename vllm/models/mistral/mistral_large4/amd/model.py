@@ -437,12 +437,10 @@ class MistralLarge4ForCausalLM(Model, SupportsEagle3):
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
         super().__init__()
         extra = vllm_config.additional_config
-        if vllm_config.kernel_config.monokernel or (
-            isinstance(extra, dict) and "decode_backend" in extra
-        ):
+        if isinstance(extra, dict) and "decode_backend" in extra:
             raise ValueError(
-                "Mistral Large 4: --monokernel and additional_config decode_backend "
-                "are replaced by --specialized-model {auto,off,mono}"
+                "Mistral Large 4: additional_config decode_backend is replaced by "
+                "--specialized-model {auto,off,mono}"
             )
         config = vllm_config.model_config.hf_config
         self.config = config

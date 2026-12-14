@@ -697,10 +697,6 @@ class Qwen4ExpForCausalLM(
     model_cls: type[Qwen4ExpModel] = Qwen4ExpModel
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
-        if vllm_config.kernel_config.monokernel:
-            raise ValueError(
-                "Qwen4Exp on ROCm: --monokernel is replaced by --specialized-model mono"
-            )
         super().__init__()
         config: Qwen4ExpTextConfig = vllm_config.model_config.hf_text_config
         self.vllm_config = vllm_config

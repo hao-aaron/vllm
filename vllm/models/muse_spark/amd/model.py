@@ -1579,11 +1579,6 @@ class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
         prefix: str = "",
         layer_type: type[MuseSparkDecoderLayer] | None = None,
     ):
-        if vllm_config.kernel_config.monokernel:
-            raise ValueError(
-                "Muse Spark on ROCm: --monokernel and additional_config "
-                "decode_backend are replaced by --specialized-model mono"
-            )
         config = vllm_config.model_config.hf_text_config
         gated_delta_net = getattr(config, "gated_delta_net", None)
         if gated_delta_net is not None and getattr(gated_delta_net, "enable", False):

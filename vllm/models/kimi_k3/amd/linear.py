@@ -1367,11 +1367,10 @@ class KimiLinearForCausalLM(
 ):
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         extra = vllm_config.additional_config
-        # --monokernel sets decode_backend too (VllmConfig).
         if isinstance(extra, dict) and "decode_backend" in extra:
             raise ValueError(
-                "Kimi-K3 on ROCm: --monokernel and additional_config decode_backend "
-                "are replaced by --specialized-model {auto,off,low_latency}"
+                "Kimi-K3 on ROCm: additional_config decode_backend is replaced "
+                "by --specialized-model {auto,off,low_latency}"
             )
         super().__init__()
         self.model_config = vllm_config.model_config
