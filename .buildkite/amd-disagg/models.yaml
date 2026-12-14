@@ -135,7 +135,7 @@ models:
       tp: "--gpu-memory-utilization 0.9 --kv-cache-memory-bytes 68719476736 --max-num-seqs 32"
       ep: "--gpu-memory-utilization 0.75 --kv-cache-memory-bytes 34359738368 --max-model-len 131072 --max-num-batched-tokens 1024 --max-num-seqs 256"
     decode:
-      tp: "--gpu-memory-utilization 0.9 --kv-cache-memory-bytes 68719476736 --max-num-seqs 32 --monokernel"
+      tp: "--gpu-memory-utilization 0.9 --kv-cache-memory-bytes 68719476736 --max-num-seqs 32 --specialized-model mono"
       ep: "--gpu-memory-utilization 0.75 --kv-cache-memory-bytes 34359738368 --max-model-len 131072 --max-num-batched-tokens 1024 --max-num-seqs 256"
 
   - model: GLM-5.2-FP8
@@ -177,7 +177,6 @@ models:
       ACCURACY_CHAT: "1"
       VLLM_ROCM_USE_AITER: "1"
       VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT: "1"
-      VLLM_ROCM_MINIMAX_M3_MONO: "1"
       VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: "INT4"
       VLLM_ROCM_QUICK_REDUCE_CAST_BF16_TO_FP16: "0"
       VLLM_ROCM_QUICK_REDUCE_QUANTIZATION_MIN_SIZE_KB: "256"

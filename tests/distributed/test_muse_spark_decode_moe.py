@@ -8,9 +8,9 @@ import json
 import pytest
 import torch
 
+from tests.models.muse_spark.amd.tiny import TINY_TEXT, _checkpoint_config
 from vllm.platforms import current_platform
 
-from ..models.test_muse_spark_rocm_mono import TINY_TEXT, _checkpoint_config
 from ..utils import multi_gpu_test
 from .eplb_utils import distributed_run, set_env_vars_and_device
 

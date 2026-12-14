@@ -28,6 +28,7 @@ def __getattr__(name: str) -> Any:
 
     impl = "amd" if current_platform.is_rocm() else "nvidia"
     module = {
+        "DeepseekV4FP8Config": ".quant_config",
         "DSparkDeepseekV4ForCausalLM": f".{impl}.dspark",
         "DeepseekV41ForCausalLM": f".{impl}.vl_model",
     }[name]

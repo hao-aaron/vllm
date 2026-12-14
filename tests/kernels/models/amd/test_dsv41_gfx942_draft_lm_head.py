@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """draft_lm_head.compute_logits, the DSpark draft's base logits on gfx942.
 
-With --monokernel on gfx942, the draft's 5 rows of one request get a sixth
+Under the mono directory on gfx942, the draft's 5 rows of one request get a sixth
 row of zeros, so that vLLM's dispatch (rocm_unquantized_gemm) takes the torch
 GEMM instead of wvSplitK, and the logits of the first 5 rows come back. Every
-other row count, and every call without --monokernel, keeps vLLM's dispatch,
+other row count, and every call outside the mono directory, keeps vLLM's dispatch,
 which sends up to 5 rows to wvSplitK. This shard is 315 MiB, over the
 memory-side cache, so the skinny-GEMM guard would skip wvSplitK for n > 1.
 The counting test lifts that cap to the shard. The guard has its own tests.
@@ -36,7 +36,7 @@ def _skip_unless_gfx942():
 def _set_gate(monkeypatch, on: bool):
     from vllm.models.deepseek_v41.amd import ops
 
-    # The model records --monokernel when it is created. These tests have no
+    # The mono directory's model turns the helpers on. These tests have no
     # model, so they set the recorded flag themselves.
     monkeypatch.setattr(ops, "_monokernel", on)
     ops.enabled.cache_clear()
@@ -120,7 +120,7 @@ def test_draft_lm_head_takes_5_rows_off_wvsplitk(
     finally:
         _set_gate(monkeypatch, on=False)
 
-    # Only the 5 rows with --monokernel leave wvSplitK. Every other call
+    # Only the 5 rows under the mono directory leave wvSplitK. Every other call
     # keeps vLLM's dispatch, which takes wvSplitK for up to 5 rows.
     padded = monokernel and rows == draft_lm_head.ROWS
     assert wvsplitk_rows == ([] if padded or rows > 5 else [rows])

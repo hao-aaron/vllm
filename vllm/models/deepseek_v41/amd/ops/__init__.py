@@ -19,25 +19,23 @@ import functools
 
 from vllm.platforms import current_platform
 
-# --monokernel (KernelConfig.monokernel) of this process's model. The helpers
-# run in forward passes, where vLLM's current config is not set, so the model
-# records the flag when it is created (record_monokernel).
+# Whether this process's model is the mono directory's; the helpers run in
+# forward passes and attention metadata builds, which the model doesn't own.
 _monokernel = False
 
 
-def record_monokernel(vllm_config) -> None:
-    """Record whether this process's model runs with --monokernel. The mono
-    decode layer calls this when the model is created, before any helper
-    runs."""
+def use_mono_helpers(on: bool = True) -> None:
+    """Turn the helpers on for this process; the mono directory's model calls
+    this before building its layers."""
     global _monokernel
-    _monokernel = bool(vllm_config.kernel_config.monokernel)
+    _monokernel = on
     enabled.cache_clear()
     monokernel_cdna3_or_4.cache_clear()
 
 
 @functools.cache
 def enabled() -> bool:
-    """True with --monokernel on a gfx942 GPU. Every helper keeps the result
+    """True under the mono directory on a gfx942 GPU. Every helper keeps the result
     of vLLM's op it replaces, so each one returns False for a call it cannot
     take and vLLM then runs its own op. gfx950 keeps vLLM's ops here, except
     for swa_decode_meta and fused_markov."""
@@ -50,7 +48,7 @@ def enabled() -> bool:
 
 @functools.cache
 def monokernel_cdna3_or_4() -> bool:
-    """True with --monokernel on a CDNA3 (gfx942) or CDNA4 (gfx950) GPU.
+    """True under the mono directory on a CDNA3 (gfx942) or CDNA4 (gfx950) GPU.
     swa_decode_meta and fused_markov are plain Triton and run on both."""
     if not _monokernel or not current_platform.is_rocm():
         return False

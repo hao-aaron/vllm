@@ -95,14 +95,22 @@ steps:
   - tests/models/test_muse_spark_logits_local.py
   - tests/models/test_muse_spark_rocm_shared_rope.py
   - tests/models/test_muse_spark_rocm_fused_markov_sampling.py
-  - tests/models/test_muse_spark_rocm_mono.py
+  - tests/models/muse_spark/amd/tiny.py
+  - tests/models/muse_spark/amd/specialized/mono/test_decoder.py
   - tests/models/test_muse_spark_fp32_rope.py
-  - tests/kernels/models/amd/test_muse_spark_fused_markov.py
-  - tests/models/test_muse_spark_rocm_drafter.py
+  - tests/models/muse_spark/amd/specialized/mono/test_fused_markov.py
+  - tests/models/muse_spark/amd/specialized/mono/test_drafter.py
   - tests/models/hy_v4/test_dfly_config.py
   - tests/models/hy_v4/test_hy_v4_mrope.py
   - tests/models/hy_v4_flash/
   - tests/models/ergo/test_strict_thinking.py
+  # MUSE-Spark mono's tests and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - tests/models/muse_spark/amd/specialized/mono/
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
   working_dir: "/vllm-workspace/"
   commands:
     - >-
@@ -124,10 +132,10 @@ steps:
       tests/models/test_muse_spark_logits_local.py
       tests/models/test_muse_spark_rocm_shared_rope.py
       tests/models/test_muse_spark_rocm_fused_markov_sampling.py
-      tests/models/test_muse_spark_rocm_mono.py
+      tests/models/muse_spark/amd/specialized/mono/test_decoder.py
       tests/models/test_muse_spark_fp32_rope.py
-      tests/kernels/models/amd/test_muse_spark_fused_markov.py
-      tests/models/test_muse_spark_rocm_drafter.py
+      tests/models/muse_spark/amd/specialized/mono/test_fused_markov.py
+      tests/models/muse_spark/amd/specialized/mono/test_drafter.py
       tests/models/hy_v4/test_dfly_config.py
       tests/models/hy_v4/test_hy_v4_mrope.py
       tests/models/hy_v4_flash/test_sm120_sink.py
@@ -145,6 +153,7 @@ steps:
       source_file_dependencies:
       - vllm/models/deepseek_v4/
       - vllm/models/deepseek_v41/
+      - vllm/models/common/amd/flydsl/
       - tests/models/test_deepseek_v4_vl_rocm.py
       - tests/models/test_deepseek_v4_vl.py
       - tests/models/test_hyv4_rocm.py
@@ -163,10 +172,10 @@ steps:
       - tests/models/test_dspark_mla.py
       - tests/models/test_deepseek_v4_rocm_wo_a.py
       - tests/models/test_deepseek_v4_rocm_compressor_gemm_fusion.py
-      - tests/models/test_dsv41_mono_decode.py
+      - tests/models/deepseek_v41/amd/specialized/mono/test_decode.py
       - tests/models/test_muse_spark_rocm_loading.py
       - tests/models/test_muse_spark_nvidia_shared_rope.py
-      - tests/models/test_dsv4_mono_decode.py
+      - tests/models/deepseek_v4/amd/specialized/mono/test_decode.py
       - tests/models/test_utils.py
       - tests/models/hy_v4/test_triton_ihc.py
       - tests/models/hy_v4/test_dfly_config.py
@@ -200,10 +209,11 @@ steps:
       - tests/models/test_muse_spark_logits_local.py
       - tests/models/test_muse_spark_rocm_shared_rope.py
       - tests/models/test_muse_spark_rocm_fused_markov_sampling.py
-      - tests/models/test_muse_spark_rocm_mono.py
+      - tests/models/muse_spark/amd/tiny.py
+      - tests/models/muse_spark/amd/specialized/mono/test_decoder.py
       - tests/models/test_muse_spark_fp32_rope.py
-      - tests/kernels/models/amd/test_muse_spark_fused_markov.py
-      - tests/models/test_muse_spark_rocm_drafter.py
+      - tests/models/muse_spark/amd/specialized/mono/test_fused_markov.py
+      - tests/models/muse_spark/amd/specialized/mono/test_drafter.py
       - tests/models/test_muse_spark_rocm_ulysses_sp.py
       - tests/models/test_muse_spark_rocm_fp8_dense.py
       - tests/models/test_muse_spark_rocm_draft_fp8.py
@@ -226,16 +236,16 @@ steps:
         tests/models/test_dspark_mla.py
         tests/models/test_deepseek_v4_rocm_wo_a.py
         tests/models/test_deepseek_v4_rocm_compressor_gemm_fusion.py
-        tests/models/test_dsv41_mono_decode.py
+        tests/models/deepseek_v41/amd/specialized/mono/test_decode.py
         tests/models/test_muse_spark_rocm_loading.py
         tests/models/test_muse_spark_nvidia_shared_rope.py
         tests/models/test_muse_spark_logits_local.py
         tests/models/test_muse_spark_rocm_shared_rope.py
         tests/models/test_muse_spark_rocm_fused_markov_sampling.py
-        tests/models/test_muse_spark_rocm_mono.py
+        tests/models/muse_spark/amd/specialized/mono/test_decoder.py
         tests/models/test_muse_spark_fp32_rope.py
-        tests/kernels/models/amd/test_muse_spark_fused_markov.py
-        tests/models/test_muse_spark_rocm_drafter.py
+        tests/models/muse_spark/amd/specialized/mono/test_fused_markov.py
+        tests/models/muse_spark/amd/specialized/mono/test_drafter.py
         tests/models/test_muse_spark_rocm_ulysses_sp.py
         tests/models/test_muse_spark_rocm_fp8_dense.py
         tests/models/test_muse_spark_rocm_draft_fp8.py
@@ -249,7 +259,7 @@ steps:
       - pytest -v -s tests/models/hy_v4_flash/test_rocm_modules.py
       - pytest -v -s tests/models/hy_v4/test_flash_decode_bench_config.py
       - pytest -v -s tests/models/hy_v4/test_flash_dp_config.py
-      - pytest -v -s tests/models/test_dsv4_mono_decode.py
+      - pytest -v -s tests/models/deepseek_v4/amd/specialized/mono/test_decode.py
 
 - label: ":nvidia: (B200) Inkling"
   key: inkling-unit-tests-b200
@@ -372,14 +382,14 @@ steps:
   working_dir: "/vllm-workspace/"
   commands:
     # The native NVIDIA Kimi K3 kernels require the SM100 family.
-    # amd_specialized_decode/ is gated on gfx950, so on B200 only its CPU-side
+    # amd/specialized/low_latency/ is gated on gfx950, so on B200 only its CPU-side
     # runtime tests run, and :amd: (MI355) Kimi-K3 Specialized Decode already
     # runs those. Same treatment the MiniMax MegaMoE job gives its AMD dir.
     - >-
       pytest -v -s
       tests/models/kimi_k3
       --ignore=tests/models/kimi_k3/test_prefix_cache.py
-      --ignore=tests/models/kimi_k3/amd_specialized_decode
+      --ignore=tests/models/kimi_k3/amd/specialized/low_latency
       tests/kernels/attention/test_kimi_k3_mla_fused_epilogue.py
   mirror:
     amd:
@@ -402,7 +412,7 @@ steps:
       # The ROCm KDA/AttnRes kernels are gated on gfx950, so this has to be MI355.
       # The kernels/ file the NVIDIA job adds is CUDA-only (it imports
       # cuda.bindings.driver), so it is deliberately left out here.
-      # amd_specialized_decode/ needs 8 GPUs for its numerics and fault cases;
+      # amd/specialized/low_latency/ needs 8 GPUs for its numerics and fault cases;
       # on this 1-GPU agent only the CPU-side runtime tests and the six
       # single-GPU numerics cases run, and the dedicated mi355_8 step
       # :amd: (MI355) Kimi-K3 Specialized Decode already runs all of them.
@@ -410,7 +420,7 @@ steps:
         pytest -v -s
         tests/models/kimi_k3
         --ignore=tests/models/kimi_k3/test_prefix_cache.py
-        --ignore=tests/models/kimi_k3/amd_specialized_decode
+        --ignore=tests/models/kimi_k3/amd/specialized/low_latency
 
 - label: ":nvidia: (4xB200) [Nightly] Kimi K3 Prefix Cache"
   key: kimi-k3-prefix-cache-4xb200
@@ -813,19 +823,30 @@ steps:
   device: b200-k8s
   num_devices: 4
   source_file_dependencies:
-  - vllm/models/deepseek_v41/nvidia/
-  - vllm/models/deepseek_v41/attention.py
-  - vllm/models/deepseek_v41/common/
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/
+  - vllm/models/deepseek_v41/
+  - vllm/models/deepseek_v4/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
   - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
   - vllm/model_executor/layers/fused_moe/config.py
   - vllm/model_executor/warmup/
   - tests/models/deepseek_v41/nvidia/test_swapab_decode.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_kernels.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_numerics.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_layers.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_decode_topk.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_sparse_mla_cute.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_all_gather.py
   - tests/distributed/test_custom_all_reduce.py
   - tests/kernels/test_engram.py
   - tests/single_rank_group.py
@@ -845,6 +866,108 @@ steps:
   - pytest -v -s tests/distributed/test_custom_all_reduce.py -k all_reduce_mhc
   - pytest -v -s tests/kernels/test_engram.py
 
+- label: ":nvidia: (4xB200) Kimi-K3 low_latency"
+  key: kimi-k3-nvidia-low-latency-4xb200
+  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
+  optional: true
+  timeout_in_minutes: 75
+  device: b200-k8s
+  num_devices: 4
+  source_file_dependencies:
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - tests/models/kimi_k3/nvidia/specialized/low_latency/
+  - vllm/models/kimi_k3/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
+  working_dir: "/vllm-workspace/"
+  commands:
+  # The kernel tests; the TP8 e2e cell skips on four GPUs.
+  - pytest -v -s tests/models/kimi_k3/nvidia/specialized/low_latency
+
+- label: ":nvidia: (4xB200) MiniMax-M3 low_latency"
+  key: minimax-m3-nvidia-low-latency-4xb200
+  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
+  optional: true
+  timeout_in_minutes: 40
+  device: b200-k8s
+  num_devices: 4
+  source_file_dependencies:
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - tests/models/minimax_m3/nvidia/specialized/low_latency/
+  - vllm/models/minimax_m3/
+  - vllm/models/deepseek_v41/
+  - vllm/models/deepseek_v4/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/amd/
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
+  working_dir: "/vllm-workspace/"
+  commands:
+  # The e2e cells run with $MINIMAX_M3_1_FLASH set; otherwise they skip.
+  - pytest -v -s tests/models/minimax_m3/nvidia/specialized/low_latency
+
+- label: ":nvidia: (4xB200) MUSE-Spark low_latency"
+  key: muse-spark-nvidia-low-latency-4xb200
+  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
+  optional: true
+  timeout_in_minutes: 40
+  device: b200-k8s
+  num_devices: 4
+  source_file_dependencies:
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - tests/models/muse_spark/nvidia/specialized/low_latency/
+  - vllm/models/muse_spark/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
+  working_dir: "/vllm-workspace/"
+  commands:
+  # The e2e cell runs with $MUSE_SPARK_OPEN and $MUSE_SPARK_DSPARK set; otherwise it skips.
+  - pytest -v -s tests/models/muse_spark/nvidia/specialized/low_latency
+
 - label: ":nvidia: (4xH100) GLM-5.3-Flash Specialized Decode"
   key: glm5next-mhc-boundary-4xh100
   optional: true
@@ -853,9 +976,25 @@ steps:
   num_devices: 4
   source_file_dependencies:
   - vllm/models/glm5next/nvidia/specialized/low_latency/
-  - vllm/models/glm5next/common/mtp.py
-  - vllm/models/glm5next/nvidia/sparse_indexer.py
-  - vllm/models/common/ops/moe_tail_fusion/
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - vllm/models/glm5next/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
   - vllm/model_executor/layers/fused_moe/experts/triton_moe.py
   - vllm/v1/attention/backends/mla/flashinfer_mla_sparse_sm90.py
   - tests/models/glm5next/
@@ -874,7 +1013,25 @@ steps:
   num_devices: 4
   source_file_dependencies:
   - vllm/models/glm5next/nvidia/specialized/low_latency/
-  - vllm/models/common/ops/moe_tail_fusion/
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - vllm/models/glm5next/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
   - tests/models/glm5next/
   working_dir: "/vllm-workspace/"
   commands:
@@ -949,7 +1106,7 @@ steps:
   commands:
   - >-
     pytest -v -s tests/models/mistral
-    --ignore=tests/models/mistral/mistral_large4/amd_specialized_decode
+    --ignore=tests/models/mistral/mistral_large4/amd/specialized/mono
   mirror:
     amd:
       automatic_shard: true

@@ -4,18 +4,18 @@
 
 The actual implementation lives under `nvidia/` and `amd/`; this module
 picks the right one for the current platform on first attribute access, so
-that importing `quant_config` does not pull in the model code.
+that importing `quant_config` does not pull in the model code, and routing can
+read the platform folders without importing the family.
 """
 
 from typing import TYPE_CHECKING, Any
-
-from .quant_config import DeepseekV4FP8Config
 
 if TYPE_CHECKING:
     from .common.vl_model import DeepseekV4ForConditionalGeneration
     from .nvidia.dspark import DSparkDeepseekV4ForCausalLM
     from .nvidia.model import DeepseekV4ForCausalLM
     from .nvidia.mtp import DeepSeekV4MTP
+    from .quant_config import DeepseekV4FP8Config
 
 __all__ = [
     "DSparkDeepseekV4ForCausalLM",
@@ -29,6 +29,10 @@ __all__ = [
 def __getattr__(name: str) -> Any:
     if name not in __all__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    if name == "DeepseekV4FP8Config":
+        from .quant_config import DeepseekV4FP8Config
+
+        return DeepseekV4FP8Config
     from vllm.platforms import current_platform
 
     if current_platform.is_rocm():

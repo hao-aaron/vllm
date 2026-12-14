@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""ROCm step state of DeepSeek-V4.1: the gfx950 --monokernel step glue (fused
+"""ROCm step state of DeepSeek-V4.1: the gfx950 mono-directory step glue (fused
 SWA metadata, fused LM head and sampler). Otherwise every override defers to the
 parent.
 """
@@ -11,8 +11,8 @@ import torch
 
 import vllm.envs as envs
 from vllm.logger import init_logger
-from vllm.models.deepseek_v41.amd.mono import swa_group_meta
-from vllm.models.deepseek_v41.amd.mono.glue import step_glue_on
+from vllm.models.deepseek_v41.amd.ops import swa_group_meta
+from vllm.models.deepseek_v41.amd.ops.glue import step_glue_on
 from vllm.models.deepseek_v41.nvidia.model_state import DeepseekV41StepState
 
 logger = init_logger(__name__)
@@ -93,8 +93,8 @@ class DeepseekV41RocmStepState(DeepseekV41StepState):
     def custom_sampler(self, sampler: Any) -> tuple[Any, Any] | None:
         if not self._mono_head_supported():
             return super().custom_sampler(sampler)
-        from vllm.models.deepseek_v41.amd.mono.lm_head.head import MonoLmHead
-        from vllm.models.deepseek_v41.amd.mono.lm_head.sampler import (
+        from vllm.models.deepseek_v41.amd.ops.lm_head.head import MonoLmHead
+        from vllm.models.deepseek_v41.amd.ops.lm_head.sampler import (
             MonoRejectionSampler,
             MonoSampler,
         )

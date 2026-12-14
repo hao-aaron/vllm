@@ -135,7 +135,7 @@ def reject_decode_backend(vllm_config: VllmConfig) -> None:
     extra = vllm_config.additional_config
     if isinstance(extra, dict) and "decode_backend" in extra:
         raise ValueError(
-            "Kimi K3: additional_config decode_backend (and --monokernel) is "
+            "Kimi K3: additional_config decode_backend is "
             "replaced by --specialized-model {auto,off,low_latency}"
         )
 

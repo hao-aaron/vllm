@@ -18,7 +18,6 @@ from vllm.distributed import (
     get_tensor_model_parallel_world_size,
     get_tp_group,
 )
-from vllm.distributed.utils import get_pp_indices
 from vllm.forward_context import (
     get_forward_context,
     in_piecewise_cudagraph,
@@ -138,7 +137,7 @@ from .ops.mhc import (
     supports_mhc_overlap,
     use_ampere_mhc,
 )
-from .pipeline import PipelineBoundary, PipelineRelay, get_pipeline_boundaries
+from .pipeline import PipelineBoundary, PipelineRelay, default_boundaries
 from .quantization import DeferringMarlinExperts
 
 if typing.TYPE_CHECKING:
@@ -238,14 +237,7 @@ def _select_dsv4_attn_cls(vllm_config: VllmConfig) -> type[DeepseekV4Attention]:
     """
     backend = vllm_config.attention_config.backend
     if is_ampere():
-        # No FlashMLA or DeepGEMM build runs on SM80; its own kernels do.
-        if backend is not None or (
-            vllm_config.parallel_config.prefill_context_parallel_size > 1
-        ):
-            raise NotImplementedError(
-                "DeepSeek-V4.1 on SM80 runs its own sparse-MLA kernels: it takes "
-                "no attention backend choice and no prefill context parallelism."
-            )
+        # SUPPORTS refuses a backend choice and context parallelism here.
         from .ampere.attention import DeepseekV41AmpereAttention
 
         return DeepseekV41AmpereAttention
@@ -832,17 +824,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         self.quant_config = quant_config
         self.parallel_config = vllm_config.parallel_config
         pp_size = self.parallel_config.pipeline_parallel_size
-        boundaries = (
-            get_pipeline_boundaries(
-                config,
-                [
-                    get_pp_indices(config.num_hidden_layers, rank, pp_size)
-                    for rank in range(pp_size)
-                ],
-            )
-            if pp_size > 1
-            else ()
-        )
+        boundaries = default_boundaries(config, pp_size)
         needs_relay = any(boundary.needs_relay for boundary in boundaries)
         if needs_relay and (
             self.parallel_config.prefill_context_parallel_size != 1
