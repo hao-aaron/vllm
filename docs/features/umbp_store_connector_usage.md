@@ -187,7 +187,7 @@ historical object identities are retained for event reporting.
 ## Monokernel compatibility
 
 On ROCm, `UMBPStoreConnector` supports MiniMax M3 and M3.1-Flash
-monokernels in both embedded and standalone modes because it restores
+monokernels (`--specialized-model mono`) in both embedded and standalone modes because it restores
 canonical KV blocks produced with the same cache layout.
 
 Connectors that do not declare `only_restores_canonical_kv` remain

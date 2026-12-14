@@ -90,8 +90,8 @@ logged as ignored. The model's recipe or its directory's `README.md` /
 
 ## Migrating from per-model switches
 
-These switches are removed; startup fails with a message naming the
-replacement.
+These switches are removed. The per-model keys fail at startup with a message
+naming the replacement; `--monokernel` is no longer a flag.
 
 | Before | Now |
 | --- | --- |
