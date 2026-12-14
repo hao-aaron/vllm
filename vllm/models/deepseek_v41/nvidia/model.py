@@ -237,14 +237,7 @@ def _select_dsv4_attn_cls(vllm_config: VllmConfig) -> type[DeepseekV4Attention]:
     """
     backend = vllm_config.attention_config.backend
     if is_ampere():
-        # No FlashMLA or DeepGEMM build runs on SM80; its own kernels do.
-        if backend is not None or (
-            vllm_config.parallel_config.prefill_context_parallel_size > 1
-        ):
-            raise NotImplementedError(
-                "DeepSeek-V4.1 on SM80 runs its own sparse-MLA kernels: it takes "
-                "no attention backend choice and no prefill context parallelism."
-            )
+        # SUPPORTS refuses a backend choice and context parallelism here.
         from .ampere.attention import DeepseekV41AmpereAttention
 
         return DeepseekV41AmpereAttention

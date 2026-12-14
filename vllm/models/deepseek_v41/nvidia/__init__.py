@@ -14,10 +14,22 @@ SPECIALIZED = ["specialized.low_latency"]
 
 def _supports(cfg: "DeploymentConfig") -> list[str]:
     """Refuses what the sm80 and default sm90 attention classes can't run:
-    LoRA on sm80, and pipeline cuts that need the cross-stage cache relay."""
+    on sm80 LoRA, a backend choice and context parallelism, and pipeline cuts
+    that need the cross-stage cache relay."""
     why = []
-    if cfg.arch == "sm80" and "lora" in cfg.features:
-        why.append("LoRA on sm80: the SM80 attention ignores the LoRA layer on wo_a")
+    if cfg.arch == "sm80":
+        if "lora" in cfg.features:
+            why.append(
+                "LoRA on sm80: the SM80 attention ignores the LoRA layer on wo_a"
+            )
+        # No FlashMLA or DeepGEMM build runs on sm80; its own kernels do.
+        if cfg.attention_backend is not None:
+            why.append(
+                f"--attention-backend {cfg.attention_backend} on sm80: DeepSeek-V4.1 "
+                "runs its own sparse-MLA kernels there"
+            )
+        if cfg.pcp > 1 or cfg.dcp > 1:
+            why.append("context parallelism on sm80: its indexer supports none")
     # Without a backend or PCP, sm90 builds the Hopper attention class.
     hopper = cfg.arch == "sm90" and cfg.attention_backend is None and cfg.pcp == 1
     if (cfg.arch == "sm80" or hopper) and cfg.pp > 1:

@@ -557,6 +557,22 @@ TABLE += [
     (DS, "sm80 pp2", {**_DS_PP, "arch": "sm80", "pp": 2}, {}, False, "general"),
     (
         DS,
+        "sm80 flashmla",
+        {**_DS_PP, "arch": "sm80", "attention_backend": "FLASHMLA_SPARSE_DSV41"},
+        {},
+        False,
+        "none: --attention-backend FLASHMLA_SPARSE_DSV41 on sm80",
+    ),
+    (
+        DS,
+        "sm80 pcp2",
+        {**_DS_PP, "arch": "sm80", "pcp": 2},
+        {},
+        False,
+        "none: context parallelism on sm80",
+    ),
+    (
+        DS,
         "sm80 pp4",
         {**_DS_PP, "arch": "sm80", "pp": 4},
         {},
