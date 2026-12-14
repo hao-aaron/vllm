@@ -5,7 +5,7 @@
 Any model's decode tests can use these: a test names the rule it expects
 (`bf16_rne`, `to_e4m3_rne`, an E8M0 code rule) and compares its kernel against
 it, rather than inheriting whatever rounding some other implementation
-happens to do. `tests/models/deepseek_v41/amd/mono/test_primitives.py` is
+happens to do. `tests/models/deepseek_v41/amd/specialized/mono/test_primitives.py` is
 today's only caller, and holds every rule below bit-exact.
 
 A definition must not be derived from the implementation it checks, nor reach

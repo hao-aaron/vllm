@@ -20,7 +20,7 @@ call -- one whose kernels emit their instructions inline, say -- cannot be
 checked at this tier at all, and relies on T2 plus a stage-level check instead.
 It can still use the other two files.
 
-See `tests/models/deepseek_v41/amd/mono/test_primitives.py` for a caller.
+See `tests/models/deepseek_v41/amd/specialized/mono/test_primitives.py` for a caller.
 """
 
 import hashlib

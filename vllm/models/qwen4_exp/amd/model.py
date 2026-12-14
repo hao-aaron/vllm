@@ -88,7 +88,6 @@ from .hyperconnection import GatedResidual, HyperConnectionConfig
 from .low_latency_gemm import enable_qwen4_exp_low_latency_gemm
 from .ple_layer import Qwen4ExpPLELayer
 from .qsa import Qwen4ExpQSAAttention
-from .specialized_decode.runtime import build_specialized_decode
 
 if TYPE_CHECKING:
     from vllm.v1.worker.gpu.input_batch import InputBatch
@@ -488,9 +487,6 @@ class Qwen4ExpModel(nn.Module):
             )
         else:
             self._mtp_hidden_buffer = None
-        # --monokernel: the GDN layers of decode / MTP verify steps as persistent
-        # launches (specialized_decode); None runs the stock forward only
-        self.mono = build_specialized_decode(self, vllm_config)
 
     def process_weights_after_loading(self) -> None:
         buffer = self._mtp_hidden_buffer
@@ -498,10 +494,8 @@ class Qwen4ExpModel(nn.Module):
             assert self.hyper_connection_mixer is not None
             device = self.hyper_connection_mixer.hc_norm.weight.device
             torch.utils.swap_tensors(buffer, torch.empty_like(buffer, device=device))
-        if self.mono is not None:
-            self.mono.build()
 
-    def mono_forward(
+    def _fused_forward(
         self,
         input_ids: torch.Tensor | None,
         positions: torch.Tensor,
@@ -510,24 +504,8 @@ class Qwen4ExpModel(nn.Module):
         query_start_loc: torch.Tensor | None,
         ngram_context: torch.Tensor | None,
     ) -> torch.Tensor | None:
-        """A --monokernel step's forward, or None for the stock one.
-
-        The launches embed `input_ids` themselves. With the vision encoder loaded
-        the runner also passes `inputs_embeds`, but a step the launches take has
-        no prefill, so it has no image rows and `inputs_embeds` is the plain token
-        embedding of `input_ids`.
-        """
-        if self.mono is None or intermediate_tensors is not None or input_ids is None:
-            return None
-        step = self.mono.plan(positions, input_ids, ngram_context)
-        if step is None:
-            return None
-        hidden_states = self.mono.forward(
-            step, input_ids, positions, query_start_loc, ngram_context
-        )
-        if self.mono.capture_warmup():
-            return None  # and the stock forward, for the size's PIECEWISE graph
-        return hidden_states
+        """The step's hidden states if a fused path ran it; None runs the layers."""
+        return None
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.embed_tokens(input_ids)
@@ -716,8 +694,13 @@ class Qwen4ExpForCausalLM(
         orig_to_new_prefix={"model.language_model.": "model."}
     )
     requires_raw_input_tokens = True
+    model_cls: type[Qwen4ExpModel] = Qwen4ExpModel
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
+        if vllm_config.kernel_config.monokernel:
+            raise ValueError(
+                "Qwen4Exp on ROCm: --monokernel is replaced by --specialized-model mono"
+            )
         super().__init__()
         config: Qwen4ExpTextConfig = vllm_config.model_config.hf_text_config
         self.vllm_config = vllm_config
@@ -725,7 +708,7 @@ class Qwen4ExpForCausalLM(
         self.quant_config = vllm_config.quant_config
         self.config = config
         self.scheduler_config = vllm_config.scheduler_config
-        self.model = Qwen4ExpModel(
+        self.model = self.model_cls(
             vllm_config=vllm_config, prefix=maybe_prefix(prefix, "model")
         )
         self.lm_head: ParallelLMHead | PPMissingLayer
@@ -858,7 +841,7 @@ class Qwen4ExpForCausalLM(
         inputs_embeds: torch.Tensor | None = None,
         **kwargs: object,
     ) -> torch.Tensor | IntermediateTensors:
-        hidden_states = self.model.mono_forward(
+        hidden_states = self.model._fused_forward(
             input_ids,
             positions,
             intermediate_tensors,
@@ -1050,6 +1033,7 @@ class Qwen4ExpForConditionalGeneration(
     """Qwen3-VL vision tower backed by the Qwen4Exp language model."""
 
     requires_raw_input_tokens = True
+    language_model_cls: type[Qwen4ExpForCausalLM] = Qwen4ExpForCausalLM
 
     packed_modules_mapping = Qwen3_5ForConditionalGeneration.packed_modules_mapping | {
         "kv_proj": ["key_proj", "value_proj"],
@@ -1120,7 +1104,7 @@ class Qwen4ExpForConditionalGeneration(
             self.deepstack_input_embeds_num_tokens = 0
 
         with self._mark_language_model(vllm_config):
-            self.language_model = Qwen4ExpForCausalLM(
+            self.language_model = self.language_model_cls(
                 vllm_config=vllm_config,
                 prefix=maybe_prefix(prefix, "language_model"),
             )
@@ -1199,7 +1183,7 @@ class Qwen4ExpForConditionalGeneration(
     ) -> torch.Tensor | IntermediateTensors:
         if intermediate_tensors is not None:
             inputs_embeds = None
-        hidden_states = self.language_model.model.mono_forward(
+        hidden_states = self.language_model.model._fused_forward(
             input_ids,
             positions,
             intermediate_tensors,

@@ -740,7 +740,7 @@ steps:
       - tests/distributed/test_muse_spark_decode_moe.py
       - vllm/models/muse_spark/amd/model.py
       - vllm/models/muse_spark/amd/
-      - tests/models/test_muse_spark_rocm_mono.py
+      - tests/models/muse_spark/amd/tiny.py
       - tests/models/test_muse_spark_rocm_ulysses_sp.py
       - tests/models/test_muse_spark_rocm_fp8_dense.py
       - vllm/models/muse_spark/common/ops/fused_rmsnorm.py

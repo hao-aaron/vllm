@@ -76,9 +76,8 @@ def use_online_fp8(layer: LinearBase, quant_config: QuantizationConfig | None) -
             wrapper or weight-only FP8), a requantized checkpoint layer, or off
             gfx950 / without AITER.
         ValueError: With LoRA (its wrappers do not take the fused norms' FP8
-            input), `--monokernel` (it reads the BF16 weights), or a coarse quick
-            all-reduce (INT4 / INT3), whose quantization error on top of FP8 GEMMs
-            costs too much accuracy.
+            input) or a coarse quick all-reduce (INT4 / INT3), whose quantization
+            error on top of FP8 GEMMs costs too much accuracy.
 
     """
     if not online_target(layer, quant_config):
@@ -111,8 +110,6 @@ def use_online_fp8(layer: LinearBase, quant_config: QuantizationConfig | None) -
             "Muse Spark FP8 dense linears do not support LoRA: the fused norms feed "
             "the base layers pre-quantized FP8 input."
         )
-    if vllm_config.kernel_config.monokernel:
-        raise ValueError("Muse Spark FP8 dense linears do not support --monokernel.")
     level = envs.VLLM_ROCM_QUICK_REDUCE_QUANTIZATION
     if level in _UNSUPPORTED_QUICK_REDUCE:
         raise ValueError(

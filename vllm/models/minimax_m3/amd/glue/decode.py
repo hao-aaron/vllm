@@ -128,7 +128,7 @@ class DecodeGlue:
     def _setup_fused(self) -> bool:
         """AITER's fused op for every width 1 .. AITER_MAX_ROWS, if every rank has
         it; else False (the FlyDSL kernel runs)."""
-        from vllm.models.deepseek_v41.amd.mono.common.peer_memory import tp_agree
+        from vllm.models.common.amd.flydsl.peer_memory import tp_agree
 
         cpu = self.group.cpu_group
         ok, err = True, None
@@ -252,7 +252,7 @@ class DecodeGlue:
     def _setup_flydsl(self) -> None:
         import flydsl.compiler as flyc
 
-        from vllm.models.deepseek_v41.amd.mono.common.peer_memory import PeerBuffer
+        from vllm.models.common.amd.flydsl.peer_memory import PeerBuffer
         from vllm.platforms import current_platform
 
         dev = self.device
@@ -329,7 +329,7 @@ class DecodeGlue:
         blocks: int = K.BLOCKS,
     ) -> None:
         """A persistent grid: every CTA must be resident at once."""
-        from vllm.models.minimax_m3.amd.specialized_decode.mono.residency import (
+        from vllm.models.minimax_m3.amd.glue.residency import (
             active_workgroups_per_cu,
         )
 
@@ -456,7 +456,7 @@ class DecodeGlue:
         """Collective (every TP rank, after `setup`): AITER's fused all-reduce +
         Gemma RMSNorm + MXFP8 quant (ROCm/aiter#7792) when the installed AITER
         has it; else the post-MoE step stays the stock all-reduce."""
-        from vllm.models.deepseek_v41.amd.mono.common.peer_memory import tp_agree
+        from vllm.models.common.amd.flydsl.peer_memory import tp_agree
 
         cpu = self.group.cpu_group
         rows = min(POST_MOE_MAX_ROWS, max(self.widths))
@@ -579,7 +579,7 @@ def _error_record_view(comm) -> torch.Tensor | None:
     """The first words of the error record in `comm`'s own IPC buffer ([flag,
     rank, colour, site], what its `error()` reads), as a device view for a check
     without a host sync; None if the buffer is not where AITER documents it."""
-    from vllm.models.deepseek_v41.amd.mono.common.peer_memory import _DeviceBytes
+    from vllm.models.common.amd.flydsl.peer_memory import _DeviceBytes
 
     try:
         base = int(comm.peers[0])

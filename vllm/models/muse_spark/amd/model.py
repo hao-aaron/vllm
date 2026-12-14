@@ -5,6 +5,7 @@
 import functools
 import math
 from collections.abc import Iterable
+from typing import Any
 
 import torch
 import torch.nn.functional as F
@@ -82,7 +83,6 @@ from vllm.transformers_utils.configs.muse_spark import (
 from . import fp8_dense
 from . import ulysses_sp as usp
 from .decode_moe import MuseSparkDecodeMoE
-from .mono import MuseSparkMono, maybe_attach_mono
 from .muse_moe_runner import (
     MuseMoERunner,
     MuseSparkAiterMxfp4Experts,
@@ -1442,8 +1442,6 @@ class MuseSparkModel(LlamaModel):
 
         self.fuse_across_layers = get_pp_group().world_size == 1
         self.make_empty_intermediate_tensors = self._make_empty_intermediate_tensors
-        # Set after weight loading under --monokernel.
-        self.mono: MuseSparkMono | None = None
         self.ulysses_prefill = usp.ulysses_prefill_enabled(
             vllm_config, self.token_shard_min_tokens
         )
@@ -1473,6 +1471,13 @@ class MuseSparkModel(LlamaModel):
         hidden_states = self.embed_tokens(input_ids)
         return self.tok_embeddings_norm(hidden_states, out_dtype=self.residual_dtype)
 
+    def _fused_layers(
+        self, positions: torch.Tensor, x: Any, aux_hidden_states: list[torch.Tensor]
+    ) -> Any:
+        """The residual stream after the last layer if a fused path ran them;
+        None runs the layers."""
+        return None
+
     def forward(  # type: ignore[override]
         self,
         input_ids: torch.Tensor | None,
@@ -1496,12 +1501,10 @@ class MuseSparkModel(LlamaModel):
         aux_hidden_states: list[torch.Tensor] = []
         if get_pp_group().is_first_rank:
             self._maybe_add_hidden_state(aux_hidden_states, self.start_layer, x, None)
-        mono_out = None
-        if self.mono is not None:
-            mono_out = self.mono.try_forward(self, positions, x, aux_hidden_states)
+        fused_out = self._fused_layers(positions, x, aux_hidden_states)
         shard = None
         if (
-            mono_out is None
+            fused_out is None
             and self.token_shard_min_tokens
             and num_tokens >= self.token_shard_min_tokens
             and num_tokens % self.token_shard_divisor == 0
@@ -1510,7 +1513,7 @@ class MuseSparkModel(LlamaModel):
             shard = (UlyssesShard if self.ulysses_prefill else TokenShard)(num_tokens)
             x = shard.local(x)
         for idx, layer in enumerate(
-            self.layers[self.start_layer : self.end_layer] if mono_out is None else [],
+            self.layers[self.start_layer : self.end_layer] if fused_out is None else [],
             start=self.start_layer,
         ):
             x = layer(positions, x, shard)
@@ -1525,8 +1528,8 @@ class MuseSparkModel(LlamaModel):
                 if shard is not None:
                     state = shard.gather(state)
                 aux_hidden_states.append(state)
-        if mono_out is not None:
-            x = mono_out
+        if fused_out is not None:
+            x = fused_out
 
         if not get_pp_group().is_last_rank:
             assert isinstance(x, torch.Tensor)  # fuse_across_layers is off here
@@ -1576,6 +1579,11 @@ class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
         prefix: str = "",
         layer_type: type[MuseSparkDecoderLayer] | None = None,
     ):
+        if vllm_config.kernel_config.monokernel:
+            raise ValueError(
+                "Muse Spark on ROCm: --monokernel and additional_config "
+                "decode_backend are replaced by --specialized-model mono"
+            )
         config = vllm_config.model_config.hf_text_config
         gated_delta_net = getattr(config, "gated_delta_net", None)
         if gated_delta_net is not None and getattr(gated_delta_net, "enable", False):
@@ -1691,8 +1699,6 @@ class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
         self,
         hidden_states: torch.Tensor,
     ) -> torch.Tensor | None:
-        if self.model.mono is not None:
-            self.model.mono.poll_health()
         hidden_states = hidden_states.to(self.lm_head.weight.dtype)
         logits = self.logits_processor(self.lm_head, hidden_states)
         if logits is None:
@@ -1700,8 +1706,6 @@ class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
         return self._apply_output_transform(logits)
 
     def compute_logits_local(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        if self.model.mono is not None:
-            self.model.mono.poll_health()
         hidden_states = hidden_states.to(self.lm_head.weight.dtype)
         logits = self.logits_processor(self.lm_head, hidden_states, skip_gather=True)
         return self._apply_output_transform(logits)
@@ -1756,11 +1760,6 @@ class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
             "Materialized residual-path constants for %d gated residual connections",
             n_gates,
         )
-        # The experts are in their kernel layout only after the per-layer
-        # quant finalize, which runs between load_weights and this hook. The
-        # monokernel also needs the cached coefficients and the folded router
-        # weights from above.
-        maybe_attach_mono(self)
         if self.model.ulysses_prefill:
             # Built here rather than on the first Ulysses step, so that the KV
             # cache sizing accounts for them whatever shape the profile run has.
