@@ -118,10 +118,13 @@ the running directory; keys nothing in the family declares fail at startup.
 - A directory's tests run when its own imports or its family's general model
   change; changes to the API, routing, the model runner, KV-cache binding,
   `parallel_state.py` or native build files run every directory.
-- Each directory's CI cells name it and run its recipe flag sets: logprob
-  closeness, accuracy and performance against the general model, compared on
-  the same node in the same job, and a check that its fast path ran on every
-  rank.
+- A pre-commit check computes each directory's imports and fails when its CI
+  step's `source_file_dependencies` don't cover them and the core surface.
+- Each directory's CI cells name it and run its recipe flag sets: the general
+  model scores the directory's greedy output by teacher forcing (gross-error
+  and numerical-error bounds per position, acceptance length when
+  speculating), on the same node in the same job, and its fast path must have
+  run on every rank.
 - With `--specialized-model off`, and for families without directories,
   outputs are bit-exact with the general model and performance is unchanged.
 - A shared change that breaks a directory switches it off (`default_on=False`,

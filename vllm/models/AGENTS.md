@@ -209,11 +209,14 @@ directory off, never a fast path on. No model-named env var, config field or
 
 ## Tests and CI
 
-- `test_e2e.py` calls `check_against_general` (search `tests/specialized/e2e.py`):
-  it pins the directory, compares logprobs with `--specialized-model off` in the
-  same job, and fails unless every rank's target (and speculator)
-  `_fast_path()` reports what it covered. A fast path that silently doesn't
-  run still passes accuracy tests.
+- `test_e2e.py` calls `check_scored_by_general` (`tests/specialized/e2e.py`)
+  once per deployment the recipe and tests declare (each speculation method
+  included): the directory generates, `--specialized-model off` scores the same
+  tokens by teacher forcing, and it fails on a gross error, numerical error
+  above the calibrated thresholds, an acceptance-length drop, or a rank whose
+  `_fast_path()` reports nothing ran.
+- `tools/pre_commit/check_specialized_ci.py` tells you which paths your CI
+  step's `source_file_dependencies` miss (imports, family, core surface).
 - Compare against the general model on the same node in the same job, never
   against a stored result: autotuned choices differ between nodes.
 - A shared PR that breaks a directory sets its `default_on=False` and marks its
@@ -280,10 +283,10 @@ reviewers catch it. Sections named are in this file.
 
 ### Test and CI checks
 
-- [ ] Tests mirror the source; `test_e2e.py` calls `check_against_general`; `_fast_path()` implemented (auto: `test_tests_mirror_source`; GPU: `check_fast_path`)
+- [ ] Tests mirror the source; `test_e2e.py` calls `check_scored_by_general` per speculation method (auto: `test_tests_mirror_source`; GPU: the comparison)
+- [ ] Classes in `replaces` / `speculators` implement `_fast_path()` (auto: `test_model_info`)
 - [ ] Routing-table rows: accept per arch and layout, decline per check and unlisted feature, pinned (review; auto once added)
-- [ ] A CI step per tested deployment, per-PR part under 15 minutes (auto: `check-test-tethering`; time: review)
-- [ ] Platform folder `__init__.py` and `specialized/` in the `tests/specialized` step's deps (review)
+- [ ] A CI step runs the directory's tests, deps cover its imports (auto: `check-specialized-ci`); per-PR part under 15 minutes (review)
 - [ ] GPU results on one node: named, `auto`, `off` bit-exact with base (review: Tests and CI)
 - [ ] Scope: `python tools/pre_commit/specialized_lint.py --fast-track <files>` (tool)
 

@@ -102,13 +102,13 @@ class LowLatencyX(GeneralX):            # the general model is a Model
 - `test_e2e.py`, parametrized over the speculation modes it accepts:
 
   ```python
-  from tests.specialized.e2e import check_against_general
+  from tests.specialized.e2e import check_scored_by_general
 
   @pytest.mark.parametrize("spec", [None, {"method": "mtp", "num_speculative_tokens": 3}],
                            ids=["nospec", "mtp3"])
-  def test_matches_general(spec):
-      check_against_general("X_CHECKPOINT", "<name>",
-                            **({"speculative_config": spec} if spec else {}))
+  def test_scored_by_general(spec):
+      check_scored_by_general("X_CHECKPOINT", "<name>",
+                              **({"speculative_config": spec} if spec else {}))
   ```
 
 - Routing table rows in `tests/specialized/test_routing_table.py`: a
@@ -118,14 +118,12 @@ class LowLatencyX(GeneralX):            # the general model is a Model
 
 ## 6. CI
 
-- A step per tested deployment in `.buildkite/test_areas/*.yaml` running the
-  directory's tests, with `source_file_dependencies` = the directory, the
-  general model files it subclasses and its tests; under 15 minutes per PR,
-  longer suites `optional: true` (nightly). No agent with the hardware or
-  checkpoint: add `test_e2e.py` to the tethering allowlist
+- A step in `.buildkite/test_areas/*.yaml` running the directory's tests; run
+  `python tools/pre_commit/check_specialized_ci.py` and add the paths it says
+  `source_file_dependencies` miss (its imports, family, core surface). Under
+  15 minutes per PR, longer suites `optional: true` (nightly). No agent with
+  the hardware or checkpoint: add `test_e2e.py` to the tethering allowlist
   (search `test_tethering_allowlist`) and say so in the PR.
-- Add the platform folder's `__init__.py` and `specialized/` to the
-  `source_file_dependencies` of the step that runs `tests/specialized`.
 
 ## 7. Recipes and docs
 
@@ -142,6 +140,7 @@ guide; it says which items a lint or test enforces. Then run, on CPU:
 ```bash
 pre-commit run --files $(git diff --name-only origin/main)
 python tools/pre_commit/specialized_lint.py -v       # errors, patches to review
+python tools/pre_commit/check_specialized_ci.py      # CI step deps cover imports
 python tools/pre_commit/specialized_lint.py --fast-track $(git diff --name-only origin/main)
 .venv/bin/python -m pytest tests/specialized tests/models/test_registry.py -v
 ```
@@ -154,8 +153,10 @@ GPU, on the target hardware, all arms on the same node in the same job:
 | `--specialized-model auto` | general with `<name>: off by default` (while `default_on=False`) |
 | `--specialized-model off` | bit-exact with the base commit |
 | named + a flag `supports` refuses | startup fails naming the flag |
-| `test_e2e.py` | passes, `check_fast_path` on every rank |
+| `test_e2e.py` | every cell passes `check_scored_by_general` (its summary line: positions, KL and logprob-difference mean/p99, worst gap, acceptance) and the fast path ran on every rank |
 
-Report per arm: greedy agreement and logprob closeness with the general
-model, accuracy (GSM8K or the family's eval), acceptance length when
-speculating, throughput and latency against the general model.
+Report per arm: the scored-by-general summary per cell, accuracy (GSM8K or
+the family's eval), acceptance length when speculating, throughput and latency
+against the general model. Thresholds come from
+`tests/specialized/e2e.py`; a family override needs the general-vs-general
+calibration numbers in the PR.
