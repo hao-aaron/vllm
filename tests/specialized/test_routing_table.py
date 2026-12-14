@@ -525,6 +525,85 @@ TABLE += [
     ),  # fmt: skip
 ]
 
+# DeepSeek-V4.1's general model (SUPPORTS) on sm80 / sm90: Flash's KV sharing;
+# PP2 cuts at layer 20 need no relay, PP4 cuts at 10 (layer 8's KV) do.
+_DS_FLASH = NS(
+    hidden_size=5120,
+    hc_mult=4,
+    num_hidden_layers=40,
+    compress_ratios=[0, 0] + [2] * 18 + [1] * 20,
+    kv_source_layer_ids=[2, 8, 14, 20],
+    index_source_layer_ids=[2, 8, 14, 20, 24, 28, 32, 36],
+    candidate_source_layer_id=20,
+    candidate_topk_blocks=32,
+)
+_DS_PP = {"hf_config": _DS_FLASH, "attention_backend": None, "speculation": None}
+TABLE += [
+    (
+        DS,
+        "sm80 lora",
+        {"arch": "sm80", "features": frozenset({"lora"})},
+        {},
+        False,
+        "none: LoRA on sm80",
+    ),
+    (
+        DS,
+        "sm90 lora",
+        {"arch": "sm90", "features": frozenset({"lora"})},
+        {},
+        False,
+        "general",
+    ),
+    (DS, "sm80 pp2", {**_DS_PP, "arch": "sm80", "pp": 2}, {}, False, "general"),
+    (
+        DS,
+        "sm80 pp4",
+        {**_DS_PP, "arch": "sm80", "pp": 4},
+        {},
+        False,
+        "none: cache relay",
+    ),
+    (
+        DS,
+        "sm90 pp4",
+        {**_DS_PP, "arch": "sm90", "pp": 4},
+        {},
+        False,
+        "none: FLASHMLA_SPARSE_DSV41",
+    ),
+    (
+        DS,
+        "sm90 pp4 flashmla",
+        {
+            **_DS_PP,
+            "arch": "sm90",
+            "pp": 4,
+            "attention_backend": "FLASHMLA_SPARSE_DSV41",
+        },
+        {},
+        False,
+        "general",
+    ),
+    (
+        DS,
+        "sm90 pp4 pcp",
+        {**_DS_PP, "arch": "sm90", "pp": 4, "pcp": 2},
+        {},
+        False,
+        "general",
+    ),
+    (DS, "sm100 pp4", {**_DS_PP, "arch": "sm100", "pp": 4}, {}, False, "general"),
+    (
+        DS,
+        "sm80 lora off",
+        {"arch": "sm80", "features": frozenset({"lora"})},
+        {},
+        "off",
+        "none: LoRA on sm80",
+    ),
+]
+
 
 KIMI = "vllm.models.kimi_k3"
 _KIMI_LL = f"{KIMI}.nvidia.specialized.low_latency"

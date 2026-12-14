@@ -18,7 +18,6 @@ from vllm.distributed import (
     get_tensor_model_parallel_world_size,
     get_tp_group,
 )
-from vllm.distributed.utils import get_pp_indices
 from vllm.forward_context import (
     get_forward_context,
     in_piecewise_cudagraph,
@@ -138,7 +137,7 @@ from .ops.mhc import (
     supports_mhc_overlap,
     use_ampere_mhc,
 )
-from .pipeline import PipelineBoundary, PipelineRelay, get_pipeline_boundaries
+from .pipeline import PipelineBoundary, PipelineRelay, default_boundaries
 from .quantization import DeferringMarlinExperts
 
 if typing.TYPE_CHECKING:
@@ -832,17 +831,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         self.quant_config = quant_config
         self.parallel_config = vllm_config.parallel_config
         pp_size = self.parallel_config.pipeline_parallel_size
-        boundaries = (
-            get_pipeline_boundaries(
-                config,
-                [
-                    get_pp_indices(config.num_hidden_layers, rank, pp_size)
-                    for rank in range(pp_size)
-                ],
-            )
-            if pp_size > 1
-            else ()
-        )
+        boundaries = default_boundaries(config, pp_size)
         needs_relay = any(boundary.needs_relay for boundary in boundaries)
         if needs_relay and (
             self.parallel_config.prefill_context_parallel_size != 1
