@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Core-private routing: the engine filters a family's specialized directories,
-every rank chooses the first all accept, and the choice picks the classes."""
+every rank chooses the first candidate all accept (the general model last), and
+the choice picks the classes."""
 
 import contextlib
 import copy
@@ -131,14 +132,14 @@ def family_of(model_config: "ModelConfig") -> str | None:
 
 
 def _folder(family: str, folder: str) -> Any:
-    """A family's platform folder module, if it declares `SPECIALIZED` or
-    `OPTIONS`; other families' packages are never imported."""
+    """A family's platform folder module, if it declares `SPECIALIZED`, `OPTIONS`
+    or `SUPPORTS`; other families' packages are never imported."""
     spec = importlib.util.find_spec(family)
     roots = spec.submodule_search_locations if spec is not None else None
     for root in roots or ():
         init = Path(root, folder, "__init__.py")
         if init.is_file() and re.search(
-            r"^(SPECIALIZED|OPTIONS)\b", init.read_text(), re.M
+            r"^(?:def\s+)?(SPECIALIZED|OPTIONS|SUPPORTS)\b", init.read_text(), re.M
         ):
             return importlib.import_module(f"{family}.{folder}")
     return None
@@ -149,6 +150,17 @@ def candidates(family: str, folder: str | None) -> list[str]:
     found = _folder(family, folder) if folder else None
     names = getattr(found, "SPECIALIZED", [])
     return [f"{family}.{folder}.{rel}" for rel in names]
+
+
+def general_candidate(family: str, folder: str | None) -> str | None:
+    """The platform folder's module when it declares `SUPPORTS`: the general
+    model as routing's last candidate. None: the general model accepts."""
+    found = _folder(family, folder) if folder else None
+    return f"{family}.{folder}" if hasattr(found, "SUPPORTS") else None
+
+
+def _is_general(name: str) -> bool:
+    return name.rsplit(".", 1)[-1] in FOLDERS.values()
 
 
 def _features(cfg: "VllmConfig") -> frozenset[str]:
@@ -290,10 +302,14 @@ def dropped(directory: str, features: frozenset[str], mode: str) -> str | None:
     return None
 
 
-def reasons(directory: str, cfg: DeploymentConfig) -> list[str]:
-    """The directory's `supports()` reasons to decline `cfg`."""
-    supports = _info(directory).supports
-    assert supports is not None, f"{directory} declares no supports"
+def reasons(name: str, cfg: DeploymentConfig) -> list[str]:
+    """A candidate's reasons to decline `cfg`: a directory's `supports()`, or
+    the general model's `SUPPORTS`."""
+    if _is_general(name):
+        supports = importlib.import_module(name).SUPPORTS
+    else:
+        supports = _info(name).supports
+    assert supports is not None, f"{name} declares no supports"
     return list(supports(cfg))
 
 
@@ -302,6 +318,8 @@ def _info(directory: str) -> ModelInfo:
 
 
 def _short(module: str, family: str) -> str:
+    if _is_general(module):
+        return "general"
     return module.removeprefix(family + ".").replace(".", "/")
 
 
@@ -329,11 +347,15 @@ def route(cfg: "VllmConfig") -> Decision:
         if named:
             raise ValueError(f"--specialized-model {mode}: model has no family")
         return d
-    names = candidates(family, platform_folder())
+    folder = platform_folder()
+    names = candidates(family, folder)
+    # Checked last by the ranks; a named directory has no fallback.
+    general = None if named else general_candidate(family, folder)
     arch = (mc.architectures or ["?"])[0]
     if mode == "off" or not names:
         if named:
             raise ValueError(f"--specialized-model {mode}: {arch} has none here")
+        d.candidates = [general] if general else []
         d.lines.append(f"{arch}: general" + (" (off)" if mode == "off" else ""))
         return d
     if named:
@@ -361,6 +383,8 @@ def route(cfg: "VllmConfig") -> Decision:
         d.lines.append(f"{arch} candidates: {shown}")
     else:
         d.lines.append(f"{arch}: general")
+    if general:
+        d.candidates.append(general)
     for n, r in reasons_by.items():
         d.lines.append(f"  {_short(n, family)}: {r}")
     return d
@@ -531,7 +555,10 @@ def _forced_decline(directory: str, rank: int) -> str | None:
     if forced is None:
         return None
     on, _, pin = forced.partition(":")
-    if int(on) != rank or (pin and not _matches_pin(directory, pin)):
+    # Unpinned, it declines every directory but not the general model.
+    if int(on) != rank or not (
+        _matches_pin(directory, pin) if pin else not _is_general(directory)
+    ):
         return None
     return f"VLLM_SPECIALIZED_TEST_DECLINE_RANK={forced}"
 
@@ -566,8 +593,8 @@ def _rank_reasons(
 
 def agree(vllm_config: "VllmConfig") -> str:
     """The directory every rank runs, or "" for the general model: the first
-    candidate every rank's `supports()` accepts. Collective until agreed on this
-    model config, so every rank calls it before branching."""
+    candidate every rank accepts. Collective until agreed on this model config,
+    so every rank calls it before branching."""
     import torch
 
     target = vllm_config.model_config
@@ -591,20 +618,25 @@ def agree(vllm_config: "VllmConfig") -> str:
             )
     # Per candidate: the lowest declining rank, or `world` when all accept.
     lowest = _cpu_all_reduce_min([rank if mine[n] else world for n in names])
-    choice = next((n for n, r in zip(names, lowest) if r == world), "")
+    accepted = next((n for n, r in zip(names, lowest) if r == world), None)
     # The candidates before the choice: this rank's reasons, or the decliner.
-    skipped = names[: names.index(choice)] if choice else names
+    skipped = names[: names.index(accepted)] if accepted else names
     declined = {
         n: "; ".join(mine[n]) or f"declined on rank {r}; see its log"
         for n, r in zip(names, lowest)
         if n in skipped
     }
     mode = target.specialized_model
-    if not choice and mode not in MODES:
+    arch = (target.architectures or ["?"])[0]
+    # Nothing left: a named directory or the general model declined.
+    if accepted is None and (mode not in MODES or _is_general(names[-1])):
         detail = "; ".join(f"{_short(n, family)}: {r}" for n, r in declined.items())
-        raise ValueError(f"--specialized-model {mode}: {detail}")
+        what = f"--specialized-model {mode}"
+        if mode in MODES:
+            what = f"{arch}: nothing runs this deployment"
+        raise ValueError(f"{what}: {detail}")
+    choice = "" if accepted is None or _is_general(accepted) else accepted
     if rank == 0:
-        arch = (target.architectures or ["?"])[0]
         chosen = "general"
         if choice:
             chosen = _short(choice, family)
@@ -620,10 +652,12 @@ def agree(vllm_config: "VllmConfig") -> str:
 
 def recheck(vllm_config: "VllmConfig", what: str) -> None:
     """After this rank changed `what` past agreement, fail startup if the
-    agreed directory now declines; its class is already built."""
+    agreed candidate now declines; its class is already built."""
     import torch
 
-    choice = vllm_config.model_config.specialized_choice
+    mc = vllm_config.model_config
+    general = [n for n in mc.specialized_candidates or () if _is_general(n)]
+    choice = mc.specialized_choice or next(iter(general), None)
     if not choice:
         return
     cfg = route_config(vllm_config, torch.accelerator.current_device_index())
