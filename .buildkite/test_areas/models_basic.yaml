@@ -104,6 +104,13 @@ steps:
   - tests/models/hy_v4/test_hy_v4_mrope.py
   - tests/models/hy_v4_flash/
   - tests/models/ergo/test_strict_thinking.py
+  # MUSE-Spark mono's tests and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - tests/models/muse_spark/amd/specialized/mono/
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
   working_dir: "/vllm-workspace/"
   commands:
     - >-
