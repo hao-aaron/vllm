@@ -813,19 +813,30 @@ steps:
   device: b200-k8s
   num_devices: 4
   source_file_dependencies:
-  - vllm/models/deepseek_v41/nvidia/
-  - vllm/models/deepseek_v41/attention.py
-  - vllm/models/deepseek_v41/common/
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - tests/models/deepseek_v41/nvidia/specialized/low_latency/
+  - vllm/models/deepseek_v41/
+  - vllm/models/deepseek_v4/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
   - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
   - vllm/model_executor/layers/fused_moe/config.py
   - vllm/model_executor/warmup/
   - tests/models/deepseek_v41/nvidia/test_swapab_decode.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_kernels.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_numerics.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_layers.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_decode_topk.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_sparse_mla_cute.py
-  - tests/models/deepseek_v41/nvidia/specialized/low_latency/test_all_gather.py
   - tests/distributed/test_custom_all_reduce.py
   - tests/kernels/test_engram.py
   - tests/single_rank_group.py
@@ -844,6 +855,107 @@ steps:
   - pytest -v -s tests/models/deepseek_v41/nvidia/specialized/low_latency/test_all_gather.py
   - pytest -v -s tests/distributed/test_custom_all_reduce.py -k all_reduce_mhc
   - pytest -v -s tests/kernels/test_engram.py
+
+- label: ":nvidia: (4xB200) Kimi-K3 low_latency"
+  key: kimi-k3-nvidia-low-latency-4xb200
+  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
+  optional: true
+  timeout_in_minutes: 75
+  device: b200-k8s
+  num_devices: 4
+  source_file_dependencies:
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - tests/models/kimi_k3/nvidia/specialized/low_latency/
+  - vllm/models/kimi_k3/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
+  working_dir: "/vllm-workspace/"
+  commands:
+  # The kernel tests; the TP8 e2e cell skips on four GPUs.
+  - pytest -v -s tests/models/kimi_k3/nvidia/specialized/low_latency
+
+- label: ":nvidia: (4xB200) MiniMax-M3 low_latency"
+  key: minimax-m3-nvidia-low-latency-4xb200
+  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
+  optional: true
+  timeout_in_minutes: 40
+  device: b200-k8s
+  num_devices: 4
+  source_file_dependencies:
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - tests/models/minimax_m3/nvidia/specialized/low_latency/
+  - vllm/models/minimax_m3/
+  - vllm/models/deepseek_v41/
+  - vllm/models/deepseek_v4/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
+  working_dir: "/vllm-workspace/"
+  commands:
+  # The e2e cells run with $MINIMAX_M3_1_FLASH set; otherwise they skip.
+  - pytest -v -s tests/models/minimax_m3/nvidia/specialized/low_latency
+
+- label: ":nvidia: (4xB200) MUSE-Spark low_latency"
+  key: muse-spark-nvidia-low-latency-4xb200
+  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
+  optional: true
+  timeout_in_minutes: 40
+  device: b200-k8s
+  num_devices: 4
+  source_file_dependencies:
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - tests/models/muse_spark/nvidia/specialized/low_latency/
+  - vllm/models/muse_spark/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
+  working_dir: "/vllm-workspace/"
+  commands:
+  # The e2e cell runs with $MUSE_SPARK_OPEN and $MUSE_SPARK_DSPARK set; otherwise it skips.
+  - pytest -v -s tests/models/muse_spark/nvidia/specialized/low_latency
 
 - label: ":nvidia: (4xH100) GLM-5.3-Flash Specialized Decode"
   key: glm5next-mhc-boundary-4xh100
