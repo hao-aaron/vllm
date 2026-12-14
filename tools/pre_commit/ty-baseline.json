@@ -11709,7 +11709,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/qwen4_exp/amd/specialized_decode/mono/common/ops.py": [
+    "vllm/models/qwen4_exp/amd/specialized/mono/kernels/common/ops.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 29,
@@ -11717,7 +11717,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/qwen4_exp/amd/specialized_decode/mono/kernel.py": [
+    "vllm/models/qwen4_exp/amd/specialized/mono/kernels/kernel.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 32,
@@ -11869,7 +11869,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/qwen4_exp/amd/specialized_decode/mono/runner.py": [
+    "vllm/models/qwen4_exp/amd/specialized/mono/kernels/runner.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 23,

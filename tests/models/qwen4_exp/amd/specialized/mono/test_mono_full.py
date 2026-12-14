@@ -23,9 +23,9 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(__file__))
 import test_mono_gdn as G  # noqa: E402
 
-from vllm.models.qwen4_exp.amd.specialized_decode.mono import layout as LY  # noqa: E402
-from vllm.models.qwen4_exp.amd.specialized_decode.mono import packing  # noqa: E402
-from vllm.models.qwen4_exp.amd.specialized_decode.mono.config import (  # noqa: E402
+from vllm.models.qwen4_exp.amd.specialized.mono.kernels import layout as LY  # noqa: E402
+from vllm.models.qwen4_exp.amd.specialized.mono.kernels import packing  # noqa: E402
+from vllm.models.qwen4_exp.amd.specialized.mono.kernels.config import (  # noqa: E402
     EPS,
     HC,
     HC_DIM,
@@ -34,7 +34,7 @@ from vllm.models.qwen4_exp.amd.specialized_decode.mono.config import (  # noqa: 
     N_EXPERTS,
     MonoBuild,
 )
-from vllm.models.qwen4_exp.amd.specialized_decode.mono.runner import (  # noqa: E402
+from vllm.models.qwen4_exp.amd.specialized.mono.kernels.runner import (  # noqa: E402
     MonoRunner,
 )
 

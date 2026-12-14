@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""vLLM side of the Qwen4-35B monokernel (`--monokernel`): the refusals, the
-weight views, the launch plan and the forward of a planned step.
+"""vLLM side of the Qwen4-35B monokernel: the weight views, the launch plan and
+the forward of a planned step (the deployment checks are `supports()`).
 
 A step takes the kernels when it is a pure uniform MTP verify (R requests x
 num_speculative_tokens + 1 rows) or a pure decode step (R x 1) of at most
@@ -50,8 +50,8 @@ logger = init_logger(__name__)
 
 
 def _mono():
-    from vllm.models.qwen4_exp.amd.specialized_decode import mono
-    from vllm.models.qwen4_exp.amd.specialized_decode.mono import (  # noqa: F401
+    from vllm.models.qwen4_exp.amd.specialized.mono import kernels as mono
+    from vllm.models.qwen4_exp.amd.specialized.mono.kernels import (  # noqa: F401
         config,
         layout,
         packing,
@@ -81,78 +81,14 @@ def gdn_groups(layer_types: list[str], ple_layers: set[int]) -> list[list[int]]:
     return groups
 
 
-def unsupported(vllm_config: VllmConfig) -> list[str]:
-    """Why `--monokernel` cannot serve this deployment (empty: it can)."""
-    from vllm.platforms import current_platform
-
-    from .mono import config as C
-    from .mono.common.plan import BLOCKS
-
-    reasons = []
-    pc, mc, cc = (
-        vllm_config.parallel_config,
-        vllm_config.model_config,
-        vllm_config.cache_config,
-    )
-    if not current_platform.is_rocm():
-        reasons.append("not ROCm")
-    else:
-        arch = torch.cuda.get_device_properties(0).gcnArchName
-        if "gfx950" not in arch:
-            reasons.append(f"GPU {arch} (gfx950 only)")
-        cus = torch.cuda.get_device_properties(0).multi_processor_count
-        if cus < BLOCKS:
-            reasons.append(f"{cus} CUs (a launch needs {BLOCKS}, a whole GPU)")
-    try:
-        import flydsl  # noqa: F401
-    except ImportError:
-        reasons.append("FlyDSL is not installed")
-    for what, size in (
-        ("tensor", pc.tensor_parallel_size),
-        ("pipeline", pc.pipeline_parallel_size),
-        ("data", pc.data_parallel_size),
-    ):
-        if size != 1:
-            reasons.append(f"{what} parallel size {size}")
-    if pc.enable_expert_parallel:
-        reasons.append("expert parallelism")
-    if getattr(pc, "use_sequence_parallel_moe", False):
-        reasons.append("sequence-parallel MoE / HC")
-    if getattr(cc, "use_replayssm", False):
-        reasons.append("ReplaySSM")
-    spec = vllm_config.speculative_config
-    if spec is not None:
-        if spec.method != "mtp":
-            reasons.append(f"speculative method {spec.method}")
-        elif spec.num_speculative_tokens + 1 > C.MAX_L:
-            reasons.append(
-                f"{spec.num_speculative_tokens} speculative tokens (at most "
-                f"{C.MAX_L - 1})"
-            )
-    t = mc.hf_text_config
-    shapes = {
-        "hidden_size": C.HIDDEN,
-        "hc_count": C.HC,
-        "hc_lowrank": C.HC_LOWRANK,
-        "linear_num_value_heads": C.GDN_HV,
-        "linear_num_key_heads": C.GDN_HK,
-        "linear_key_head_dim": C.GDN_DK,
-        "linear_value_head_dim": C.GDN_DV,
-        "linear_conv_kernel_dim": C.GDN_CONV_K,
-        "num_experts": C.N_EXPERTS,
-        "num_experts_per_tok": C.TOPK,
-        "moe_intermediate_size": C.MOE_INTER,
-        "shared_expert_intermediate_size": C.MOE_INTER,
-    }
-    for name, want in shapes.items():
-        got = getattr(t, name, None)
-        if got != want:
-            reasons.append(f"{name} {got} (the kernel is built for {want})")
-    if getattr(t, "output_gate_type", "silu") != "sigmoid":
-        reasons.append(f"GDN output gate {getattr(t, 'output_gate_type', None)}")
-    if mc.dtype != torch.bfloat16:
-        reasons.append(f"model dtype {mc.dtype}")
-    return reasons
+def note_engaged(engaged: set, what: str, step: Step) -> None:
+    """Record and log, once per size and mode, a step the launches run (captured
+    graphs log at capture; a replay runs no Python)."""
+    key = (step.nreq, step.ntok, torch.cuda.is_current_stream_capturing())
+    if key not in engaged:
+        engaged.add(key)
+        mode = "captures" if key[2] else "runs"
+        logger.info("Qwen4 monokernel %s %s: %d x %d rows", what, mode, *key[:2])
 
 
 @dataclass
@@ -255,7 +191,7 @@ def routed_experts(experts):
 def moe_format(experts) -> tuple[str | None, str | None]:
     """(format, None) of a layer's routed experts the kernel reads, or (None, why).
     `experts`: the MoE block's FusedMoE / MoERunner."""
-    from .mono import config as C
+    from .kernels import config as C
 
     re_ = routed_experts(experts)
     router = getattr(experts, "router", experts)
@@ -298,7 +234,7 @@ class MonoDecode:
     """The specialized decode of one Qwen4ExpModel."""
 
     def __init__(self, model, vllm_config: VllmConfig):
-        from .mono import config as C
+        from .kernels import config as C
 
         self.model = model
         t = vllm_config.model_config.hf_text_config
@@ -338,6 +274,8 @@ class MonoDecode:
         self.full = False
         self._precompiled = False
         self.vllm_config = vllm_config
+        # (requests, rows each, captured) of the steps the launches ran
+        self.engaged: set[tuple[int, int, bool]] = set()
         self.ple_layers = ple
 
     # ---- load
@@ -606,11 +544,12 @@ class MonoDecode:
     def forward(self, step: Step, input_ids, positions, query_start_loc, ngram_context):
         """The model's forward of a planned step (Qwen4ExpModel.forward without
         pipeline / sequence parallelism or deepstack inputs)."""
+        note_engaged(self.engaged, "decode", step)
         if self.full:
             return self._forward_full(step, input_ids)
         from vllm.forward_context import get_forward_context
 
-        from .mono import packing as P
+        from .kernels import packing as P
 
         model = self.model
         md = get_forward_context().attn_metadata
@@ -1098,7 +1037,7 @@ def full_plan(layer_types: list[str], ple_layers: set[int]) -> list[list[int]]:
 
 def _qsa_reasons(i: int, attn, max_model_len: int) -> list[str]:
     """What the full mode assumes of a loaded QSA layer."""
-    from .mono import layout as LY
+    from .kernels import layout as LY
 
     idx = attn.indexer
     checks = (
@@ -1121,9 +1060,9 @@ def _qsa_reasons(i: int, attn, max_model_len: int) -> list[str]:
 
 def _ple_reasons(i: int, ple) -> list[str]:
     """What the full mode assumes of a loaded PLE block."""
-    from .mono import config as C
-    from .mono import layout as LY
-    from .mono.packing import ple_table
+    from .kernels import config as C
+    from .kernels import layout as LY
+    from .kernels.packing import ple_table
 
     emb = ple.ple_embedding
     w = ple_table(emb.ngram_embedding)
@@ -1190,7 +1129,7 @@ class _QsaGeometry:
 
     def caches(self, attn, md: dict, R: int):
         """(cache row, seq_lens) of QSA layer `attn` this step, or None."""
-        from .mono import layout as LY
+        from .kernels import layout as LY
 
         idx = attn.indexer
         main = md.get(attn.layer_name)
@@ -1269,7 +1208,7 @@ class _TableCache:
         self.captured: set = set()
 
     def get(self, key, build):
-        from .mono import runner
+        from .kernels import runner
 
         got = self.tables.get(key)
         if torch.cuda.is_current_stream_capturing():
@@ -1345,6 +1284,7 @@ class MonoDraft:
         self.h_out = torch.empty(2, C.MAX_T, C.HC_DIM, dtype=torch.bfloat16, device=dev)
         self.x_out = torch.empty(C.MAX_T, C.HIDDEN, dtype=torch.bfloat16, device=dev)
         self._precompiled = False
+        self.engaged: set[tuple[int, int, bool]] = set()
         logger.info("Qwen4 monokernel: the MTP drafter's steps as launches")
 
     def _key(self, R: int, n: int):
@@ -1456,6 +1396,7 @@ class MonoDraft:
     def forward(self, step: Step, hidden_states) -> tuple[torch.Tensor, torch.Tensor]:
         """`Qwen4ExpMultiTokenPredictor.forward` of a planned step: (the sampled
         stream, the multi-stream state)."""
+        note_engaged(self.engaged, "draft", step)
         assert step.tables is not None
         table, out = step.tables
         S = step.nreq * step.ntok
@@ -1468,7 +1409,7 @@ class MonoDraft:
 
 
 def _compile_key(key) -> None:
-    from vllm.models.qwen4_exp.amd.specialized_decode.mono import kernel, runner
+    from vllm.models.qwen4_exp.amd.specialized.mono.kernels import kernel, runner
 
     runner.ensure_writable_flydsl_cache()
     runner.compile_only(kernel.build_qwen4_mono_kernel(key))
@@ -1498,18 +1439,3 @@ def _tensors(v):
     elif isinstance(v, dict):
         for x in v.values():
             yield from _tensors(x)
-
-
-def build_specialized_decode(model, vllm_config: VllmConfig) -> MonoDecode | None:
-    """The model's MonoDecode under `--monokernel` (None without it); raises with
-    every reason the deployment is unsupported."""
-    kc = getattr(vllm_config, "kernel_config", None)
-    if kc is None or not getattr(kc, "monokernel", False):
-        return None
-    reasons = unsupported(vllm_config)
-    if reasons:
-        raise ValueError(
-            "--monokernel (Qwen4-35B specialized decode) does not support: "
-            + "; ".join(reasons)
-        )
-    return MonoDecode(model, vllm_config)
