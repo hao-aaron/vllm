@@ -14,6 +14,8 @@ This gives you the ability to modify the codebase and test your model.
 After you have implemented your model (see [tutorial](basic.md)), put it into the [vllm/model_executor/models](../../../vllm/model_executor/models) directory.
 Then, add your model class to `_VLLM_MODELS` in [vllm/model_executor/models/registry.py](../../../vllm/model_executor/models/registry.py) so that it is automatically registered upon importing vLLM.
 Each entry is `"Architecture": (module, class, ModelInfo(...))`: the [ModelInfo](../../../vllm/models/model_info.py) declares what the class supports (`features` such as `lora`, `pp`, `multimodal`; `tasks`; `kind`; ...), so vLLM never imports the class to find out. `test_registry_imports` in `tests/models/test_registry.py` checks the declaration against the class's interfaces.
+Where platforms declare different facts, the third item maps platforms to declarations (`{"cuda": ModelInfo(...), "rocm": ModelInfo(...)}`; `cuda` covers platforms not named).
+Models with platform-specific implementations or fast paths live in a family package, `vllm/models/<family>/<platform>/`, whose registry entries name that package; the platform folder's `__init__.py` holds plain constants (`SPECIALIZED`, `OPTIONS`, `SUPPORTS`), not a `ModelInfo`. See [Specialized Models](specialized.md).
 Finally, update our [list of supported models](../../models/supported_models.md) to promote your model!
 
 !!! important

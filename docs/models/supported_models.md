@@ -852,7 +852,8 @@ Some models are supported only via the [Transformers modeling backend](#transfor
     draft (it does not take `--quantization-config`), the router and `lm_head`
     stay BF16. It lowers decode step time and frees BF16 weight memory for the KV
     cache. It cannot be combined with LoRA,
-    `--monokernel` or `VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=INT4`/`INT3`.
+    the `mono` specialized implementation (`--specialized-model mono`) or
+    `VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=INT4`/`INT3`.
 
 !!! note
     Both Nemotron Nano architecture names and `NemotronH_Omni_Reasoning_V3` map to

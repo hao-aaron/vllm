@@ -43,6 +43,26 @@ For [generative models](../../models/generative_models.md), there are two levels
 
 For [pooling models](../../models/pooling_models/README.md), we simply check the cosine similarity, as defined in [tests/models/utils.py](../../../tests/models/utils.py).
 
+### Specialized directories
+
+A [specialized directory](specialized.md) needs, in `tests/models/<family>/<platform>/specialized/<name>/` (mirroring its source):
+
+- Unit and kernel tests of what it adds.
+- A `test_e2e.py` calling `check_against_general` from [tests/specialized/e2e.py](../../../tests/specialized/e2e.py). It runs the directory by name and the general model (`--specialized-model off`) one after the other in the same job, so autotuned kernels are comparable, and checks logprob closeness. It also fails unless every rank's target and specialized speculator report through `_fast_path()` that their fast path ran: a fast path that silently doesn't engage still passes accuracy tests.
+
+    ```python
+    from tests.specialized.e2e import check_against_general
+
+
+    def test_matches_general():
+        check_against_general("MY_MODEL_CHECKPOINT", "low_latency")
+    ```
+
+- Rows in [tests/specialized/test_routing_table.py](../../../tests/specialized/test_routing_table.py) for the deployments it accepts and declines.
+- A CI step per deployment it is tested on, naming the directory. Per-PR tests should finish in 15 minutes on one node; longer sweeps run nightly.
+
+`tests/specialized` also checks the rules every directory follows: nothing runs at import, no imports between directories, import-light declarations, and tests that mirror the source.
+
 ### Multi-modal processing
 
 #### Common tests

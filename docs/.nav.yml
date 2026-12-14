@@ -44,6 +44,7 @@ nav:
       - contributing/model/tests.md
       - contributing/model/multimodal.md
       - contributing/model/transcription.md
+      - contributing/model/specialized.md
     - CI: contributing/ci
     - Design Documents:
       - Plugins:
