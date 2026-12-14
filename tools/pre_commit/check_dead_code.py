@@ -8,8 +8,8 @@ and `examples/`) keep shared helpers alive.
 
 Round 1 enforces findings under `vllm/` while excluding:
 - `tests/` (scanned for references, not reported)
-- `vllm/models/**/specialized_decode/`, `vllm/models/**/specialized/` and
-  `vllm/models/**/amd/mono/` (scanned for references, not reported)
+- `vllm/models/**/specialized_decode/` and `vllm/models/**/specialized/`
+  (scanned for references, not reported)
 - `vllm/third_party/` and `**/third_party/` (vendored third-party code)
 
 Pre-existing findings captured when this check was introduced live in
@@ -43,7 +43,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ALLOWLIST_PATH = Path(__file__).resolve().parent / "dead_code_allowlist.txt"
 
 # Round 1 enforcement scope: check `vllm/` while excluding specialized decode
-# / AMD mono kernel trees and vendored third-party code. `tests/` and excluded
+# trees and vendored third-party code. `tests/` and excluded
 # model trees remain part of the `unref` scan so their references still count
 # as uses of shared `vllm/` definitions.
 ENFORCED_PREFIXES: tuple[str, ...] = ("vllm/",)
@@ -51,7 +51,6 @@ EXCLUDED_REPORT_PREFIXES: tuple[str, ...] = ("vllm/third_party/",)
 EXCLUDED_REPORT_SUBPATHS: tuple[str, ...] = (
     "/specialized_decode/",
     "/specialized/",
-    "/amd/mono/",
     "/third_party/",
 )
 
@@ -213,7 +212,7 @@ _REGISTER_DECORATOR_RE = re.compile(
 ALLOWLIST_HEADER = """# Allowlist for tools/pre_commit/check_dead_code.py
 #
 # Pre-existing unused-code findings under `vllm/` (excluding
-# `vllm/models/**/specialized_decode/`, `vllm/models/**/amd/mono/`, and
+# `vllm/models/**/specialized_decode/`, `vllm/models/**/specialized/` and
 # third-party code), captured when the check was first added so the gate
 # starts green. Entries are line-number-independent
 # `<path>:<code>:<qualname>` keys and are meant only to shrink over time.

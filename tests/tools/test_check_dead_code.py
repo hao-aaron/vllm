@@ -35,7 +35,6 @@ def _write(root: Path, rel: str, text: str) -> None:
         ("tests/test_foo.py", False),
         ("vllm/models/glm5next/nvidia/specialized/low_latency/gemm.py", False),
         ("vllm/models/mistral/mistral_large4/amd/specialized_decode/ops.py", False),
-        ("vllm/models/deepseek_v4/amd/mono/attention/device.py", False),
         ("vllm/models/kimi_k3/nvidia/ops/third_party/foo.py", False),
         ("vllm/third_party/pynvml.py", False),
         ("benchmarks/benchmark_serving.py", False),
@@ -289,7 +288,6 @@ def test_load_allowlist_validates_format_and_scope(tmp_path: Path) -> None:
             "vllm/a.py:unused-method:Bad..Name\n"
             "tests/test_a.py:unused-function:out_of_scope\n"
             "vllm/models/foo/nvidia/specialized_decode/bar.py:unused-function:spec\n"
-            "vllm/models/foo/amd/mono/bar.py:unused-function:mono\n"
             "vllm/b.py:invalid-code:bad\n"
             "malformed_line\n"
         ),
@@ -300,7 +298,7 @@ def test_load_allowlist_validates_format_and_scope(tmp_path: Path) -> None:
         "vllm/a.py:unused-function:ok",
         "vllm/a.py:unused-method:MyClass.member",
     }
-    assert len(errors) == 6
+    assert len(errors) == 5
 
 
 def test_repo_allowlist_is_valid_and_sorted() -> None:
