@@ -914,6 +914,7 @@ steps:
   - vllm/models/deepseek_v41/
   - vllm/models/deepseek_v4/
   - vllm/models/common/__init__.py
+  - vllm/models/common/amd/
   - vllm/models/common/ops/
   - vllm/models/model.py
   - vllm/models/model_info.py
