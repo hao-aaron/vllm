@@ -7,7 +7,6 @@ review. Tuning knobs (max_num_seqs) must not change the result."""
 import copy
 import dataclasses
 import importlib
-import sys
 from types import SimpleNamespace as NS
 
 import pytest
@@ -977,7 +976,7 @@ def test_indexer_kv_dtype_resolved():
     assert resolved("LlamaForCausalLM", indexer_kv_dtype="fp8") is None
 
 
-def test_ranks_take_first_candidate_all_accept(monkeypatch):
+def test_ranks_take_first_candidate_all_accept(monkeypatch, tmp_path):
     # Every rank runs each candidate's supports(); a decline on any rank (a
     # raise included) falls through to the next candidate, and a named
     # directory that a rank declines fails startup naming that rank. The
@@ -1033,10 +1032,17 @@ def test_ranks_take_first_candidate_all_accept(monkeypatch):
     other_rank[1] = 1
     assert agree() == ""
 
-    general, general_why = "fam.nvidia", []
-    monkeypatch.setitem(sys.modules, general, NS(SUPPORTS=lambda cfg: general_why))
+    # A family with SUPPORTS and no SPECIALIZED, found the way routing finds it.
+    (tmp_path / "fam" / "nvidia").mkdir(parents=True)
+    (tmp_path / "fam" / "__init__.py").touch()
+    (tmp_path / "fam" / "nvidia" / "__init__.py").write_text(
+        "WHY = []\n\n\ndef SUPPORTS(cfg):\n    return WHY\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(_routing, "platform_folder", lambda: "nvidia")
-    monkeypatch.setattr(_routing, "general_candidate", lambda fam, folder: general)
+    general = _routing.general_candidate("fam", "nvidia")
+    assert general == "fam.nvidia"
+    general_why = importlib.import_module(general).WHY
     off = NS(specialized_model="off", architectures=["Arch"])
     assert _routing.route(NS(model_config=off)).candidates == [general]
     assert agree(candidates=[*names, general]) == ""

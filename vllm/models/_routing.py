@@ -139,7 +139,9 @@ def _folder(family: str, folder: str) -> Any:
     for root in roots or ():
         init = Path(root, folder, "__init__.py")
         if init.is_file() and re.search(
-            r"^(?:def\s+)?(SPECIALIZED|OPTIONS|SUPPORTS)\b", init.read_text(), re.M
+            r"^(?:def\s+)?(SPECIALIZED|OPTIONS|SUPPORTS)\b|^from .*\bSUPPORTS\b",
+            init.read_text(),
+            re.M,
         ):
             return importlib.import_module(f"{family}.{folder}")
     return None
@@ -662,8 +664,9 @@ def recheck(vllm_config: "VllmConfig", what: str) -> None:
         return
     cfg = route_config(vllm_config, torch.accelerator.current_device_index())
     if why := reasons(choice, cfg):
+        name = "the general model" if _is_general(choice) else choice
         raise ValueError(
-            f"{choice} declines after a worker changed {what}: {'; '.join(why)}"
+            f"{name} declines after a worker changed {what}: {'; '.join(why)}"
         )
 
 

@@ -76,6 +76,10 @@ def declares_supports(platform_init: Path) -> bool:
     for node in ast.parse(platform_init.read_text()).body:
         if isinstance(node, ast.FunctionDef) and node.name == "SUPPORTS":
             return True
+        if isinstance(node, ast.ImportFrom) and any(
+            (a.asname or a.name) == "SUPPORTS" for a in node.names
+        ):
+            return True
         if isinstance(node, ast.Assign | ast.AnnAssign) and any(
             getattr(t, "id", None) == "SUPPORTS"
             for t in getattr(node, "targets", [getattr(node, "target", None)])
