@@ -116,7 +116,8 @@ class ModelInfo:
     # Directory: architecture -> "module:Class" built instead of the general class.
     replaces: Mapping[str, str] = field(default_factory=dict, hash=False)
     # Directory: reasons to decline a deployment; empty accepts. Runs once per
-    # rank with every field filled.
+    # rank with every field filled. A general model's is its platform folder's
+    # `SUPPORTS` (absent: it accepts).
     supports: Callable[[DeploymentConfig], list[str]] | None = None
     # Directory: False means `auto` skips it; it runs only when named.
     default_on: bool = False

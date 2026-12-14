@@ -62,6 +62,6 @@ Read the relevant guide before changing code in its area. If it conflicts with t
 - **Offloading connector (`vllm/distributed/kv_transfer/kv_connector/v1/offloading/`, `vllm/distributed/kv_transfer/kv_connector/v1/offloading_connector.py`)**: [`vllm/distributed/kv_transfer/kv_connector/v1/offloading/AGENTS.md`](vllm/distributed/kv_transfer/kv_connector/v1/offloading/AGENTS.md)
 - **Output parsing**: [`vllm/parser/`](vllm/parser/AGENTS.md), [`vllm/reasoning/`](vllm/reasoning/AGENTS.md), [`vllm/tool_parsers/`](vllm/tool_parsers/AGENTS.md)
 - **Model Runner V2**: [development philosophy](docs/design/model_runner_v2.md#development-philosophy)
-- **Model implementations**: [model guide](docs/contributing/model/basic.md); some models have their own `AGENTS.md` (e.g. `specialized_decode/`)
+- **Model implementations**: [model guide](docs/contributing/model/basic.md), [`vllm/models/AGENTS.md`](vllm/models/AGENTS.md); some models have their own `AGENTS.md` (e.g. `specialized_decode/`)
 - **Security**: [`SECURITY.md`](SECURITY.md), [`docs/usage/security.md`](docs/usage/security.md), and the [`review-vllm-security`](.agents/skills/review-vllm-security/SKILL.md) skill
 - **Editing agent instructions**: [`docs/contributing/editing-agent-instructions.md`](docs/contributing/editing-agent-instructions.md)

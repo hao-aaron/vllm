@@ -6,6 +6,7 @@ review. Tuning knobs (max_num_seqs) must not change the result."""
 
 import dataclasses
 import importlib
+import sys
 from types import SimpleNamespace as NS
 
 import pytest
@@ -80,9 +81,10 @@ def _base() -> DeploymentConfig:
 
 
 def _route(family: str, cfg: DeploymentConfig, pinned: bool) -> tuple[str, list[str]]:
-    """The first directory the engine keeps and `supports()` accepts, or the
-    general model; and every reason the directories considered gave."""
-    from vllm.models._routing import candidates, dropped, reasons
+    """The first directory the engine keeps and `supports()` accepts, else the
+    general model unless its `SUPPORTS` declines ("none"); and every reason the
+    candidates considered gave."""
+    from vllm.models._routing import candidates, dropped, general_candidate, reasons
 
     why: list[str] = []
     for name in candidates(family, "nvidia"):
@@ -92,6 +94,9 @@ def _route(family: str, cfg: DeploymentConfig, pinned: bool) -> tuple[str, list[
             return name.rsplit(".", 1)[-1], why
         else:
             why += found
+    general = None if pinned else general_candidate(family, "nvidia")
+    if general and (found := reasons(general, cfg)):
+        return "none", why + found
     return "general", why
 
 
@@ -100,7 +105,8 @@ _HOPPER = {
     "libraries": {"nvidia-cutlass-dsl": "4.3.0", "tilelang": "0.1"},
 }
 # (family, label, DeploymentConfig overrides, settings overrides, pinned) -> choice;
-# "general: <text>" also requires a decline reason containing <text>.
+# "general: <text>" also requires a decline reason containing <text>; "none":
+# the general model declines too, so startup fails.
 TABLE = [
     (GLM, "base", {}, {}, False, "low_latency"),
     (GLM, "gb300", {"arch": "sm103"}, {}, False, "low_latency"),
@@ -335,7 +341,9 @@ def test_indexer_kv_dtype_resolved():
 def test_ranks_take_first_candidate_all_accept(monkeypatch):
     # Every rank runs each candidate's supports(); a decline on any rank (a
     # raise included) falls through to the next candidate, and a named
-    # directory that a rank declines fails startup naming that rank.
+    # directory that a rank declines fails startup naming that rank. The
+    # general model's SUPPORTS is the last candidate: its decline fails startup
+    # with every candidate's reasons, also under `off`.
     from vllm.models import _routing
 
     assert _routing._matches_pin(GLM_LL, "nvidia/specialized/low_latency")
@@ -349,7 +357,7 @@ def test_ranks_take_first_candidate_all_accept(monkeypatch):
     )
     infos = {"fam.nvidia.specialized.a": accept, "fam.nvidia.specialized.b": accept}
     names = list(infos)
-    other_rank = [2, 2]  # rank 1's vote per candidate; 2 (world size) accepts
+    other_rank = [2, 2, 2]  # rank 1's vote per candidate; 2 (world size) accepts
     monkeypatch.setattr(_routing, "_info", infos.__getitem__)
     monkeypatch.setattr(_routing, "family_of", lambda mc: "fam")
     monkeypatch.setattr(_routing, "route_config", lambda cfg, device: _base())
@@ -385,6 +393,25 @@ def test_ranks_take_first_candidate_all_accept(monkeypatch):
         agree("a", names[:1])
     other_rank[1] = 1
     assert agree() == ""
+
+    general, general_why = "fam.nvidia", []
+    monkeypatch.setitem(sys.modules, general, NS(SUPPORTS=lambda cfg: general_why))
+    monkeypatch.setattr(_routing, "platform_folder", lambda: "nvidia")
+    monkeypatch.setattr(_routing, "general_candidate", lambda fam, folder: general)
+    off = NS(specialized_model="off", architectures=["Arch"])
+    assert _routing.route(NS(model_config=off)).candidates == [general]
+    assert agree(candidates=[*names, general]) == ""
+    general_why.append("LoRA on sm80")
+    with pytest.raises(
+        ValueError, match="b: declined on rank 1; see its log; general: LoRA on sm80$"
+    ):
+        agree(candidates=[*names, general])
+    with pytest.raises(ValueError, match="nothing runs this deployment: general: LoRA"):
+        agree("off", [general])
+    general_why.clear()
+    other_rank[2] = 1
+    with pytest.raises(ValueError, match="general: declined on rank 1"):
+        agree(candidates=[*names, general])
 
 
 def test_model_options(monkeypatch):

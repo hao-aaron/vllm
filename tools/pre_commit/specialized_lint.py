@@ -71,6 +71,19 @@ def declared(platform_init: Path) -> list[str]:
     return []
 
 
+def declares_supports(platform_init: Path) -> bool:
+    """Whether a platform folder declares the general model's `SUPPORTS`."""
+    for node in ast.parse(platform_init.read_text()).body:
+        if isinstance(node, ast.FunctionDef) and node.name == "SUPPORTS":
+            return True
+        if isinstance(node, ast.Assign | ast.AnnAssign) and any(
+            getattr(t, "id", None) == "SUPPORTS"
+            for t in getattr(node, "targets", [getattr(node, "target", None)])
+        ):
+            return True
+    return False
+
+
 def directories() -> list[Path]:
     """Every directory a platform folder lists in its `SPECIALIZED`."""
     out = []
