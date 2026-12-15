@@ -7,11 +7,11 @@ import os
 
 import pytest
 
-from tests.specialized.e2e import check_against_general
+from tests.specialized.e2e import check_scored_by_general
 
 
 @pytest.mark.parametrize("spec", ["nospec", "dspark7"])
-def test_matches_general(spec, monkeypatch):
+def test_scored_by_general(spec, monkeypatch):
     for name in ("", "_MOE", "_MLA", "_FP4BMM"):
         monkeypatch.setenv(f"VLLM_ROCM_USE_AITER{name}", "1")
     kwargs = {}
@@ -25,7 +25,7 @@ def test_matches_general(spec, monkeypatch):
             "num_speculative_tokens": 7,
             "attention_backend": "ROCM_AITER_MLA",
         }
-    check_against_general(
+    check_scored_by_general(
         "VLLM_TEST_KIMI_K3",
         "low_latency",
         tensor_parallel_size=8,

@@ -8,7 +8,7 @@ import tempfile
 
 import pytest
 
-from tests.specialized.e2e import check_against_general
+from tests.specialized.e2e import check_scored_by_general
 
 ENV = {
     "VLLM_ROCM_USE_AITER": "1",
@@ -31,7 +31,7 @@ def _env(monkeypatch):
 
 
 @pytest.mark.parametrize("spec", [False, True], ids=["nospec", "dspark7"])
-def test_matches_general(spec):
+def test_scored_by_general(spec):
     extra = {}
     if spec:
         draft = os.environ.get("MINIMAX_M3_1_FLASH_DSPARK")
@@ -42,7 +42,7 @@ def test_matches_general(spec):
             "model": draft,
             "num_speculative_tokens": 7,
         }
-    check_against_general("MINIMAX_M3_1_FLASH", "mono", **ENGINE, **extra)
+    check_scored_by_general("MINIMAX_M3_1_FLASH", "mono", **ENGINE, **extra)
 
 
 def _gfx950_x4() -> bool:

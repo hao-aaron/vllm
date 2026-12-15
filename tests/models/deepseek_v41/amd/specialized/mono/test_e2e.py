@@ -5,7 +5,7 @@ MI325X), with and without its DSpark draft."""
 
 import pytest
 
-from tests.specialized.e2e import check_against_general
+from tests.specialized.e2e import check_scored_by_general
 from vllm.platforms import current_platform
 
 
@@ -15,7 +15,7 @@ from vllm.platforms import current_platform
     ids=["nospec", "dspark5"],
 )
 @pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm directory")
-def test_matches_general(monkeypatch, spec):
+def test_scored_by_general(monkeypatch, spec):
     from vllm.platforms.rocm import on_gfx942
 
     monkeypatch.setenv("VLLM_ROCM_USE_AITER", "1")
@@ -31,7 +31,7 @@ def test_matches_general(monkeypatch, spec):
             },
             block_size=128,
         )
-    check_against_general(
+    check_scored_by_general(
         "DEEPSEEK_V4_1_FLASH",
         "mono",
         tensor_parallel_size=4,
