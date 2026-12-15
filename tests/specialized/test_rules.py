@@ -227,9 +227,16 @@ def test_tests_mirror_source(directory):
     assert "check_scored_by_general" in called, (
         f"{e2e} must call tests/specialized/e2e.py:check_scored_by_general"
     )
-    literals = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)}
+    methods = {
+        v.value
+        for d in ast.walk(tree)
+        if isinstance(d, ast.Dict)
+        for k, v in zip(d.keys, d.values)
+        if isinstance(k, ast.Constant) and k.value == "method"
+        if isinstance(v, ast.Constant)
+    }
     info = importlib.import_module(_lint.module_of(directory / "__init__.py"))
-    untested = set(info.MODEL_INFO.speculators) - literals
+    untested = set(info.MODEL_INFO.speculators) - methods
     assert not untested, f"{e2e} has no cell for speculation {sorted(untested)}"
     # Nothing outside a directory (and its tests) imports into it.
     module = _lint.module_of(directory / "__init__.py")
