@@ -82,6 +82,7 @@ _TEXT_GENERATION_MODELS = {
     "BailingMoeV2_5ForCausalLM": ("bailing_moe_linear", "BailingMoeV25ForCausalLM"),
     "BailingMoeV3ForCausalLM": ("bailing_moe_v3", "BailingMoeV3ForCausalLM"),
     "BeamForCausalLM": ("vllm.models.beam", "BeamForCausalLM"),
+    "Bienenelfe1ForCausalLM": ("bienenelfe1", "Bienenelfe1ForCausalLM"),
     "BloomForCausalLM": ("bloom", "BloomForCausalLM"),
     "ChatGLMModel": ("chatglm", "ChatGLMForCausalLM"),
     "ChatGLMForConditionalGeneration": ("chatglm", "ChatGLMForCausalLM"),

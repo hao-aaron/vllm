@@ -447,6 +447,8 @@ REFIT_CASES = [
     # TRT-LLM MXFP4 permute indices)
     RefitCase("gpt-oss", "mxfp4", GPT_OSS, engine=TRTLLM_MOE, sleep=True),
     RefitCase("nemotron-h", "bf16", "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16"),
+    # logit-space routing bias, 64x64 FP8 blocks
+    RefitCase("bienenelfe1", "fp8-block", "Aleph-Alpha/Bienenelfe-Mini", marks=NIGHTLY),
     # two GPUs
     *(
         RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8, parallel)

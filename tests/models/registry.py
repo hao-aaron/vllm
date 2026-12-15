@@ -234,6 +234,12 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
         # Include MoE in the reduced one-layer initialization test.
         hf_overrides={"mlp_layer_types": ["sparse"]},
     ),
+    "Bienenelfe1ForCausalLM": _HfExamplesInfo(
+        "Aleph-Alpha/Bienenelfe-Mini",
+        extras={"base": "Aleph-Alpha/Bienenelfe-Mini-Base"},
+        min_transformers_version="5.28.0",
+        transformers_version_reason={"hf": "Bienenelfe1 is only on Transformers main"},
+    ),
     "BloomForCausalLM": _HfExamplesInfo(
         "bigscience/bloom-560m", {"1b": "bigscience/bloomz-1b1"}
     ),

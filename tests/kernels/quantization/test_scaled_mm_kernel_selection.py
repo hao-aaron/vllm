@@ -27,6 +27,7 @@ from vllm.model_executor.kernels.linear import (
     HummingFp8LinearKernel,
     Int8LinearKernel,
     Int8LinearLayerConfig,
+    MarlinFp8LinearKernel,
     TritonInt8LinearKernel,
     XPUFp8BlockLinearKernel,
     XPUFp8W8A16BlockLinearKernel,
@@ -40,6 +41,8 @@ from vllm.model_executor.kernels.linear import (
 )
 from vllm.model_executor.layers.quantization.utils.humming import prioritize_humming
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
+    GroupShape,
+    create_fp8_quant_key,
     kFp8Dynamic128Sym,
     kFp8Static128BlockSym,
     kFp8StaticTensorSym,
@@ -218,6 +221,19 @@ def test_cutlass_fp8_block_kernel_can_implement_shapes(
     )
     can_impl, _ = CutlassFp8BlockLinearKernel.can_implement(config)
     assert can_impl is expected
+
+
+@pytest.mark.parametrize("block, expected", [(128, True), (64, False)])
+def test_marlin_fp8_block_kernel_only_claims_128_blocks(block, expected):
+    """Marlin treats other block shapes as per-channel and fails to load them."""
+    config = Fp8LinearLayerConfig(
+        weight_quant_key=create_fp8_quant_key(True, GroupShape(block, block)),
+        activation_quant_key=create_fp8_quant_key(False, GroupShape(1, block)),
+        weight_shape=(1024, 1024),
+        input_dtype=torch.bfloat16,
+        out_dtype=torch.bfloat16,
+    )
+    assert MarlinFp8LinearKernel.can_implement(config)[0] is expected
 
 
 def _make_compressed_tensors_per_tensor_int8_scheme():

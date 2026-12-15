@@ -151,6 +151,7 @@ steps:
   - vllm/model_executor/parameter.py
   - vllm/model_executor/utils.py
   - vllm/model_executor/models/utils.py
+  - vllm/model_executor/models/bienenelfe1.py
   - vllm/model_executor/models/deepseek_v2.py
   - vllm/model_executor/models/gpt_oss.py
   - vllm/model_executor/models/llama.py
