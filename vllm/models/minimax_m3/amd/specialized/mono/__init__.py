@@ -105,7 +105,7 @@ MODEL_INFO = ModelInfo(
     supports=supports,
     # Multimodal prefill runs the general layers; the kernels take input embeds.
     features={"multimodal", "prompt_embeds", "kv_transfer"},
-    # Was behind --monokernel: runs only when named.
+    # Off by default: runs only when named.
     default_on=False,
     speculators={"dspark": "speculator:MonoDSpark"},
     options=Options,

@@ -1915,11 +1915,9 @@ def _refuse_old_switches(vllm_config: VllmConfig) -> None:
     """The removed in-place switches fail startup naming their replacements."""
     extra = vllm_config.additional_config
     keys = {"decode_backend", "minimax_m3_monokernel"}
-    if vllm_config.kernel_config.monokernel or (
-        isinstance(extra, dict) and keys & extra.keys()
-    ):
+    if isinstance(extra, dict) and keys & extra.keys():
         raise ValueError(
-            "MiniMax-M3 on ROCm: --monokernel, additional_config decode_backend and "
+            "MiniMax-M3 on ROCm: additional_config decode_backend and "
             "minimax_m3_monokernel are replaced by --specialized-model "
             "{mono,ffn_launch} and --model-options '{\"kernels\": [...]}'"
         )

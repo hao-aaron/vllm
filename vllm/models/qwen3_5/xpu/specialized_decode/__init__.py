@@ -11,7 +11,8 @@ MAX_ROUTED_ROWS = 512
 
 
 def is_requested(vllm_config) -> bool:
-    """Select the optional provider through the existing additional-config API."""
+    """Select the optional provider through the existing additional-config API.
+    XPU-only: this reads `decode_backend` itself; no shared config resolves it."""
     extra = vllm_config.additional_config
     backend = extra.get("decode_backend", "auto") if isinstance(extra, dict) else "auto"
     if backend not in ("auto", "latency_specialized"):

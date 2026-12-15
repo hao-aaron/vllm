@@ -434,7 +434,7 @@ guide: |
     It serves the verify step of one request (1 + 7 draft tokens) under FULL CUDA graphs and needs adaptive
     verification off, which the method sets. 1.53x single-stream decode at
     TP8 + EP8 ([#64077](https://github.com/vllm-project/vllm/pull/64077)).
-  - **MI355X, MXFP4** (`--monokernel`): TP8 with expert parallelism and a bf16
+  - **MI355X, MXFP4** (`--specialized-model mono`): TP8 with expert parallelism and a bf16
     KV cache. It runs decoder layers 1-60 of the DSpark verify steps of 1 to
     16 requests as persistent FlyDSL launches: one launch a layer for one or
     two requests, three for 3-16 requests, with the verify attention fused
