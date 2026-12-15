@@ -7,15 +7,15 @@ import os
 
 import pytest
 
-from tests.specialized.e2e import check_against_general
+from tests.specialized.e2e import check_scored_by_general
 
 
-def test_matches_general():
+def test_scored_by_general():
     # Runs only with its DSpark draft; both arms get the settings it requires.
     draft = os.environ.get("MUSE_SPARK_DSPARK")
     if not draft:
         pytest.skip("needs $MUSE_SPARK_DSPARK pointing at the DSpark draft")
-    check_against_general(
+    check_scored_by_general(
         "MUSE_SPARK_OPEN",
         "low_latency",
         enable_expert_parallel=True,

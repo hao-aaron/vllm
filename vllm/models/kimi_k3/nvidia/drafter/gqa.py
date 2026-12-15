@@ -32,8 +32,6 @@ from vllm.models.common.ops.fused_allreduce_rms_norm import fused_allreduce_rms_
 from .linears import DraftGemm
 from .model import EMBED_ROWS, _gathered_linear, _prepared_embedding
 
-DRAFT_ARCH = "Qwen3DSparkModel"
-
 
 @ignore_torch_compile
 class SpecializedQwen3DSparkModel(Qwen3DSparkModel):
