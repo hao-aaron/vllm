@@ -111,6 +111,34 @@ This method should load the weights from the HuggingFace's checkpoint file and a
 
 See [this page](registration.md) for instructions on how to register your new model to be used by vLLM.
 
+## Model hooks
+
+The model runner keeps per-step state for every model according to its kind (default, hybrid, encoder-decoder, encoder-only), and most models need nothing more. A model that needs its own run-time state or setup inherits [`Model`](../../../vllm/models/model.py) and overrides only the hooks it needs, calling `super()` to keep core's default:
+
+```python
+from vllm.models.model import Model
+
+
+class MyModelForCausalLM(Model, SupportsPP):
+    def warmup(self) -> None:
+        super().warmup()
+        self.positions_buf = torch.zeros(self.max_num_tokens, dtype=torch.int64, device=self.device)
+```
+
+Put each piece of setup in the hook that matches its lifetime:
+
+| Work | Hook |
+| --- | --- |
+| Copies and re-layouts built only from weights | `process_weights_after_loading()`; reruns on weight reload into the same buffers, under the loader's default dtype (give new tensors an explicit dtype) |
+| Per-batch buffers (sized by `max_num_reqs`, `max_num_tokens`), JIT compilation, autotuning, runtimes, buffers shared with other GPUs | `warmup()`: once, before memory profiling, so the memory is counted |
+| Views of the KV cache | `initialize_kv_cache(kv_cache_config, block_tables)` |
+| Warmups that need the real KV cache or full engine steps | `warmup_kernels(run)`, before CUDA graph capture |
+| Extra process groups | `__init__`, identically on every rank |
+
+Per-step hooks (`prepare_inputs`, `prepare_attn`, `add_request`, `postprocess_state`, ...) keep the runner's signatures; name every parameter instead of forwarding `*args`/`**kwargs`, so the signature check in `tests/models/test_registry.py` catches a stale override. Read step metadata (attention metadata, slot mappings) from the forward context inside `forward` rather than storing it from a hook. A multimodal wrapper needs no hooks: core calls those of its language model, which the wrapper's `forward` and `compute_logits` must call.
+
+A model's own settings are an options dataclass read with `vllm.models.model.options(vllm_config, MyOptions)` and set with `--model-options`, rather than environment variables or config fields. To add a fast path for particular deployments, see [Specialized Models](specialized.md).
+
 ## Frequently Asked Questions
 
 ### How to support models with interleaving sliding windows?

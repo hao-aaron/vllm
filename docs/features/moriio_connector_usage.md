@@ -146,7 +146,7 @@ Hybrid READ transfers every attention group, so drafters that share the target's
 
 ### Kimi-K3 specialized decode
 
-Kimi-K3 on MI355X supports its low-latency decode on built-in MoRIIO READ and WRITE consumers. Set `--specialized-model low_latency` on the consumer and keep the producer on the general model (the default).
+Kimi-K3 on MI355X supports specialized decode on built-in MoRIIO READ and WRITE consumers. Set `--specialized-model low_latency` on the consumer and keep the producer on the default `--specialized-model auto`; see [Specialized Models](../configuration/specialized_models.md).
 
 Use matching transfer modes and cache layouts. See [supported deployments](https://github.com/vllm-project/vllm/blob/main/vllm/models/kimi_k3/amd/specialized/low_latency/README.md#supported-deployments) for the hardware, state dtype, and execution requirements.
 

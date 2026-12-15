@@ -43,6 +43,30 @@ For [generative models](../../models/generative_models.md), there are two levels
 
 For [pooling models](../../models/pooling_models/README.md), we simply check the cosine similarity, as defined in [tests/models/utils.py](../../../tests/models/utils.py).
 
+### Specialized directories
+
+A [specialized directory](specialized.md) needs, in `tests/models/<family>/<platform>/specialized/<name>/` (mirroring its source):
+
+- Unit and kernel tests of what it adds.
+- A `test_e2e.py` calling `check_scored_by_general` from [tests/specialized/e2e.py](../../../tests/specialized/e2e.py) for every deployment its recipe and tests declare, one cell per speculation method it lists. The directory, run by name, generates greedily over a fixed prompt set (64+ prompts of up to 256 tokens with staggered lengths so every captured decode size runs, ~2k and ~8k token prompts prefilled alongside decodes, single requests, a prefix-cache hit) and records its top-20 logprobs per step. The general model (`--specialized-model off`, same job and node) then scores exactly those tokens in one prefill (`prompt_logprob_token_ids`, teacher forcing), so both sides see the same prefix at every position. Per position it checks for gross errors (the chosen token's general logprob within a margin of the general model's best, so near-ties pass) and bounds numerical error (mean and p99 of the top-k KL and of the chosen token's logprob difference); with speculation, the acceptance length must not drop below the general speculator's by more than a margin. Thresholds are calibrated from the general model against itself under another valid setting; a family may pass its own `Thresholds` (a review item). It also fails unless every rank's target and specialized speculator report through `_fast_path()` that their fast path ran: a fast path that silently doesn't engage still passes accuracy tests.
+
+    ```python
+    from tests.specialized.e2e import check_scored_by_general
+
+
+    @pytest.mark.parametrize("spec", [None, {"method": "mtp", "num_speculative_tokens": 3}])
+    def test_scored_by_general(spec):
+        check_scored_by_general(
+            "MY_MODEL_CHECKPOINT", "low_latency",
+            **({"speculative_config": spec} if spec else {}),
+        )
+    ```
+
+- Rows in [tests/specialized/test_routing_table.py](../../../tests/specialized/test_routing_table.py) for the deployments it accepts and declines.
+- A CI step running its tests, and a non-optional (per-PR) one running `test_e2e.py`. `tools/pre_commit/check_specialized_ci.py` (a pre-commit hook) computes the directory's imports under `vllm/models/` plus its family's general model and the core surface, and names the paths the step's `source_file_dependencies` miss. Per-PR tests should finish in 15 minutes on one node; longer sweeps run nightly.
+
+`tests/specialized` also checks the rules every directory follows: nothing runs at import, no imports between directories, import-light declarations, `_fast_path()` on the classes it declares, and tests that mirror the source.
+
 ### Multi-modal processing
 
 #### Common tests
