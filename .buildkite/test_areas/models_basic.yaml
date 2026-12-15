@@ -995,8 +995,6 @@ steps:
 - label: ":nvidia: (4xB200) GLM-5.3-Flash Specialized Decode"
   key: glm5next-nvidia-specialized-decode-4xb200
   automatic_shard: true
-  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
-  optional: true
   timeout_in_minutes: 40
   device: b200-k8s
   num_devices: 4
