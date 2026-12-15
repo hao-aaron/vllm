@@ -40,6 +40,7 @@ from vllm.model_executor.layers.fused_moe.experts.trtllm_mxfp4_moe import (
     TrtLlmMxfp4Mxfp8ExpertsModular,
 )
 from vllm.model_executor.layers.fused_moe.utils import fi_moe_largest_bucket
+from vllm.models.ergo.nvidia.moe import ErgoMLP, ErgoMoE
 from vllm.models.muse_spark.nvidia.fused.cutedsl.attention.kv_format import (  # noqa: E501
     KvQuant,
 )
@@ -57,7 +58,6 @@ from vllm.platforms import current_platform
 from vllm.utils.torch_utils import aux_stream
 from vllm.v1.attention.backends.flashinfer import FlashInferTrtllmAPIDecode
 
-from ..moe import ErgoMLP, ErgoMoE
 from . import MAX_TOKENS, DecodeConfig
 from . import qkv_front as qf
 from . import swa_attention as swa
@@ -71,7 +71,8 @@ ROUTING_TILE = 8
 
 # Small-M package GEMM tactic (splits, K per warp, accumulators) of the
 # [1024, 8192] shared expert up projection at TP8, picked by microbenchmark
-# at 9 rows.
+# at 9 rows. A pure constructor:
+# specialized-lint: import-time ok
 SHARED_UP = UnpoolerShape(2, 512, 1, OPROJ.token_tile)
 
 
@@ -255,6 +256,8 @@ class SpecializedDecode:
             for i, layer in enumerate(layers)
         )
         self.logged: set[str] = set()
+        # Step sizes the executor captured, for `_fast_path()`.
+        self.ran: set[int] = set()
         torch.accelerator.synchronize(self.device)
         logger.info(
             "Ergo specialized decode built: TP%d, %d layers, %d tokens per step",
@@ -319,6 +322,8 @@ class SpecializedDecode:
         outcome = f"stock forward ({fallback})" if fallback else "specialized decode"
         message = f"Ergo decode graph for {b} tokens: {outcome}"
         self.log_once(message)
+        if fallback is None:
+            self.ran.add(b)
         return fallback is None
 
     def log_once(self, message: str) -> None:

@@ -5,14 +5,11 @@
 
 from vllm.model_executor.models.qwen3_dspark import Qwen3DSparkForCausalLM
 from vllm.models.kimi_k3.nvidia.drafter import linears
-from vllm.models.kimi_k3.nvidia.drafter.gqa import (
-    DRAFT_ARCH,
-    SpecializedQwen3DSparkForCausalLM,
-)
+from vllm.models.kimi_k3.nvidia.drafter.gqa import SpecializedQwen3DSparkForCausalLM
 
 from . import comm, markov
 
-__all__ = ["DRAFT_ARCH", "ErgoQwen3DSparkForCausalLM"]
+__all__ = ["ErgoQwen3DSparkForCausalLM"]
 
 
 class ErgoQwen3DSparkForCausalLM(SpecializedQwen3DSparkForCausalLM):
@@ -40,6 +37,7 @@ class ErgoQwen3DSparkForCausalLM(SpecializedQwen3DSparkForCausalLM):
                 backbone.fc.comm = drafter_comm
             self._drafter_comm = drafter_comm
             backbone._comm, backbone._tp = drafter_comm, tp
+        self._draft_gemms = n
         init_logger(__name__).info_once(
             "Ergo GQA DSpark drafter: %d linears on DraftGemm, collectives %s",
             n,

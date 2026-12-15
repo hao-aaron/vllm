@@ -214,16 +214,23 @@ def test_tests_mirror_source(directory):
     rel = directory.relative_to(_lint.VLLM_ROOT)
     tests = TESTS / rel
     assert any(tests.glob("test_*.py")), f"no tests under {tests}"
-    # An e2e test checks the fast path engaged on every rank.
+    # test_e2e.py scores the directory with the general model (checking its
+    # fast path ran), with a cell per declared speculation method.
+    e2e = tests / "test_e2e.py"
+    assert e2e.exists(), f"no {e2e}"
+    tree = ast.parse(e2e.read_text())
     called = {
         n.func.id
-        for f in tests.glob("test_*.py")
-        for n in ast.walk(ast.parse(f.read_text()))
+        for n in ast.walk(tree)
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
     }
-    assert called & {"check_against_general", "check_fast_path"}, (
-        f"no test under {tests} calls tests/specialized/e2e.py:check_fast_path"
+    assert "check_scored_by_general" in called, (
+        f"{e2e} must call tests/specialized/e2e.py:check_scored_by_general"
     )
+    literals = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)}
+    info = importlib.import_module(_lint.module_of(directory / "__init__.py"))
+    untested = set(info.MODEL_INFO.speculators) - literals
+    assert not untested, f"{e2e} has no cell for speculation {sorted(untested)}"
     # Nothing outside a directory (and its tests) imports into it.
     module = _lint.module_of(directory / "__init__.py")
     out = subprocess.run(

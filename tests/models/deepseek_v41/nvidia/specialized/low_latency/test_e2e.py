@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """DeepSeek-V4.1 low_latency against the general model (TP4 with DSpark, SM103)."""
 
-from tests.specialized.e2e import check_against_general
+from tests.specialized.e2e import check_scored_by_general
 
 
-def test_matches_general():
+def test_scored_by_general():
     # The preset's flags, typed so the general run gets them too.
-    check_against_general(
+    check_scored_by_general(
         "DSV41_FLASH",
         "low_latency",
         tokenizer_mode="deepseek_v41",

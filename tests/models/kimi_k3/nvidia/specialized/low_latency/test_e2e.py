@@ -4,11 +4,11 @@
 
 import os
 
-from tests.specialized.e2e import check_against_general
+from tests.specialized.e2e import check_scored_by_general
 
 
-def test_matches_general():
-    check_against_general(
+def test_scored_by_general():
+    check_scored_by_general(
         "KIMI_K3_1_PRO",
         "low_latency",
         tensor_parallel_size=int(os.environ.get("KIMI_K3_1_PRO_TP", "8")),
