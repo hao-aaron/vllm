@@ -4,7 +4,7 @@
 
 import pytest
 
-from tests.specialized.e2e import check_against_general
+from tests.specialized.e2e import check_scored_by_general
 
 
 @pytest.mark.parametrize(
@@ -12,9 +12,9 @@ from tests.specialized.e2e import check_against_general
     [None, {"method": "mtp", "num_speculative_tokens": 3}],
     ids=["nospec", "mtp3"],
 )
-def test_matches_general(spec, monkeypatch):
+def test_scored_by_general(spec, monkeypatch):
     monkeypatch.setenv("VLLM_ROCM_USE_AITER", "1")
-    check_against_general(
+    check_scored_by_general(
         "QWEN4_35B_A3B",
         "mono",
         tensor_parallel_size=1,

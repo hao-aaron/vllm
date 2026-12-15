@@ -8,7 +8,13 @@ import tempfile
 
 import pytest
 
-from tests.specialized.e2e import check_against_general
+from tests.specialized.e2e import Thresholds, check_scored_by_general
+
+# The family's GB200 calibration (see its nvidia low_latency test_e2e.py), not
+# yet recalibrated on MI355.
+THRESHOLDS = Thresholds(
+    kl_mean=0.063, kl_p99=0.8, dlp_mean=0.135, dlp_p99=1.5, gross_rate=0.005
+)
 
 ENV = {
     "VLLM_ROCM_USE_AITER": "1",
@@ -31,7 +37,7 @@ def _env(monkeypatch):
 
 
 @pytest.mark.parametrize("spec", [False, True], ids=["nospec", "dspark7"])
-def test_matches_general(spec):
+def test_scored_by_general(spec):
     extra = {}
     if spec:
         draft = os.environ.get("MINIMAX_M3_1_FLASH_DSPARK")
@@ -42,7 +48,9 @@ def test_matches_general(spec):
             "model": draft,
             "num_speculative_tokens": 7,
         }
-    check_against_general("MINIMAX_M3_1_FLASH", "mono", **ENGINE, **extra)
+    check_scored_by_general(
+        "MINIMAX_M3_1_FLASH", "mono", thresholds=THRESHOLDS, **ENGINE, **extra
+    )
 
 
 def _gfx950_x4() -> bool:

@@ -4,7 +4,7 @@
 
 import pytest
 
-from tests.specialized.e2e import check_against_general
+from tests.specialized.e2e import check_scored_by_general
 
 
 @pytest.mark.parametrize(
@@ -12,8 +12,8 @@ from tests.specialized.e2e import check_against_general
     [None, {"method": "mtp", "num_speculative_tokens": 3}],
     ids=["nospec", "mtp3"],
 )
-def test_matches_general(spec):
-    check_against_general(
+def test_scored_by_general(spec):
+    check_scored_by_general(
         "GLM_5_3_FLASH",
         "low_latency",
         limit_mm_per_prompt={"image": 0, "video": 0},
