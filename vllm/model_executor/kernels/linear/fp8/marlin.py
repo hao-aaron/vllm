@@ -53,6 +53,9 @@ class MarlinFp8LinearKernel(Fp8LinearKernel):
 
     @classmethod
     def can_implement(cls, c: Fp8LinearLayerConfig) -> tuple[bool, str | None]:
+        weight_key = c.weight_quant_key
+        if weight_key.scale.group_shape.row > 1 and weight_key != kFp8Static128BlockSym:
+            return False, "supports only 128x128 block-scaled weights."
         return True, None
 
     def __init__(
