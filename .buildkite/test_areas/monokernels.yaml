@@ -396,7 +396,6 @@ steps:
   dind: false
   device: mi355_1
   num_devices: 1
-  optional: true
   timeout_in_minutes: 40
   working_dir: /vllm-workspace/
   depends_on:
@@ -467,3 +466,37 @@ steps:
   commands:
   # The e2e cells run with $MISTRAL_LARGE_4 set; otherwise they skip.
   - pytest -v -s tests/models/mistral/mistral_large4/amd/specialized/mono
+
+- label: ":amd: (MI355) MUSE-Spark mono comparison"
+  key: muse-spark-mono-e2e-mi355
+  dind: false
+  timeout_in_minutes: 60
+  device: mi355_8
+  num_devices: 8
+  working_dir: "/vllm-workspace/"
+  depends_on:
+  - image-build-amd
+  source_file_dependencies:
+  - tests/models/muse_spark/amd/specialized/mono/
+  - tests/specialized/e2e.py
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - vllm/models/common/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/muse_spark/
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
+  commands:
+  # The cell runs with $MUSE_SPARK set; otherwise it skips.
+  - pytest -v -s tests/models/muse_spark/amd/specialized/mono/test_e2e.py

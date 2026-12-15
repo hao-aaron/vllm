@@ -71,6 +71,7 @@ class Report:
     gap: list[float] = field(default_factory=list)  # general best - chosen
     where: list[tuple[int, int]] = field(default_factory=list)  # (request, step)
     accept: tuple[float | None, float | None] = (None, None)  # side, general
+    speculating: bool = False
     seconds: dict[str, float] = field(default_factory=dict)
 
     def summary(self) -> dict[str, float]:
@@ -95,7 +96,7 @@ class Report:
                 ("dlp_mean", t.dlp_mean),
                 ("dlp_p99", t.dlp_p99),
             )
-            if s[k] > limit
+            if not s[k] <= limit  # NaN fails too
         ]
         gap = np.asarray(self.gap)
         gross = float((gap > t.gross_margin).mean())
@@ -107,11 +108,9 @@ class Report:
                 f"worst (request, step): {worst}"
             )
         side, general = self.accept
-        if (
-            side is not None
-            and general is not None
-            and (side < general * (1 - t.accept_drop))
-        ):
+        if self.speculating and (side is None or general is None):
+            out.append(f"no acceptance length recorded (side, general): {self.accept}")
+        elif side is not None and side < general * (1 - t.accept_drop):
             out.append(f"acceptance length {side:.3f} < general {general:.3f}")
         return out
 
@@ -278,6 +277,21 @@ def score(llm, cells: list, report: Report) -> None:
             report.kl.append(float(np.sum(np.exp(p) * (p - q))))
 
 
+def _with_preset(kwargs: dict, directory: str) -> dict:
+    """`kwargs` plus the directory's preset flags they leave unset; dict-valued
+    flags merge per key, `kwargs` winning."""
+    import importlib
+
+    out = dict(kwargs)
+    preset = importlib.import_module(directory).MODEL_INFO.preset or {}
+    for key, value in preset.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = {**value, **out[key]}
+        else:
+            out.setdefault(key, value)
+    return out
+
+
 def scored_by_general(
     model: str,
     side: dict,
@@ -296,9 +310,13 @@ def scored_by_general(
     report.seconds["side_load"] = time.perf_counter() - start
     choices = set(llm.collective_rpc(_specialized_choice))
     assert len(choices) == 1, choices  # every rank chose the same
+    choice = choices.pop()
     name = side.get("specialized_model")
     if name not in (None, "auto", "off"):
-        assert choices.pop().endswith("." + name)
+        assert choice.endswith("." + name)
+    if choice and general.get("specialized_model") == "off":
+        # The general arm runs the deployment the directory's preset made.
+        general = _with_preset(general, choice)
     if worker_fn is not None:
         llm.collective_rpc(worker_fn)
     cells, t = generate_cells(llm, chat)
@@ -312,7 +330,8 @@ def scored_by_general(
     start = time.perf_counter()
     llm = _llm(model, chat, general)
     report.seconds["general_load"] = time.perf_counter() - start
-    if side_accept is not None and general.get("speculative_config"):
+    report.speculating = bool(general.get("speculative_config"))
+    if report.speculating:
         start = time.perf_counter()
         generate_cells(llm, chat)
         report.accept = (side_accept, _acceptance(llm))

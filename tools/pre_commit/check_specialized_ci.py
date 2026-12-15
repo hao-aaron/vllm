@@ -88,7 +88,9 @@ def steps() -> list[tuple[str, dict]]:
     return out
 
 
-def _runs(step: dict, tests: str) -> bool:
+def _runs(step: dict, tests: str, e2e: bool = False) -> bool:
+    """Whether a step runs tests under `tests`; with `e2e`, its `test_e2e.py`
+    (the whole directory or that file)."""
     commands = step.get("commands") or [step.get("command") or ""]
     if isinstance(commands, str):
         commands = [commands]
@@ -100,23 +102,28 @@ def _runs(step: dict, tests: str) -> bool:
         for prev, w in zip(["", *words], words)
         if not w.startswith("-") and prev not in ("--ignore", "--deselect")
     ]
-    return any(
-        p.startswith(t) for p in paths for t in (tests, tests.removeprefix("tests/"))
-    )
+    roots = (tests, tests.removeprefix("tests/"))
+    if e2e:
+        names = {r + s for r in roots for s in ("", "/", "/test_e2e.py")}
+        return any(p.split("::")[0] in names for p in paths)
+    return any(p.startswith(t) for p in paths for t in roots)
 
 
 def missing(directory: Path, all_steps: list[tuple[str, dict]]) -> dict[str, list[str]]:
     """Per step running the directory's tests, the paths its dependencies miss;
-    {"": [tests]} when no step runs them."""
+    under "", what is missing for its tests to run on every PR that changes it."""
     tests = f"tests/{directory.relative_to(lint.VLLM_ROOT)}"
     own = [(name, s) for name, s in all_steps if _runs(s, tests)]
     if not own:
-        return {"": [tests + "/"]}
+        return {"": [f"no step runs {tests}/"]}
     # The family's own files are needed as its whole package, as `affected` has it.
     family = lint._general_model(directory)
     deps = [family if p.startswith(family) else p for p in closure(directory)]
     need = list(dict.fromkeys([tests + "/", *deps, *lint.RUN_ALL]))
     out = {}
+    # The teacher-forced comparison is required per PR, not nightly.
+    if not any(not s.get("optional") and _runs(s, tests, e2e=True) for _, s in own):
+        out[""] = [f"no non-optional step runs {tests}/test_e2e.py"]
     for name, step in own:
         deps = step.get("source_file_dependencies") or []
         gaps = [p for p in need if not any(p.startswith(d) for d in deps)]
@@ -133,7 +140,7 @@ def main() -> int:
         for step, gaps in missing(d, all_steps).items():
             failed = True
             if not step:
-                print(f"{rel}: no step in {STEPS.relative_to(REPO)} runs {gaps[0]}")
+                print(f"{rel}: {gaps[0]} ({STEPS.relative_to(REPO)})")
                 continue
             print(f"{rel}: {step} source_file_dependencies miss:")
             print("\n".join(f"  - {p}" for p in gaps))
