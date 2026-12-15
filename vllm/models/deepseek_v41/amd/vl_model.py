@@ -136,6 +136,7 @@ class DeepseekV41ForCausalLM(
 
     supports_encoder_tp_data = True
     supports_mm_device_do_normalize = True
+    language_model_cls: type[DeepseekV41LLMForCausalLM] = DeepseekV41LLMForCausalLM
 
     # Both of these are read off the *class* by
     # ``configure_quant_config``/``SupportsQuant``, before ``__init__`` runs,
@@ -193,7 +194,7 @@ class DeepseekV41ForCausalLM(
                 self.vision.enable_mm_device_normalize()
 
         with self._mark_language_model(vllm_config):
-            self.language_model = DeepseekV41LLMForCausalLM(
+            self.language_model = self.language_model_cls(
                 vllm_config=vllm_config,
                 prefix=maybe_prefix(prefix, "language_model"),
             )

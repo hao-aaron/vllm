@@ -79,7 +79,7 @@ class SpPrefill:
         the buffer). Off, with the old combine + reduce-scatter, when the
         installed AITER lacks the op or the `scatter_intermediate` stage-2
         keyword (ROCm/aiter#7771)."""
-        from vllm.models.deepseek_v41.amd.mono.common.peer_memory import tp_agree
+        from vllm.models.common.amd.flydsl.peer_memory import tp_agree
 
         cpu = self.group.cpu_group
         ok, err = True, None
@@ -333,7 +333,7 @@ def _error_record_view(comm) -> torch.Tensor | None:
     """A device view of the first word of `comm`'s error record (its own IPC
     buffer starts with [flag, rank, colour, site]), for a check without a host
     sync; None if the buffer layout is not the documented one."""
-    from vllm.models.deepseek_v41.amd.mono.common.peer_memory import _DeviceBytes
+    from vllm.models.common.amd.flydsl.peer_memory import _DeviceBytes
 
     try:
         base = int(comm.peers[0])

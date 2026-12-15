@@ -17,10 +17,8 @@ The MiniMax-M3-preview config selects a single set of branches:
       "index" attention branch.
 """
 
-import weakref
 from collections.abc import Iterable
 from functools import partial
-from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import nn
@@ -140,10 +138,6 @@ from vllm.models.minimax_m3.amd.sparse_attention_msa import (
     MiniMaxM3SparseAiterPAImpl,
     MiniMaxM3SparseAiterPAPrefillMetadata,
 )
-from vllm.models.minimax_m3.amd.specialized_decode.runtime import (
-    DecodeConfig,
-    specialized_decode_config,
-)
 from vllm.models.minimax_m3.common.encoder_cudagraph import (
     MiniMaxM3EncoderCudaGraphMixin,
 )
@@ -170,17 +164,10 @@ from vllm.utils.torch_utils import kv_cache_dtype_str_to_dtype
 from vllm.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from vllm.v1.kv_cache_interface import (
     AttentionSpec,
-    KVCacheConfig,
     KVCacheLayerConfig,
     get_kv_quant_mode,
     is_quantized_kv_cache,
 )
-
-if TYPE_CHECKING:
-    from vllm.v1.worker.gpu.block_table import BlockTables
-
-    from .mono.dispatch import MonoDecode
-    from .specialized_decode.runtime.decode import SpecializedDecode
 
 logger = init_logger(__name__)
 
@@ -1692,8 +1679,6 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
         cache_config = vllm_config.cache_config
         quant_config = vllm_config.quant_config
         self.config = config
-        self.specialized_decode_config: DecodeConfig | None = None
-        self.specialized_decode: SpecializedDecode | None = None
 
         self.vocab_size = config.vocab_size
 
@@ -1830,85 +1815,11 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
         self.make_empty_intermediate_tensors = make_empty_intermediate_tensors_factory(
             ["hidden_states", "residual"], config.hidden_size
         )
-        self._mono: MonoDecode | None = None
-        if vllm_config.kernel_config.monokernel:
-            self._init_monokernel(vllm_config)
-
         # MiniMax-M3.1 TP4 glue paths (glue/): None where they do not apply
         self.m3_glue = M3Glue.create(self, vllm_config)
 
-    def _init_monokernel(self, vllm_config: VllmConfig) -> None:
-        """Run the selected MiniMax-M3 monokernels (`mono/selection.py`) that fit:
-        the decode kernels here, the DSpark drafter kernels in `common/dspark.py`.
-        A deployment that fits none of them is refused."""
-        from vllm.models.minimax_m3.amd.mono.selection import (
-            DECODE,
-            DRAFTER,
-            enabled_monokernels,
-        )
-
-        kernels = enabled_monokernels(vllm_config)
-        reasons: list[str] = []
-        if DECODE in kernels:
-            why = self._init_mono_decode(vllm_config)
-            if why is None:
-                return
-            reasons.append(why)
-        if DRAFTER in kernels:
-            from vllm.models.minimax_m3.amd.mono.drafter.dispatch import (
-                config_refusal as drafter_refusal,
-            )
-
-            drafter_why = drafter_refusal(vllm_config)
-            if drafter_why is None:
-                logger.info(
-                    "MiniMax-M3 --monokernel: DSpark drafter kernels only (%s)",
-                    "; ".join(reasons) or "decode kernels not selected",
-                )
-                return
-            reasons.append(
-                f"MiniMax-M3 DSpark drafter kernels unsupported: {drafter_why}"
-            )
-        raise ValueError("--monokernel: " + "; ".join(reasons))
-
-    def _init_mono_decode(self, vllm_config: VllmConfig) -> str | None:
-        """Set up the whole-layer mono decode if the deployment fits it, else the
-        FFN-only specialized decode. Returns why neither fits, or None."""
-        why: str | None
-        try:
-            from vllm.models.minimax_m3.amd.mono.dispatch import (
-                MonoDecode,
-                config_refusal,
-            )
-        except ImportError as err:
-            why = f"needs FlyDSL and AITER ({err})"
-        else:
-            why = config_refusal(vllm_config, self)
-            if why is None:
-                logger.info("MiniMax-M3 --monokernel: whole-layer mono decode")
-                self._mono = MonoDecode(self, vllm_config)
-                return None
-        try:
-            self.specialized_decode_config = specialized_decode_config(vllm_config)
-        except ValueError as err:
-            return f"MiniMax-M3 whole-layer mono decode unsupported: {why}; {err}"
-        logger.info(
-            "MiniMax-M3 --monokernel: FFN-only specialized decode (whole-layer "
-            "mono decode unsupported: %s)",
-            why,
-        )
-        return None
-
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.embed_tokens(input_ids)
-
-    def build_specialized_decode(self) -> None:
-        from .specialized_decode.runtime.decode import SpecializedDecode
-
-        assert self.specialized_decode_config is not None
-        self.specialized_decode = SpecializedDecode.build(
-            self, self.specialized_decode_config
-        )
 
     def forward(
         self,
@@ -1917,10 +1828,6 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
         intermediate_tensors: IntermediateTensors | None,
         inputs_embeds: torch.Tensor | None = None,
     ) -> torch.Tensor | IntermediateTensors | tuple[torch.Tensor, list[torch.Tensor]]:
-        if self._mono is not None and self._mono.supports(
-            input_ids, positions, intermediate_tensors, inputs_embeds
-        ):
-            return self._mono.forward(input_ids, positions, inputs_embeds)
         if get_pp_group().is_first_rank:
             if inputs_embeds is not None:
                 hidden_states = inputs_embeds
@@ -1932,13 +1839,11 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
             hidden_states = intermediate_tensors["hidden_states"]
             residual = intermediate_tensors["residual"]
 
-        decode = self.specialized_decode
         aux_hidden_states: list[torch.Tensor] = []
         if get_pp_group().is_first_rank:
             self._maybe_add_hidden_state(
                 aux_hidden_states, self.start_layer, hidden_states, residual
             )
-        layers = self.layers[self.start_layer : self.end_layer]
         # one glue plan for the whole forward (the MoE layers read it)
         glue = self.m3_glue
         plan = (
@@ -1947,27 +1852,13 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
             else None
         )
         try:
-            if decode is None:
-                for idx, layer in enumerate(layers, start=self.start_layer):
-                    hidden_states, residual = layer(positions, hidden_states, residual)
-                    self._maybe_add_hidden_state(
-                        aux_hidden_states, idx + 1, hidden_states, residual
-                    )
-            else:
-                step = decode.plan(positions, intermediate_tensors)
-                failure: Exception | None = None
-                try:
-                    for idx, layer in enumerate(layers, start=self.start_layer):
-                        kernel = step.layer(layer.layer_id) if step else None
-                        hidden_states, residual = (kernel or layer)(
-                            positions, hidden_states, residual
-                        )
-                        self._maybe_add_hidden_state(
-                            aux_hidden_states, idx + 1, hidden_states, residual
-                        )
-                except Exception as err:
-                    failure = err
-                decode.after_step(step, failure)
+            hidden_states, residual = self.run_layers(
+                positions,
+                intermediate_tensors,
+                hidden_states,
+                residual,
+                aux_hidden_states,
+            )
         finally:
             if glue is not None:
                 glue.end_forward(plan)
@@ -1987,6 +1878,23 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
             return hidden_states, aux_hidden_states
         return hidden_states
 
+    def run_layers(
+        self,
+        positions: torch.Tensor,
+        intermediate_tensors: IntermediateTensors | None,
+        hidden_states: torch.Tensor,
+        residual: torch.Tensor | None,
+        aux_hidden_states: list[torch.Tensor],
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """This stage's decoder layers; a specialized model may override it."""
+        for idx in range(self.start_layer, self.end_layer):
+            layer = self.layers[idx]
+            hidden_states, residual = layer(positions, hidden_states, residual)
+            self._maybe_add_hidden_state(
+                aux_hidden_states, idx + 1, hidden_states, residual
+            )
+        return hidden_states, residual
+
     def get_expert_mapping(self) -> list[tuple[str, str, int, str]]:
         # Checkpoint experts use w1=gate, w2=down, w3=up. When fusing the shared
         # expert, include the appended slot (id == num_local_experts).
@@ -2000,6 +1908,20 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
             ckpt_down_proj_name="w2",
             ckpt_up_proj_name="w3",
             num_experts=num_experts,
+        )
+
+
+def _refuse_old_switches(vllm_config: VllmConfig) -> None:
+    """The removed in-place switches fail startup naming their replacements."""
+    extra = vllm_config.additional_config
+    keys = {"decode_backend", "minimax_m3_monokernel"}
+    if vllm_config.kernel_config.monokernel or (
+        isinstance(extra, dict) and keys & extra.keys()
+    ):
+        raise ValueError(
+            "MiniMax-M3 on ROCm: --monokernel, additional_config decode_backend and "
+            "minimax_m3_monokernel are replaced by --specialized-model "
+            "{mono,ffn_launch} and --model-options '{\"kernels\": [...]}'"
         )
 
 
@@ -2028,13 +1950,16 @@ class MiniMaxM3SparseForCausalLM(Model, SupportsPP, SupportsEagle3):
         },
     )
 
+    model_cls = MiniMaxM3Model
+
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__()
+        _refuse_old_switches(vllm_config)
         config = vllm_config.model_config.hf_text_config
         quant_config = vllm_config.quant_config
         self.config = config
         self.quant_config = quant_config
-        self.model = MiniMaxM3Model(
+        self.model = self.model_cls(
             vllm_config=vllm_config, prefix=maybe_prefix(prefix, "model")
         )
         if get_pp_group().is_last_rank:
@@ -2061,24 +1986,6 @@ class MiniMaxM3SparseForCausalLM(Model, SupportsPP, SupportsEagle3):
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)
 
-    def warmup(self) -> None:
-        super().warmup()
-        if self.model.specialized_decode_config is None:
-            return
-        self.model.build_specialized_decode()
-        decode = self.model.specialized_decode
-        assert decode is not None
-        finalizer: Any = weakref.finalize(self, decode.close)
-        finalizer.atexit = False
-
-    def initialize_kv_cache(
-        self, kv_cache_config: KVCacheConfig, block_tables: "BlockTables"
-    ) -> None:
-        super().initialize_kv_cache(kv_cache_config, block_tables)
-        decode = self.model.specialized_decode
-        if decode is not None:
-            decode.bind_caches()
-
     def postprocess_state(
         self,
         idx_mapping: torch.Tensor,
@@ -2086,9 +1993,6 @@ class MiniMaxM3SparseForCausalLM(Model, SupportsPP, SupportsEagle3):
         num_computed_tokens: torch.Tensor | None = None,
     ) -> None:
         super().postprocess_state(idx_mapping, num_sampled, num_computed_tokens)
-        decode = self.model.specialized_decode
-        if decode is not None:
-            decode.executor.output_step()
         # The decode glue's periodic collective epoch reset (glue/runtime.py).
         glue = self.model.m3_glue
         if glue is not None:
@@ -2127,7 +2031,7 @@ class MiniMaxM3SparseForCausalLM(Model, SupportsPP, SupportsEagle3):
     info=MiniMaxM3VLProcessingInfo,
     dummy_inputs=MiniMaxM3VLDummyInputsBuilder,
 )
-class MiniMaxM3SparseForConditionalGeneration(
+class MiniMaxM3SparseForConditionalGeneration(  # unref: ignore[unused-class]
     nn.Module,
     SupportsMultiModal,
     MiniMaxM3EncoderCudaGraphMixin,

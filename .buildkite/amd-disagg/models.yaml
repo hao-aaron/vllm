@@ -135,7 +135,7 @@ models:
       tp: "--gpu-memory-utilization 0.9 --kv-cache-memory-bytes 68719476736 --max-num-seqs 32"
       ep: "--gpu-memory-utilization 0.75 --kv-cache-memory-bytes 34359738368 --max-model-len 131072 --max-num-batched-tokens 1024 --max-num-seqs 256"
     decode:
-      tp: "--gpu-memory-utilization 0.9 --kv-cache-memory-bytes 68719476736 --max-num-seqs 32 --monokernel"
+      tp: "--gpu-memory-utilization 0.9 --kv-cache-memory-bytes 68719476736 --max-num-seqs 32 --specialized-model mono"
       ep: "--gpu-memory-utilization 0.75 --kv-cache-memory-bytes 34359738368 --max-model-len 131072 --max-num-batched-tokens 1024 --max-num-seqs 256"
 
   - model: GLM-5.2-FP8

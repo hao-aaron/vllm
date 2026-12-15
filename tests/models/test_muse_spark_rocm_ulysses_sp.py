@@ -14,6 +14,7 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
+from tests.models.muse_spark.amd.tiny import TINY_TEXT, _checkpoint_config
 from vllm.config import (
     CUDAGraphMode,
     DeviceConfig,
@@ -28,7 +29,6 @@ from vllm.platforms import current_platform
 from vllm.utils.network_utils import get_open_port
 
 from ..utils import multi_gpu_test
-from .test_muse_spark_rocm_mono import TINY_TEXT, _checkpoint_config
 
 if TYPE_CHECKING:
     from vllm import LLM

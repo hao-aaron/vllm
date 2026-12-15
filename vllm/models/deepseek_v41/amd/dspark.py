@@ -61,11 +61,8 @@ from .model import (
     _linear_scale_param_name,
     _use_sequence_parallel,
 )
-from .mono import draft_ctx, draft_embed, glue
-from .mono.draft_ctx import shared_mxfp8_input
-from .mono_decode import flush as mono_flush
-from .mono_decode import link_layers
-from .ops import draft_lm_head
+from .ops import draft_ctx, draft_embed, draft_lm_head, glue
+from .ops.draft_ctx import shared_mxfp8_input
 
 if TYPE_CHECKING:
     from vllm.v1.worker.gpu.spec_decode.dspark.speculator import DSparkSpeculator
@@ -78,7 +75,7 @@ _EXPERT_SCALE_RE = re.compile(r"\.experts\.\d+\.w[123]\.scale$")
 
 
 class DSparkDeepseekV4Model(nn.Module):
-    _mono_linked = False
+    decoder_layer_cls: type[DeepseekV4DecoderLayer] = DeepseekV4DecoderLayer
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
         super().__init__()
@@ -130,7 +127,7 @@ class DSparkDeepseekV4Model(nn.Module):
         current_vllm_config = get_current_vllm_config()
         self.layers = nn.ModuleList(
             [
-                DeepseekV4DecoderLayer(
+                self.decoder_layer_cls(
                     current_vllm_config,
                     prefix=maybe_prefix(prefix, f"layers.{self.num_hidden_layers + i}"),
                     topk_indices_buffer=self.topk_indices_buffer,
@@ -175,8 +172,8 @@ class DSparkDeepseekV4Model(nn.Module):
 
     @functools.cached_property
     def fused_glue(self) -> bool:
-        """Whether the fused draft glue (mono/draft_embed.py, mono/draft_ctx.py)
-        runs: --monokernel on gfx950, without adaptive verification."""
+        """Whether the fused draft glue (ops/draft_embed.py, ops/draft_ctx.py)
+        runs: the mono directory on gfx950, without adaptive verification."""
         from vllm.platforms.rocm import get_cdna_version
 
         from .ops import monokernel_cdna3_or_4
@@ -188,7 +185,7 @@ class DSparkDeepseekV4Model(nn.Module):
             and not self.adaptive_verification
         )
         if fused:
-            logger.info_once("DSpark draft glue (mono/draft_ctx.py): on")
+            logger.info_once("DSpark draft glue (ops/draft_ctx.py): on")
         return fused
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
@@ -273,6 +270,10 @@ class DSparkDeepseekV4Model(nn.Module):
                 continue
             _insert_context_kv(attn, kv, context_positions, slot_mapping)
 
+    def _finish_layers(self) -> None:
+        """Before the layers' outputs are read: complete any launch a layer
+        deferred into the next one."""
+
     def forward(
         self,
         input_ids: torch.Tensor,
@@ -302,9 +303,6 @@ class DSparkDeepseekV4Model(nn.Module):
             hidden_states = inputs_embeds.unsqueeze(-2).repeat(1, self.hc_mult, 1)
 
         residual = post_mix = res_mix = pre_mix = None
-        if not self._mono_linked:
-            link_layers(list(self.layers))
-            self._mono_linked = True
         for layer in self.layers:
             hidden_states, residual, post_mix, res_mix, pre_mix = layer(
                 hidden_states,
@@ -315,7 +313,7 @@ class DSparkDeepseekV4Model(nn.Module):
                 res_mix,
                 residual,
             )
-        mono_flush()
+        self._finish_layers()
         if self.fused_glue:
             self.tail_normed = True
             return draft_ctx.tail(
@@ -365,6 +363,7 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
     has_own_lm_head = False
     # Full-vocab draft: draft ids are target ids, no remapping needed.
     draft_id_to_target_id = None
+    model_cls: type[DSparkDeepseekV4Model] = DSparkDeepseekV4Model
 
     packed_modules_mapping = DeepseekV41LLMForCausalLM.packed_modules_mapping
 
@@ -381,7 +380,7 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
         self.pad_shared_expert = getattr(
             self.quant_config, "weight_block_size", None
         ) is not None and not _use_sequence_parallel(vllm_config)
-        self.model = DSparkDeepseekV4Model(
+        self.model = self.model_cls(
             vllm_config=vllm_config, prefix=maybe_prefix(prefix, "model")
         )
         # Shared with the target (aliased by the speculator's load utility).
@@ -427,7 +426,7 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
         """Base logits U_k = lm_head(norm(head_hidden))."""
-        # On gfx942 with --monokernel, the 5 rows of one request take the
+        # On gfx942 under the mono directory, the 5 rows of one request take the
         # torch GEMM instead of wvSplitK (ops/draft_lm_head.py).
         normed = self.model.head_norm(hidden_states)
         # amd_kernels route `lm_head` (gemm.bf16_gemm), on the target's head
@@ -469,14 +468,13 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
         head_hidden: torch.Tensor,
     ) -> bool:
         """DSparkSpeculator._sample_sequential asks this first. With
-        --monokernel, greedy drafts on gfx950 use mono/draft_head.py, others
+        the mono directory, greedy drafts on gfx950 use ops/draft_head.py, others
         ops/fused_markov.py, and this returns True. For a step that
         these launches do not take, it returns False, having done nothing,
         and the speculator runs its own loop."""
         from vllm.platforms.rocm import get_cdna_version
 
-        from .mono import draft_head
-        from .ops import fused_markov
+        from .ops import draft_head, fused_markov
 
         if draft_head.sample_sequential(speculator, num_reqs, head_hidden):
             return True

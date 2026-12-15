@@ -399,7 +399,7 @@ steps:
   - tests/models/minimax_m3/
   working_dir: "/vllm-workspace/"
   commands:
-    - pytest -v -s tests/models/minimax_m3 --ignore=tests/models/minimax_m3/amd_specialized_decode
+    - pytest -v -s tests/models/minimax_m3 --ignore=tests/models/minimax_m3/amd
   mirror:
     amd:
       label: ":amd: (MI355) MiniMax-M3 Model Tests"

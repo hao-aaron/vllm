@@ -100,7 +100,6 @@ from vllm.models.deepseek_v4.amd.mega_moe import (
     DeepseekV4AiterMegaMoEExperts,
     finalize_mega_moe_weights,
 )
-from vllm.models.deepseek_v4.amd.mono_decode import MonoDecodeLayer
 from vllm.models.deepseek_v4.amd.rocm import DeepseekV4ROCMAiterMLAAttention
 from vllm.models.deepseek_v4.amd.silu_and_mul_mxfp8 import silu_and_mul_mxfp8
 from vllm.models.deepseek_v4.common.spec_decode import needs_mtp_hidden_buffer
@@ -1112,8 +1111,6 @@ class DeepseekV4DecoderLayer(nn.Module):
             self.fuse_mhc_rmsnorm = self.hidden_size in _AITER_MHC_FUSED_RMSNORM_SIZES
         else:
             self.fuse_mhc_rmsnorm = HAS_TILELANG_MHC and self.use_fused_mhc
-        # Decode steps of an eligible layer may run as the mono decode layer.
-        self.mono = MonoDecodeLayer.create(self, vllm_config)
 
     def hc_pre(
         self,
@@ -1260,10 +1257,6 @@ class DeepseekV4DecoderLayer(nn.Module):
     ) -> tuple[
         torch.Tensor, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None
     ]:
-        if self.mono is not None:
-            out = self.mono(self, x, positions, input_ids, post_mix, res_mix, residual)
-            if out is not None:
-                return out
         if not self.use_fused_mhc:
             return self._forward_unfused_post_pre(
                 x, positions, input_ids, post_mix, res_mix, residual
@@ -1274,6 +1267,8 @@ class DeepseekV4DecoderLayer(nn.Module):
 
 
 class DeepseekV4Model(nn.Module, EagleModelMixin):
+    decoder_layer_cls: type[DeepseekV4DecoderLayer] = DeepseekV4DecoderLayer
+
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__()
 
@@ -1313,7 +1308,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         self.use_mega_moe = vllm_config.kernel_config.moe_backend == "aiter_mega_moe"
         self.start_layer, self.end_layer, self.layers = make_layers(
             config.num_hidden_layers,
-            lambda prefix: DeepseekV4DecoderLayer(
+            lambda prefix: self.decoder_layer_cls(
                 vllm_config,
                 prefix=prefix,
                 topk_indices_buffer=self.topk_indices_buffer,
@@ -1697,6 +1692,15 @@ class DeepseekV4ForCausalLM(DeepseekV41StepHooks, SupportsPP, SupportsEagle3):
 
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__()
+        extra = vllm_config.additional_config
+        if vllm_config.kernel_config.monokernel or (
+            isinstance(extra, dict)
+            and extra.get("decode_backend") == "latency_specialized"
+        ):
+            raise ValueError(
+                "DeepSeek V4 on ROCm: --monokernel and additional_config "
+                "decode_backend are replaced by --specialized-model mono"
+            )
 
         config = vllm_config.model_config.hf_config
         self.config = config
@@ -1779,9 +1783,6 @@ class DeepseekV4ForCausalLM(DeepseekV41StepHooks, SupportsPP, SupportsEagle3):
                 module.prepare_attn_preshuffle()
             elif isinstance(module, DeepseekV4MLP):
                 module.prepare_gateup_preshuffle()
-        for module in self.modules():
-            if isinstance(module, DeepseekV4DecoderLayer) and module.mono is not None:
-                module.mono.prepare(module)
         if fused_compressor_layers:
             logger.info(
                 "Fused the C4 compressor GEMMs in %d DeepSeek V4 layers",

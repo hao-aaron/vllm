@@ -90,7 +90,7 @@ features:
       # A DSpark mode, not a feature: it serves only verify steps and needs
       # adaptive verification off. Startup checks: unsupported() in
       # muse_spark/nvidia/specialized_decode/runtime/__init__.py and
-      # deployment_refusals() in muse_spark/amd/mono/decoder.py.
+      # supports() in muse_spark/amd/specialized/mono/__init__.py.
       dspark_specialized:
         label: "DSpark + specialized decode"
         description: "Low-concurrency decode path: DSpark verify steps run on fused persistent kernels, other steps on the regular path. Needs the Tensor + Expert Parallel strategy (TP4/8 on B300, TP4/8/16 on GB300, TP8 on MI355X) and an image built from vLLM main at or after 4fab5a0; vLLM refuses other deployments at startup."
@@ -113,7 +113,8 @@ features:
             args:
               - "--speculative-config"
               - '{"method":"dspark","model":"Inferact/Muse-Spark-Open-DSpark","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false,"attention_backend":"ROCM_AITER_FA"}'
-              - "--monokernel"
+              - "--specialized-model"
+              - "mono"
             env:
               AITER_UNIFIED_ATTN_SHORT_QUERY_3D: "1"
               VLLM_KV_CACHE_LAYOUT: "LBHNC"
