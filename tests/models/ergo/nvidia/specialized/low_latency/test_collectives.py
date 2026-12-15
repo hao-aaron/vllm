@@ -55,7 +55,7 @@ def _boundary(rank, dev):
     from vllm.model_executor.layers.fused_moe.post_expert_norm import (
         fused_post_expert_finalize,
     )
-    from vllm.models.ergo.nvidia.specialized_decode.boundary import FusedBoundary
+    from vllm.models.ergo.nvidia.specialized.low_latency.boundary import FusedBoundary
 
     eps, expert_eps, local = 1e-12, 1e-6, E // TP
     for parts in (1, 2):
@@ -118,7 +118,7 @@ def test_boundary():
 
 
 def _markov_select(rank, dev):
-    from vllm.models.ergo.nvidia.specialized_decode.drafter.comm import (
+    from vllm.models.ergo.nvidia.specialized.low_latency.drafter.comm import (
         PAIR_SENT,
         ROWS_CAP,
         LamportRows,

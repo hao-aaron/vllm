@@ -52,7 +52,7 @@ def _reference_metadata(ids, offset, num_local, tile):
 @pytest.mark.parametrize("ties", [False, True])
 def test_routing(b, layout, ties):
     """Bitwise ids / weights vs topk_sigmoid; exact grouped-GEMM metadata."""
-    from vllm.models.ergo.nvidia.specialized_decode import routing as R
+    from vllm.models.ergo.nvidia.specialized.low_latency import routing as R
 
     offset, num_local, tile = layout
     dev = torch.device("cuda")
@@ -87,7 +87,7 @@ def test_routing(b, layout, ties):
 def test_router(b, layout):
     """The fused gate GEMM + routing: logits as accurate as cuBLAS's, and the
     routing of those logits bitwise (repeated launches re-arm the ticket)."""
-    from vllm.models.ergo.nvidia.specialized_decode import routing as R
+    from vllm.models.ergo.nvidia.specialized.low_latency import routing as R
 
     offset, num_local, tile = layout
     dev = torch.device("cuda")
@@ -121,7 +121,7 @@ def test_router(b, layout):
 def test_qkv_front(m, kind, use_rope):
     """Bitwise vs GEMM + fused_qk_norm_rope + reshape_and_cache_flash
     (integer-valued operands make every GEMM summation order exact)."""
-    from vllm.models.ergo.nvidia.specialized_decode import qkv_front as qf
+    from vllm.models.ergo.nvidia.specialized.low_latency import qkv_front as qf
 
     hq, hkv, d, eps = 8, 1, 128, 1e-5
     dev = torch.device("cuda")
@@ -179,7 +179,7 @@ def test_swa_attention(m, page, seq_len):
     """SWA kernel vs FP32 across M, page sizes and the window edges. Cache
     slots past seq_len hold NaN, which must not reach the output (unwritten
     tail V, unused pages, ranks without pages)."""
-    from vllm.models.ergo.nvidia.specialized_decode import swa_attention as swa
+    from vllm.models.ergo.nvidia.specialized.low_latency import swa_attention as swa
 
     dev = torch.device("cuda")
     gen = torch.Generator(device=dev).manual_seed(m * 1000 + page * 10 + seq_len)
