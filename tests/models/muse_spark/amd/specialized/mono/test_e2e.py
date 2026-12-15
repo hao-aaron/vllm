@@ -4,7 +4,7 @@
 
 import os
 
-from tests.specialized.e2e import check_against_general
+from tests.specialized.e2e import check_scored_by_general
 
 DSPARK = {
     "method": "dspark",
@@ -17,11 +17,11 @@ DSPARK = {
 }
 
 
-def test_matches_general(monkeypatch):
+def test_scored_by_general(monkeypatch):
     # The kernels read bf16 KV pages in the LBHNC layout.
     monkeypatch.setenv("VLLM_KV_CACHE_LAYOUT", "LBHNC")
     monkeypatch.setenv("AITER_UNIFIED_ATTN_SHORT_QUERY_3D", "1")
-    check_against_general(
+    check_scored_by_general(
         "MUSE_SPARK",
         "mono",
         tensor_parallel_size=8,
