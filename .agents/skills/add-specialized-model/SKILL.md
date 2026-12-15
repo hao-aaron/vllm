@@ -118,7 +118,8 @@ class LowLatencyX(GeneralX):            # the general model is a Model
 
 ## 6. CI
 
-- A step in `.buildkite/test_areas/*.yaml` running the directory's tests; run
+- A step in `.buildkite/test_areas/*.yaml` running the directory's tests, and
+  a non-optional one running its `test_e2e.py` (the comparison is per-PR); run
   `python tools/pre_commit/check_specialized_ci.py` and add the paths it says
   `source_file_dependencies` miss (its imports, family, core surface). Under
   15 minutes per PR, longer suites `optional: true` (nightly). No agent with

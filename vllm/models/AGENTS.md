@@ -286,7 +286,7 @@ reviewers catch it. Sections named are in this file.
 - [ ] Tests mirror the source; `test_e2e.py` calls `check_scored_by_general` per speculation method (auto: `test_tests_mirror_source`; GPU: the comparison)
 - [ ] Classes in `replaces` / `speculators` implement `_fast_path()` (auto: `test_model_info`)
 - [ ] Routing-table rows: accept per arch and layout, decline per check and unlisted feature, pinned (review; auto once added)
-- [ ] A CI step runs the directory's tests, deps cover its imports (auto: `check-specialized-ci`); per-PR part under 15 minutes (review)
+- [ ] A non-optional CI step runs `test_e2e.py`; steps' deps cover its imports (auto: `check-specialized-ci`); per-PR part under 15 minutes (review)
 - [ ] GPU results on one node: named, `auto`, `off` bit-exact with base (review: Tests and CI)
 - [ ] Scope: `python tools/pre_commit/specialized_lint.py --fast-track <files>` (tool)
 

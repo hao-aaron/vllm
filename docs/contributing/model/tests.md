@@ -63,7 +63,7 @@ A [specialized directory](specialized.md) needs, in `tests/models/<family>/<plat
     ```
 
 - Rows in [tests/specialized/test_routing_table.py](../../../tests/specialized/test_routing_table.py) for the deployments it accepts and declines.
-- A CI step running its tests. `tools/pre_commit/check_specialized_ci.py` (a pre-commit hook) computes the directory's imports under `vllm/models/` plus its family's general model and the core surface, and names the paths the step's `source_file_dependencies` miss. Per-PR tests should finish in 15 minutes on one node; longer sweeps run nightly.
+- A CI step running its tests, and a non-optional (per-PR) one running `test_e2e.py`. `tools/pre_commit/check_specialized_ci.py` (a pre-commit hook) computes the directory's imports under `vllm/models/` plus its family's general model and the core surface, and names the paths the step's `source_file_dependencies` miss. Per-PR tests should finish in 15 minutes on one node; longer sweeps run nightly.
 
 `tests/specialized` also checks the rules every directory follows: nothing runs at import, no imports between directories, import-light declarations, `_fast_path()` on the classes it declares, and tests that mirror the source.
 
