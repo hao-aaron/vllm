@@ -60,7 +60,7 @@ def _fp8_cache(shape):
 
 
 def _case(kv_heads, seq_lens, slots):
-    from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.attention import (
+    from vllm.models.muse_spark.nvidia.fused.cutedsl.attention import (
         attn2,
     )
 
@@ -101,7 +101,7 @@ def test_attn2_page_size_only_changes_addressing(kv_heads, max_len, seq_lens, wi
 def test_attn2_fp8_cache_matches_bf16_on_its_dequantization(
     slots, kv_heads, max_len, seq_lens, window
 ):
-    from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.attention import (
+    from vllm.models.muse_spark.nvidia.fused.cutedsl.attention import (
         kv_format,
     )
 
@@ -128,7 +128,7 @@ def test_qkv_front_fp8_insert_is_the_stock_store(slots, m):
     `reshape_and_cache_flash` stores of the k and v its BF16 variant writes;
     the projection output is the BF16 variant's."""
     import vllm._custom_ops  # noqa: F401  (registers _C_cache_ops)
-    from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.attention import (
+    from vllm.models.muse_spark.nvidia.fused.cutedsl.attention import (
         kv_format,
         qkv_front,
     )
@@ -196,7 +196,7 @@ def _padded(cache: torch.Tensor, pad: int) -> torch.Tensor:
 @torch.inference_mode()
 def test_attn2_reads_padded_pages(kind, kv_heads, max_len, seq_lens, window):
     """Padded pages read as dense."""
-    from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.attention import (
+    from vllm.models.muse_spark.nvidia.fused.cutedsl.attention import (
         kv_format,
     )
 
@@ -219,7 +219,7 @@ def test_attn2_reads_padded_pages(kind, kv_heads, max_len, seq_lens, window):
 def test_qkv_front_writes_padded_pages(kind):
     """The insert lands in the same rows of padded pages and leaves the
     padding alone."""
-    from vllm.models.muse_spark.nvidia.specialized_decode.cutedsl.attention import (
+    from vllm.models.muse_spark.nvidia.fused.cutedsl.attention import (
         kv_format,
         qkv_front,
     )

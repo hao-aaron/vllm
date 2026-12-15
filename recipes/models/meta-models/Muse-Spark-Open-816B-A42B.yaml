@@ -88,8 +88,8 @@ features:
               AITER_UNIFIED_ATTN_SHORT_QUERY_3D: "1"
               VLLM_KV_CACHE_LAYOUT: "LBHNC"
       # A DSpark mode, not a feature: it serves only verify steps and needs
-      # adaptive verification off. Startup checks: unsupported() in
-      # muse_spark/nvidia/specialized_decode/runtime/__init__.py and
+      # adaptive verification off. Startup checks: supports() in
+      # muse_spark/nvidia/specialized/low_latency/__init__.py and
       # deployment_refusals() in muse_spark/amd/mono/decoder.py.
       dspark_specialized:
         label: "DSpark + specialized decode"
@@ -103,8 +103,8 @@ features:
         args:
           - "--speculative-config"
           - '{"method":"dspark","model":"Inferact/Muse-Spark-Open-DSpark","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
-          - "--additional-config"
-          - '{"decode_backend":"latency_specialized"}'
+          - "--specialized-model"
+          - "low_latency"
           # Specialized decode rejects the MegaMoE backend.
           - "--moe-backend"
           - "auto"
@@ -428,7 +428,7 @@ guide: |
   startup. It is on vLLM main since 2026-11-03 and not in the `muse-spark-open`
   images, so serve it from a nightly image built at or after `4fab5a0`.
 
-  - **B300/GB300, NVFP4** (`--additional-config '{"decode_backend":"latency_specialized"}'`):
+  - **B300/GB300, NVFP4** (`--specialized-model low_latency`):
     TP4 or TP8 on B300; TP4, TP8 or TP16 on GB300, with expert parallelism.
     It serves the verify step of one request (1 + 7 draft tokens) under FULL CUDA graphs and needs adaptive
     verification off, which the method sets. 1.53x single-stream decode at

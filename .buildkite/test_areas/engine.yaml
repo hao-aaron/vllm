@@ -24,6 +24,8 @@ steps:
   - vllm/models/_routing.py
   - vllm/models/glm5next/nvidia/__init__.py
   - vllm/models/glm5next/nvidia/specialized/
+  - vllm/models/minimax_m3/nvidia/__init__.py
+  - vllm/models/minimax_m3/nvidia/specialized/
   - tools/pre_commit/specialized_lint.py
   - tests/engine
   - tests/specialized

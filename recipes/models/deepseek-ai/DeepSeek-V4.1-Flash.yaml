@@ -887,8 +887,8 @@ presets:
       - '{"enable_flashinfer_autotune":true}'
       - "--engram-config"
       - '{"cpu_offload":true,"use_thp":true}'
-      - "--additional-config"
-      - '{"decode_backend":"latency_specialized"}'
+      - "--specialized-model"
+      - "low_latency"
     env:
       VLLM_USE_V2_MODEL_RUNNER: "1"
       # FlashInfer autotuning lengthens the first startup.
@@ -1711,8 +1711,8 @@ presets:
       - '{"enable_flashinfer_autotune":true}'
       - "--engram-config"
       - '{"cpu_offload":true,"use_thp":false}'
-      - "--additional-config"
-      - '{"decode_backend":"latency_specialized"}'
+      - "--specialized-model"
+      - "low_latency"
       - "--prefill-schedule-interval"
       - "24"
       - "--max-model-len"

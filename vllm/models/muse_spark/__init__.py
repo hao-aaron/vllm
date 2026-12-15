@@ -11,8 +11,6 @@ process; processes forked from it afterwards can't use CUDA.
 import importlib
 from typing import TYPE_CHECKING
 
-from vllm.platforms import current_platform
-
 if TYPE_CHECKING:
     from .nvidia.dspark import MuseSparkDSparkForCausalLM
     from .nvidia.model import MuseSparkForCausalLM
@@ -35,5 +33,7 @@ def __getattr__(name: str):
     module = _MODULES.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from vllm.platforms import current_platform
+
     platform = "amd" if current_platform.is_rocm() else "nvidia"
     return getattr(importlib.import_module(f".{platform}.{module}", __name__), name)

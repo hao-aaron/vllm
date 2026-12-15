@@ -12,8 +12,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from vllm.models.deepseek_v41.nvidia import ampere
 from vllm.models.deepseek_v41.nvidia.ops import mhc
-from vllm.models.deepseek_v41.nvidia.specialized_decode import ampere
 
 
 @pytest.fixture
@@ -152,7 +152,7 @@ def test_sm80_boundary_all_reduce(capability, monkeypatch, over):
     the post-mix and collapse for the rows it takes, then compute the next
     coefficients; above them, the TP group's all-reduce and the SM80 mHC
     kernels."""
-    from vllm.models.deepseek_v41.nvidia.specialized_decode.ampere import (
+    from vllm.models.deepseek_v41.nvidia.ampere import (
         mhc as ampere_mhc,
     )
 
@@ -216,7 +216,7 @@ def test_sm80_boundary_finalize(capability, monkeypatch):
         MoEOutput,
         UnfinalizedMoEOutput,
     )
-    from vllm.models.deepseek_v41.nvidia.specialized_decode.ampere import (
+    from vllm.models.deepseek_v41.nvidia.ampere import (
         mhc as ampere_mhc,
     )
 
@@ -270,7 +270,7 @@ def test_sm80_boundary_finalize(capability, monkeypatch):
 def test_sm90_fused_all_reduce_rows(capability, monkeypatch, over):
     """SM90 boundaries in FULL graphs fuse the all-reduce up to its one-shot
     rows; larger boundaries of the SM80 kernels all-reduce first."""
-    from vllm.models.deepseek_v41.nvidia.specialized_decode.ampere import (
+    from vllm.models.deepseek_v41.nvidia.ampere import (
         mhc as ampere_mhc,
     )
 

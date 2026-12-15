@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 import torch
 from torch import nn
 
+from vllm.distributed.utils import get_pp_indices
 from vllm.forward_context import get_forward_context
 from vllm.model_executor.layers.attention_layer_base import AttentionLayerBase
 from vllm.v1.core.single_type_kv_cache_manager import FullAttentionManager
@@ -120,6 +121,16 @@ def get_pipeline_boundaries(
             )
         )
     return tuple(boundaries)
+
+
+def default_boundaries(config: Any, pp_size: int) -> tuple[PipelineBoundary, ...]:
+    """The boundaries at the cuts of vLLM's layer split (`get_pp_indices`)."""
+    if pp_size == 1:
+        return ()
+    ranges = [
+        get_pp_indices(config.num_hidden_layers, r, pp_size) for r in range(pp_size)
+    ]
+    return get_pipeline_boundaries(config, ranges)
 
 
 class PipelineCache(nn.Module, AttentionLayerBase):

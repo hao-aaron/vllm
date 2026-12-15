@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Copy of Kimi K3's
-`vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/gemm/projection.py`,
+`vllm/models/kimi_k3/nvidia/ops/cute_dsl/gemm/projection.py`,
 unchanged apart from imports.
 
 Split-K projection on the FlashInfer CuTe core vendored in `splitk.py` (with an

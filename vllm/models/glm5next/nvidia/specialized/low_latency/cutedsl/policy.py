@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Copy of Kimi K3's
-`vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/common/policy.py`,
+`vllm/models/kimi_k3/nvidia/ops/cute_dsl/common/policy.py`,
 unchanged apart from imports.
 
 Per-batch policy tables."""

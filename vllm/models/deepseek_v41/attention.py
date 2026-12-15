@@ -199,22 +199,22 @@ def _indexer_k_cache_head_dim(index_head_dim: int, use_fp4_kv: bool) -> int:
 # bytes -- only in its SM100 sparse-decode kernels. Every other arch keeps the
 # V4 record: 448 fp8 NoPE + 64 bf16 RoPE plus 7 UE8M0 scales of 64 dims and a
 # pad byte (584 B, 576 B pages). The Ampere kernels decode the V4.1 records
-# too (nvidia/specialized_decode/ampere).
+# too (nvidia/ampere).
 def _use_v41_mxfp8_kv_record() -> bool:
     if current_platform.is_device_capability_family(100):
         return True
     if not current_platform.is_cuda():
         return False
-    from vllm.models.deepseek_v41.nvidia.specialized_decode.ampere import is_ampere
+    from vllm.models.deepseek_v41.nvidia.ampere import is_ampere
 
     return is_ampere()
 
 
 def _indexer_uses_fp4(vllm_config: VllmConfig) -> bool:
     """Whether the index K cache is MXFP4. The Ampere kernels decide it
-    themselves (nvidia/specialized_decode/ampere)."""
+    themselves (nvidia/ampere)."""
     if current_platform.is_cuda():
-        from vllm.models.deepseek_v41.nvidia.specialized_decode.ampere import (
+        from vllm.models.deepseek_v41.nvidia.ampere import (
             indexer_uses_fp4,
             is_ampere,
         )

@@ -452,7 +452,7 @@ def test_specialized_mla_core_policy():
     tokenspeed otherwise (both tokenspeed's kernel, the stock backend's; there is no
     trtllm-gen core); a named balanced core falls back where it can't run."""
     pytest.importorskip("cutlass")
-    from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.mla.prepared import (
+    from vllm.models.kimi_k3.nvidia.specialized.low_latency.cutedsl.mla.prepared import (  # noqa: E501
         BALANCED_Q1_BATCH,
         core_for,
     )
@@ -500,7 +500,7 @@ def test_specialized_balanced_core_matches_reference(lengths, heads, q, cp):
     capacity, PDL launch, caller-owned output) against the FP32 reference, captured
     in a CUDA graph with the plan, as the decode step runs it."""
     from vllm.models.kimi_k3.nvidia.kv_balanced_mla.core import supports
-    from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.mla.balanced import (
+    from vllm.models.kimi_k3.nvidia.specialized.low_latency.cutedsl.mla.balanced import (  # noqa: E501
         CAPACITY,
         BalancedMla,
     )
@@ -606,7 +606,7 @@ def test_specialized_balanced_core_bitwise_matches_tokenspeed(lengths, heads, q,
         KvBalancedMla,
         supports,
     )
-    from vllm.models.kimi_k3.nvidia.specialized_decode.cutedsl.mla.balanced import (
+    from vllm.models.kimi_k3.nvidia.specialized.low_latency.cutedsl.mla.balanced import (  # noqa: E501
         MIN_SPLIT_TOKENS,
         BalancedMla,
         reducer_d_tiles,

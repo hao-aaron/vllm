@@ -9039,7 +9039,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/gemv.py": [
+    "vllm/models/deepseek_v41/nvidia/ampere/gemv.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 17,
@@ -9047,7 +9047,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/sparse_mla.py": [
+    "vllm/models/deepseek_v41/nvidia/ampere/sparse_mla.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 17,
@@ -9055,7 +9055,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/topk.py": [
+    "vllm/models/deepseek_v41/nvidia/ampere/topk.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 17,
@@ -9063,7 +9063,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/nvidia/specialized_decode/attention/mxfp8.py": [
+    "vllm/models/deepseek_v41/nvidia/specialized/low_latency/attention/mxfp8.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 4,
@@ -9077,7 +9077,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/nvidia/specialized_decode/boundary/publishing_gemm.py": [
+    "vllm/models/deepseek_v41/nvidia/specialized/low_latency/boundary/publishing_gemm.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 26,
@@ -9085,7 +9085,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/indexer.py": [
+    "vllm/models/deepseek_v41/nvidia/hopper/indexer.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 15,
@@ -9633,7 +9633,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/attn_res/kernel.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/cutedsl/attn_res/kernel.py": [
       {
         "rule": "not-callable",
         "startColumn": 27,
@@ -9647,7 +9647,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/dsa/attn_sparse.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/cutedsl/dsa/attn_sparse.py": [
       {
         "rule": "not-iterable",
         "startColumn": 24,
@@ -9679,7 +9679,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/dsa/indexer.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/cutedsl/dsa/indexer.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 41,
@@ -9705,7 +9705,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/dsa/indexer_stage.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/cutedsl/dsa/indexer_stage.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 16,
@@ -9767,7 +9767,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/dsa/prepared.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/cutedsl/dsa/prepared.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 19,
@@ -9823,7 +9823,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/kda/kernel.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/cutedsl/kda/kernel.py": [
       {
         "rule": "invalid-assignment",
         "startColumn": 20,
@@ -9837,7 +9837,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/mla/prepared.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/cutedsl/mla/prepared.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 16,
@@ -9905,7 +9905,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/moe/experts.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/cutedsl/moe/experts.py": [
       {
         "rule": "invalid-assignment",
         "startColumn": 16,
@@ -9937,7 +9937,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/moe/routing.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/cutedsl/moe/routing.py": [
       {
         "rule": "not-iterable",
         "startColumn": 36,
@@ -9945,7 +9945,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/moe/shared.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/cutedsl/moe/shared.py": [
       {
         "rule": "not-iterable",
         "startColumn": 33,
@@ -9953,7 +9953,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/cutedsl/moe/tail.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/cutedsl/moe/tail.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 27,
@@ -9967,7 +9967,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/recoverssm/context.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/recoverssm/context.py": [
       {
         "rule": "invalid-assignment",
         "startColumn": 12,
@@ -9975,7 +9975,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/kimi_k3/nvidia/specialized_decode/recoverssm/state.py": [
+    "vllm/models/kimi_k3/nvidia/specialized/low_latency/recoverssm/state.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 8,
@@ -10473,7 +10473,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/nvidia/specialized_decode/kernel_stages.py": [
+    "vllm/models/minimax_m3/nvidia/specialized/low_latency/kernel_stages.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 75,
@@ -10751,7 +10751,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/nvidia/specialized_decode/kernels/_comm.py": [
+    "vllm/models/minimax_m3/nvidia/specialized/low_latency/kernels/_comm.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 29,
@@ -10783,7 +10783,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/nvidia/specialized_decode/kernels/moe/host.py": [
+    "vllm/models/minimax_m3/nvidia/specialized/low_latency/kernels/moe/host.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 46,
@@ -10821,7 +10821,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/nvidia/specialized_decode/kernels/moe/kernel.py": [
+    "vllm/models/minimax_m3/nvidia/specialized/low_latency/kernels/moe/kernel.py": [
       {
         "rule": "unsupported-operator",
         "startColumn": 32,
@@ -10829,7 +10829,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/nvidia/specialized_decode/kernels/moe/stage.py": [
+    "vllm/models/minimax_m3/nvidia/specialized/low_latency/kernels/moe/stage.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 8,
@@ -10855,7 +10855,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/nvidia/specialized_decode/kernels/o_proj/host.py": [
+    "vllm/models/minimax_m3/nvidia/specialized/low_latency/kernels/o_proj/host.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 13,
@@ -10863,7 +10863,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/nvidia/specialized_decode/kernels/o_proj/kernel.py": [
+    "vllm/models/minimax_m3/nvidia/specialized/low_latency/kernels/o_proj/kernel.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 20,
@@ -10877,7 +10877,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/nvidia/specialized_decode/kernels/page_topk.py": [
+    "vllm/models/minimax_m3/nvidia/specialized/low_latency/kernels/page_topk.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 12,
@@ -10885,7 +10885,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/nvidia/specialized_decode/peer_logits.py": [
+    "vllm/models/minimax_m3/nvidia/specialized/low_latency/peer_logits.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 15,
@@ -10899,7 +10899,7 @@
         "lineCount": 1
       }
     ],
-    "vllm/models/minimax_m3/nvidia/specialized_decode/stages.py": [
+    "vllm/models/minimax_m3/nvidia/specialized/low_latency/stages.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 12,
