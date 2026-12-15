@@ -179,4 +179,3 @@ tests/transformers_utils/test_utils.py  # CI jobs disabled pending locked cmake 
 # tests/models/ergo/nvidia/specialized/low_latency/ - collectives on 8 GPUs with
 # NVLink multicast and the TP8 e2e cell; no CI job has that hardware.
 tests/models/ergo/nvidia/specialized/low_latency/test_collectives.py  # needs 8 SM100 GPUs with NVLink multicast; no job
-tests/models/muse_spark/amd/specialized/mono/test_e2e.py  # needs 8 MI355X GPUs and the 816B checkpoint ($MUSE_SPARK); no job
