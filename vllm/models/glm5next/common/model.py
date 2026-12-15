@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import ClassVar, Literal
 
 import regex as re
 import torch
@@ -104,7 +104,6 @@ from vllm.platforms import current_platform
 from vllm.sequence import IntermediateTensors
 from vllm.utils.math_utils import cdiv, round_up
 
-from ..nvidia.specialized_decode.runtime import specialized_decode_config
 from .attention import Glm5NextMLAAttention
 from .kda import Glm5NextLinearAttention
 from .multimodal import (
@@ -113,12 +112,6 @@ from .multimodal import (
     Glm5NextProfilingProcessor,
     Glm5NextVisionTransformer,
 )
-
-if TYPE_CHECKING:
-    from vllm.v1.kv_cache_interface import KVCacheConfig
-    from vllm.v1.worker.gpu.block_table import BlockTables
-
-    from ..nvidia.specialized_decode.runtime.decode import SpecializedDecode
 
 logger = init_logger(__name__)
 
@@ -1236,6 +1229,13 @@ class Glm5NextForCausalLM(
 ):
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__()
+        extra = vllm_config.additional_config
+        if isinstance(extra, dict) and {"decode_backend", "policy"} & extra.keys():
+            raise ValueError(
+                "GLM-5.3-Flash: additional_config decode_backend and policy are "
+                "replaced by --specialized-model {auto,off,low_latency} and "
+                "--model-options '{\"policy\": {...}}'"
+            )
         self.model_config = vllm_config.model_config
         self.vllm_config = vllm_config
         self.config = self.model_config.hf_text_config
@@ -1256,33 +1256,6 @@ class Glm5NextForCausalLM(
         self.logits_processor = LogitsProcessor(
             self.config.vocab_size, scale=_LOGIT_SCALE
         )
-        # decode_backend=latency_specialized: a specialized decode executor over
-        # self.model, built in warmup() once the weights are loaded.
-        self.specialized_decode_config = specialized_decode_config(vllm_config)
-        self.specialized_decode: SpecializedDecode | None = None
-
-    def build_specialized_decode(self) -> None:
-        from ..nvidia.specialized_decode.runtime.decode import SpecializedDecode
-
-        self.specialized_decode = SpecializedDecode(
-            self.model, self.specialized_decode_config
-        )
-        self.specialized_decode.build_logits(self.logits_processor, self.lm_head)
-
-    def warmup(self) -> None:
-        """Builds the specialized decode once the weights are loaded."""
-        super().warmup()
-        if self.specialized_decode_config is not None:
-            self.build_specialized_decode()
-
-    def initialize_kv_cache(
-        self, kv_cache_config: "KVCacheConfig", block_tables: "BlockTables"
-    ) -> None:
-        # Prepares the specialized decode for every bound KV cache (the profiling
-        # cache, then the real one).
-        super().initialize_kv_cache(kv_cache_config, block_tables)
-        if self.specialized_decode is not None:
-            self.specialized_decode.prepare_kv()
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)
@@ -1295,11 +1268,6 @@ class Glm5NextForCausalLM(
         inputs_embeds: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor | IntermediateTensors:
-        decode = self.specialized_decode
-        if decode is not None:
-            step = decode.plan(positions, intermediate_tensors)
-            if step is not None:
-                return decode.run(step, input_ids, inputs_embeds)
         hidden_states = self.model(
             input_ids, positions, intermediate_tensors, inputs_embeds, **kwargs
         )
@@ -1348,13 +1316,6 @@ class Glm5NextForCausalLM(
         self,
         hidden_states: torch.Tensor,
     ) -> torch.Tensor | None:
-        decode = self.specialized_decode
-        if decode is not None:
-            logits = decode.compute_logits(
-                self.logits_processor, self.lm_head, hidden_states
-            )
-            if logits is not None:
-                return logits
         logits = self.logits_processor(self.lm_head, hidden_states)
         return logits
 
@@ -1506,13 +1467,12 @@ class Glm5NextForConditionalGeneration(
         inputs_embeds: torch.Tensor | None = None,
         **kwargs: object,
     ) -> torch.Tensor | IntermediateTensors:
-        decode = self.language_model.specialized_decode
-        if decode is not None and intermediate_tensors is None:
-            step = decode.plan(positions, intermediate_tensors)
-            if step is not None:
-                return decode.run(step, input_ids, inputs_embeds)
-        return super().forward(
-            input_ids, positions, intermediate_tensors, inputs_embeds, **kwargs
+        # Through the language model's forward, not its backbone, so a
+        # specialized language model runs its own.
+        if intermediate_tensors is not None:
+            inputs_embeds = None
+        return self.language_model(
+            input_ids, positions, intermediate_tensors, inputs_embeds
         )
 
     def set_moe_parameters(self) -> None:

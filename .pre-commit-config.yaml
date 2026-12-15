@@ -271,6 +271,20 @@ repos:
     language: python
     entry: python tools/pre_commit/check_model_hooks.py
     files: ^vllm/(models|model_executor/models)/.*\.py$
+  - id: specialized-lint
+    name: Check specialized directories do nothing at import or cross-import
+    language: python
+    entry: python tools/pre_commit/specialized_lint.py
+    files: ^vllm/models/
+    pass_filenames: false
+    additional_dependencies: [regex]
+  - id: check-specialized-ci
+    name: Check specialized directories' CI steps cover their imports
+    language: python
+    entry: python tools/pre_commit/check_specialized_ci.py
+    files: ^(vllm/models/|\.buildkite/test_areas/|tools/pre_commit/(check_specialized_ci|specialized_lint)\.py)
+    pass_filenames: false
+    additional_dependencies: [regex, PyYAML]
   - id: check-buildkite-step-keys
     name: Check every Buildkite step declares an explicit key
     language: python

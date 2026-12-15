@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Which implementation each stage runs for a step of `tokens` tokens (requests x
 tokens per request). Every entry is a `batch_table` spec; token counts an entry
-leaves out run the stock kernels. `additional_config["policy"]` replaces entries
+leaves out run the stock kernels. `--model-options` `policy` replaces entries
 by name, e.g. `{"moe": "1-4:per_route,8-16:grouped"}`."""
 
 from collections.abc import Mapping
@@ -92,41 +92,32 @@ def _kda_restrictions(vllm_config) -> list[str]:
     return reasons
 
 
-def unsupported_platform(vllm_config, overrides: dict[str, str]) -> list[str]:
-    from vllm.platforms import current_platform
-    from vllm.utils.import_utils import has_tilelang
-    from vllm.v1.attention.backends.registry import AttentionBackendEnum
+def unsupported_platform(cfg) -> list[str]:
+    """This directory's per-architecture restrictions on a `DeploymentConfig`."""
+    from vllm.models.model import options
 
-    if current_platform.is_cuda():
-        if current_platform.is_device_capability_family(90):
-            reasons = []
-            if any(
-                c != "triton" for c in batch_table(overrides.get("moe", "")).values()
-            ):
-                reasons.append("Hopper MoE choices other than triton")
-            if not has_tilelang():
-                reasons.append("missing TileLang on Hopper")
-            return reasons
-        if current_platform.is_device_capability_family(100):
-            cache = vllm_config.cache_config
-            attention = vllm_config.attention_config
-            backend = attention.backend_per_kind.get("mla_attention", attention.backend)
-            checks = (
-                (
-                    cache.cache_dtype not in ("fp8", "fp8_e4m3"),
-                    "KV cache dtypes other than FP8 E4M3",
-                ),
-                (bool(cache.kv_cache_dtype_skip_layers), "mixed KV cache dtypes"),
-                (
-                    backend not in (None, AttentionBackendEnum.FLASHINFER_MLA_SPARSE),
-                    "attention backends other than FLASHINFER_MLA_SPARSE",
-                ),
-                (attention.hisparse_config is not None, "HiSparse"),
-            )
-            return [reason for failed, reason in checks if failed] + _kda_restrictions(
-                vllm_config
-            )
-    return ["this GPU (requires NVIDIA SM90 or SM100/103)"]
+    from . import Options
+
+    s = cfg.settings
+    if cfg.arch == "sm90":
+        reasons = []
+        moe = options(s, Options).policy.get("moe", "")
+        if any(c != "triton" for c in batch_table(moe).values()):
+            reasons.append("Hopper MoE choices other than triton (--model-options)")
+        if "tilelang" not in cfg.libraries:
+            reasons.append("missing TileLang on Hopper")
+        return reasons
+    attention = s.attention_config
+    backend = attention.backend_per_kind.get("mla_attention", attention.backend)
+    checks = (
+        (bool(s.cache_config.kv_cache_dtype_skip_layers), "mixed KV cache dtypes"),
+        (
+            backend is not None and backend.name != "FLASHINFER_MLA_SPARSE",
+            "attention backends other than FLASHINFER_MLA_SPARSE",
+        ),
+        (attention.hisparse_config is not None, "HiSparse"),
+    )
+    return [reason for failed, reason in checks if failed] + _kda_restrictions(s)
 
 
 def _supports_sm90_dsa(vllm_config) -> bool:
@@ -151,20 +142,14 @@ def _supports_sm90_dsa(vllm_config) -> bool:
     )
 
 
-def platform_policy(
-    vllm_config, overrides: dict[str, str], *, strict: bool
-) -> dict[str, str]:
+def platform_policy(vllm_config, overrides: dict[str, str]) -> dict[str, str]:
+    """The policy for this GPU: Hopper's defaults, with stages it can't run off."""
     from vllm.platforms import current_platform
 
     if not current_platform.is_device_capability_family(90):
         return overrides
     policy = _SM90_OVERRIDES | overrides
     if not _supports_sm90_dsa(vllm_config):
-        if strict and policy.get("dsa_attn", True):
-            raise ValueError(
-                "GLM-5.3-Flash specialized Hopper DSA needs FlashInfer SM90 MLA "
-                "with compatible KV cache and HiSparse disabled"
-            )
         policy.update((stage, "") for stage in DEFAULT if stage.startswith("dsa_"))
     if policy["kda"] and _kda_restrictions(vllm_config):
         policy["kda"] = ""

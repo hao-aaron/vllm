@@ -19,7 +19,14 @@ steps:
   - vllm/sequence.py
   - vllm/triton_utils/
   - vllm/utils/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/models/glm5next/nvidia/__init__.py
+  - vllm/models/glm5next/nvidia/specialized/
+  - tools/pre_commit/specialized_lint.py
   - tests/engine
+  - tests/specialized
   - tests/test_sequence
   - tests/test_config
   - tests/test_logger
@@ -31,6 +38,7 @@ steps:
   - >-
     pytest -v -s
     tests/engine
+    tests/specialized
     tests/test_sequence.py
     tests/test_config.py
     tests/test_logger.py

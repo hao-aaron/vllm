@@ -852,35 +852,66 @@ steps:
   device: h100
   num_devices: 4
   source_file_dependencies:
-  - vllm/models/glm5next/nvidia/specialized_decode/
-  - vllm/models/glm5next/common/mtp.py
-  - vllm/models/glm5next/nvidia/sparse_indexer.py
-  - vllm/models/common/ops/moe_tail_fusion/
+  - vllm/models/glm5next/nvidia/specialized/low_latency/
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - vllm/models/glm5next/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
   - vllm/model_executor/layers/fused_moe/experts/triton_moe.py
   - vllm/v1/attention/backends/mla/flashinfer_mla_sparse_sm90.py
   - tests/models/glm5next/
   working_dir: "/vllm-workspace/"
   commands:
-  # Single-GPU specialized_decode tests already run in glm5next-unit-tests on h200_35gb.
-  - pytest -v -s tests/models/glm5next -k specialized_decode -m distributed
+  # Single-GPU low_latency tests already run in glm5next-unit-tests on h200_35gb.
+  - pytest -v -s tests/models/glm5next/nvidia/specialized/low_latency -m distributed
 
 - label: ":nvidia: (4xB200) GLM-5.3-Flash Specialized Decode"
   key: glm5next-nvidia-specialized-decode-4xb200
   automatic_shard: true
-  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
-  optional: true
   timeout_in_minutes: 40
   device: b200-k8s
   num_devices: 4
   source_file_dependencies:
-  - vllm/models/glm5next/nvidia/specialized_decode/
-  - vllm/models/common/ops/moe_tail_fusion/
+  - vllm/models/glm5next/nvidia/specialized/low_latency/
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - vllm/models/glm5next/
+  - vllm/models/common/__init__.py
+  - vllm/models/common/ops/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
   - tests/models/glm5next/
   working_dir: "/vllm-workspace/"
   commands:
-  # decode_backend=latency_specialized is for GB300 (SM103); no CI agent has four of them.
   # B200 runs the kernels and the TP4 boundary, draft norm and logits gather tests.
-  - pytest -v -s tests/models/glm5next -k specialized_decode
+  - pytest -v -s tests/models/glm5next/nvidia/specialized/low_latency
 
 # Single-GPU SM80/SM90 DeepSeek-V4.1 decode & quant kernel tests (including
 # persistent CTA kernels sized by SM count) plus host tests importing

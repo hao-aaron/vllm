@@ -396,6 +396,12 @@ class CudaCommunicator(DeviceCommunicatorBase):
     def supports_sharded_sequential_sampling(self) -> bool:
         return self.pynccl_comm is not None and not self.pynccl_comm.disabled
 
+    def has_nvlink_multicast(self) -> bool:
+        # The custom all-reduce's MNNVL buffers exist exactly when NVLink
+        # multicast does.
+        ca = self.ca_comm
+        return ca is not None and bool(ca.mnnvl_lamport_ag_multicast_ptr)
+
     def all_reduce(self, input_):
         fi_ar_comm = self.fi_ar_comm
         use_fi_ar = (
