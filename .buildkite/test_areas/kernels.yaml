@@ -398,6 +398,25 @@ steps:
   - vllm/models/kimi_k3/nvidia/drafter/
   - vllm/models/kimi_k3/nvidia/ops/cute_dsl/
   - tests/models/ergo/nvidia/specialized/low_latency/
+  # The general model, the shared code it imports and the core surface
+  # (tools/pre_commit/check_specialized_ci.py checks this list).
+  - vllm/models/common/
+  - vllm/models/kimi_k3/
+  - vllm/models/model.py
+  - vllm/models/model_info.py
+  - vllm/models/muse_spark/
+  - vllm/models/_routing.py
+  - vllm/v1/worker/gpu/model_runner.py
+  - vllm/v1/worker/gpu/model_states/
+  - vllm/v1/worker/gpu/attn_utils.py
+  - vllm/v1/worker/utils.py
+  - vllm/v1/kv_cache_interface.py
+  - vllm/v1/attention/backend.py
+  - vllm/distributed/parallel_state.py
+  - csrc/
+  - CMakeLists.txt
+  - cmake/
+  - setup.py
   working_dir: "/vllm-workspace/"
   commands:
     # The 8-GPU collectives and the TP8 e2e cell need hardware no job has.
