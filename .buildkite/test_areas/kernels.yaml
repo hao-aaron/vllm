@@ -421,6 +421,8 @@ steps:
   commands:
     # The 8-GPU collectives and the TP8 e2e cell need hardware no job has.
     - pytest -v -s tests/models/ergo/nvidia/specialized/low_latency/test_kernels.py
+    # Skips here: its cells need TP8 on 8 SM100 GPUs.
+    - pytest -v -s tests/models/ergo/nvidia/specialized/low_latency/test_e2e.py
 
 - label: ":nvidia: (B200) MiniMax-M3 Model Tests"
   key: minimax-m3-model-tests-b200

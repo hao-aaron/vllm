@@ -807,8 +807,6 @@ steps:
 - label: ":nvidia: (4xB200) DeepSeek-V4.1 NVIDIA Kernels"
   key: dsv41-nvidia-kernels-4xb200
   automatic_shard: true
-  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
-  optional: true
   timeout_in_minutes: 50
   device: b200-k8s
   num_devices: 4
@@ -853,13 +851,12 @@ steps:
   - pytest -v -s tests/models/deepseek_v41/nvidia/specialized/low_latency/test_decode_topk.py
   - pytest -v -s tests/models/deepseek_v41/nvidia/specialized/low_latency/test_sparse_mla_cute.py
   - pytest -v -s tests/models/deepseek_v41/nvidia/specialized/low_latency/test_all_gather.py
+  - pytest -v -s tests/models/deepseek_v41/nvidia/specialized/low_latency/test_e2e.py
   - pytest -v -s tests/distributed/test_custom_all_reduce.py -k all_reduce_mhc
   - pytest -v -s tests/kernels/test_engram.py
 
 - label: ":nvidia: (4xB200) Kimi-K3 low_latency"
   key: kimi-k3-nvidia-low-latency-4xb200
-  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
-  optional: true
   timeout_in_minutes: 75
   device: b200-k8s
   num_devices: 4
@@ -891,8 +888,6 @@ steps:
 
 - label: ":nvidia: (4xB200) MiniMax-M3 low_latency"
   key: minimax-m3-nvidia-low-latency-4xb200
-  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
-  optional: true
   timeout_in_minutes: 40
   device: b200-k8s
   num_devices: 4
@@ -926,8 +921,6 @@ steps:
 
 - label: ":nvidia: (4xB200) MUSE-Spark low_latency"
   key: muse-spark-nvidia-low-latency-4xb200
-  # Nightly only: 4-GPU B200 pods wait hours behind smaller jobs on per-PR runs.
-  optional: true
   timeout_in_minutes: 40
   device: b200-k8s
   num_devices: 4
